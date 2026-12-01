@@ -94,7 +94,7 @@ harn-lsp = { path = "../harn-lsp", version = "=0.10.205", default-features = fal
 harn-dap = { path = "../harn-dap", version = "=0.10.205", default-features = false }
 async-trait = "0.1"
 axum = { version = "0.8", features = ["ws"] }
-axum-server = { version = "0.8", features = ["tls-rustls"] }
+axum-server = { version = "0.9", features = ["tls-rustls"] }
 ignore = "0.4"
 # Drop-in high-performance allocator for the `harn` binary. The VM/runtime is
 # heavily Arc/allocation-bound (copy-on-write collections, per-frame env
@@ -107,11 +107,11 @@ mimalloc = { version = "0.1.52", default-features = false, optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "signal", "sync", "time", "process"] }
 serde_json = "1"
 unicode-width = "0.2"
-reedline = "0.52"
+reedline = "0.53"
 nu-ansi-term = "0.50"
 toml = "1.1"
 serde = { version = "1", features = ["derive"] }
-notify = "8"
+notify = "9"
 reqwest = { workspace = true, features = ["blocking", "form", "json", "stream"] }
 futures = "0.3"
 blake3 = "1.8.7"
@@ -128,7 +128,7 @@ hmac = "0.13"
 ipnet = "2"
 tar = { version = "0.4", default-features = false }
 flate2 = "1"
-lzma-rust2 = { version = "0.24", default-features = false, features = ["std", "xz", "optimization"] }
+lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "xz", "optimization"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 subtle = "2.6"
 base64 = "0.23"
@@ -138,7 +138,7 @@ webbrowser = "1"
 rand = "0.10"
 regex = "1"
 jsonschema.workspace = true
-jsonwebtoken = { version = "11", default-features = false, features = ["use_pem", "aws_lc_rs"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["use_pem", "aws_lc_rs"] }
 clap = { version = "4", features = ["derive", "env", "string"] }
 clap_complete = "4"
 rpassword = "7"
@@ -233,7 +233,7 @@ rcgen.workspace = true
 rstest.workspace = true
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect"] }
 wat = "1"
-lzma-rust2 = { version = "0.24", default-features = false, features = ["encoder"] }
+lzma-rust2 = { version = "0.25", default-features = false, features = ["encoder"] }
 
 [lints]
 workspace = true
