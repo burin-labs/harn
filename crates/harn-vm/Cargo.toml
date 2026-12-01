@@ -134,7 +134,7 @@ roxmltree = "0.21.1"
 # cost when an aliased collection is updated in a loop.
 chrono = "0.4"
 chrono-tz = "0.10.4"
-croner = "4.0.0"
+croner = "5.0.0"
 regex = "1"
 serde_json = { version = "1", features = ["unbounded_depth"] }
 semver = "1"
@@ -149,7 +149,7 @@ rustls-platform-verifier.workspace = true
 # bundled roots this feature names are never consulted; the feature only
 # compiles tungstenite's rustls support in.
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
-jsonwebtoken = { version = "11", default-features = false, features = ["use_pem", "aws_lc_rs"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["use_pem", "aws_lc_rs"] }
 jsonschema.workspace = true
 referencing.workspace = true
 rcgen.workspace = true
@@ -203,7 +203,7 @@ httpdate = "1"
 ipnet = "2"
 if-addrs = "0.15"
 ignore = "0.4"
-notify = "8"
+notify = "9"
 unicode-normalization = "0.1"
 unicode-segmentation = "1"
 unicode-width = "0.2"
@@ -221,8 +221,8 @@ zeroize = "1"
 zstd = "0.14.0"
 tar = { version = "0.4.46", default-features = false }
 x509-parser = "0.18.1"
-wasmtime = { version = "50.0.3", optional = true, default-features = false, features = ["cranelift", "runtime"] }
-wasmtime-wasi = { version = "50.0.3", optional = true, default-features = false, features = ["p1"] }
+wasmtime = { version = "51.0.0", optional = true, default-features = false, features = ["cranelift", "runtime"] }
+wasmtime-wasi = { version = "51.0.0", optional = true, default-features = false, features = ["p1"] }
 wat = { version = "1", optional = true }
 tempfile = { version = "3", optional = true }
 wait-timeout = "0.2"

@@ -183,7 +183,7 @@ grep-searcher = "0.1"
 grep-matcher = "0.1"
 grep-regex = "0.1"
 ignore = "0.4"
-notify = "8"
+notify = "9"
 rusqlite.workspace = true
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 globset = "0.4"
