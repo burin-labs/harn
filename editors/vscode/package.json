@@ -257,10 +257,10 @@
       "@azure/msal-node": "7.1.0"
     },
     "@vscode/vsce": {
-      "minimatch@^10": "11.0.5"
+      "minimatch@^10": "11.0.13"
     },
     "vscode-languageclient": {
-      "minimatch": "11.0.5"
+      "minimatch": "11.0.13"
     }
   },
   "l10n": "./l10n"
