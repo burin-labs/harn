@@ -183,7 +183,7 @@ grep-searcher = "0.1"
 grep-matcher = "0.1"
 grep-regex = "0.1"
 ignore = "0.4"
-notify = "8"
+notify = "9"
 rusqlite.workspace = true
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 globset = "0.4"
@@ -210,7 +210,7 @@ arcstr = { version = "1", features = ["serde", "std"] }
 libc = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61.2", features = [
+windows-sys = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
