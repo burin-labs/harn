@@ -180,9 +180,7 @@ fn a_command_reaped_after_session_teardown_leaves_no_inbox_update() {
     cancel_session_handles(&session_id);
     let _ = harn_vm::orchestration::agent_inbox::drain(&session_id);
     controller.complete_with(ExitStatus::from_signal(9));
-    result_rx
-        .recv_timeout(std::time::Duration::from_secs(5))
-        .expect("result notifier never fired");
+    harn_clock::test_support::recv_within("teardown reap result", &result_rx);
 
     let stale = harn_vm::orchestration::agent_inbox::drain(&session_id);
     assert!(
