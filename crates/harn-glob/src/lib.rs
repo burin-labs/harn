@@ -29,8 +29,8 @@
 /// - `*` and `?` never match `/`; `**` as a whole segment crosses
 ///   directories (a leading `**/` also matches zero directories, so
 ///   `src/**/*.rs` matches `src/main.rs`)
-/// - `[...]` matches one byte; only a class that names `/` or is negated
-///   (`[!x]`) can match `/`
+/// - `[...]` matches one byte and never matches `/`, even when it names `/`
+///   or is negated (`[!x]`), as in git
 /// - `{a,b}` matches either alternative; `\` escapes a metacharacter
 /// - matching is byte-wise: over a non-ASCII name, `?` consumes one UTF-8
 ///   byte, not one character
@@ -263,13 +263,14 @@ mod tests {
         assert!(!match_path("v[^0-9].txt", "v7.txt"));
         assert!(match_path("[]x]", "]"));
         assert!(
-            match_path("a[/]b", "a/b"),
-            "a class that names / explicitly may match it"
+            !match_path("a[/]b", "a/b"),
+            "a class never matches /, even one that names it"
         );
         assert!(
-            match_path("a[!x]b", "a/b"),
-            "globset lets a negated class match /"
+            !match_path("a[!x]b", "a/b"),
+            "a negated class does not match / either"
         );
+        assert!(match_path("a[!x]b", "a-b"));
         assert!(
             !match_path("src/[!x]*.rs", "src/a/b.rs"),
             "but * after it still stays in one segment"
