@@ -270,7 +270,10 @@ pipeline test_terminal_replay_does_not_reopen_retired_handle(harness: Harness, t
   assert(!command_ledger_has_awaited(ledger))
   assert(!command_ledger_decide(ledger, 1000, cw).fire)
   ledger = command_ledger_apply_updates(ledger, [terminal], 2000, cw)
-  assert(!command_ledger_has_awaited(ledger), "an immutable terminal replay cannot recreate an active row")
+  assert(
+    !command_ledger_has_awaited(ledger),
+    "an immutable terminal replay cannot recreate an active row",
+  )
   assert(!command_ledger_decide(ledger, 2000, cw).fire)
 }
 
