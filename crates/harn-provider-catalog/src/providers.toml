@@ -18201,8 +18201,8 @@ zai = "glm-4.6"
 default = "mid"
 
 [usage_accounting_audit]
-expires_on = "2026-12-11"
-reviewed_on = "2026-11-27"
+expires_on = "2027-01-10"
+reviewed_on = "2026-12-13"
 tracking_issue = 7320
 unverified = [
     "cloudflare_ai_gateway",
