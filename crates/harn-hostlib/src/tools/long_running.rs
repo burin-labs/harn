@@ -308,7 +308,11 @@ type HandleNotifiers = (
     Vec<std::sync::mpsc::SyncSender<VmValue>>,
 );
 
-fn complete_handle(handle_id: &str, result: &VmValue, publish: impl FnOnce()) -> HandleNotifiers {
+fn complete_handle(
+    handle_id: &str,
+    result: &VmValue,
+    publish: impl FnOnce(bool),
+) -> HandleNotifiers {
     let mut store = HANDLE_STORE
         .lock()
         .expect("long-running handle store poisoned");
@@ -319,7 +323,8 @@ fn complete_handle(handle_id: &str, result: &VmValue, publish: impl FnOnce()) ->
         entry.completion_tx.take(),
         std::mem::take(&mut entry.result_txs),
     );
-    if entry.retain_terminal_result {
+    let session_owns_handle = entry.retain_terminal_result;
+    if session_owns_handle {
         store.record_terminal_result(
             handle_id.to_string(),
             TerminalResult {
@@ -332,8 +337,10 @@ fn complete_handle(handle_id: &str, result: &VmValue, publish: impl FnOnce()) ->
     // Queue/feed observers must not outrun the retained result. Readers join
     // this same store lock, so an observed terminal always permits wait(0).
     // Publication only updates the output feed and inbox; it invokes no user
-    // callbacks while the store is locked.
-    publish();
+    // callbacks while the store is locked. Once session teardown has begun,
+    // the session no longer owns the handle and publication must not reach
+    // its inbox: cleanup may already have drained it.
+    publish(session_owns_handle);
     notifiers
 }
 
@@ -990,41 +997,47 @@ fn waiter_thread(
 
     let result_value = harn_vm::json_to_vm_value(&serde_json::Value::Object(payload.clone()));
     let content = serde_json::to_string(&payload).unwrap_or_default();
-    let (completion_tx, result_txs) = complete_handle(&context.handle_id, &result_value, || {
-        {
-            let mut state = context
-                .output_feed
-                .state
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            state.terminal = Some(result_value.clone());
-        }
-        context.output_feed.notify.notify_waiters();
-        if !cancelled {
-            harn_vm::orchestration::agent_inbox::push(
-                &context.session_id,
-                "tool_result",
-                &content,
-                harn_vm::orchestration::agent_inbox::COMMAND_TERMINAL_SOURCE,
-            );
-        } else {
-            // Cancellation must wake an already parked owner, without
-            // replaying full output as ordinary model feedback. The retained
-            // result is committed under this same store lock before the wake;
-            // the normal registered completion tool still owns its delivery.
-            let status = serde_json::json!({
-                "handle_id": &context.handle_id,
-                "status": command_status.as_str(),
-                "lease": context.lease.as_str(),
-            });
-            harn_vm::orchestration::agent_inbox::push(
-                &context.session_id,
-                "tool_progress",
-                &status.to_string(),
-                harn_vm::orchestration::agent_inbox::COMMAND_PROGRESS_SOURCE,
-            );
-        }
-    });
+    let (completion_tx, result_txs) =
+        complete_handle(&context.handle_id, &result_value, |session_owns_handle| {
+            {
+                let mut state = context
+                    .output_feed
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                state.terminal = Some(result_value.clone());
+            }
+            context.output_feed.notify.notify_waiters();
+            // Session teardown may already have drained the inbox; a push now
+            // would surface as a stale update in a later run that reuses the ID.
+            if !session_owns_handle {
+                return;
+            }
+            if !cancelled {
+                harn_vm::orchestration::agent_inbox::push(
+                    &context.session_id,
+                    "tool_result",
+                    &content,
+                    harn_vm::orchestration::agent_inbox::COMMAND_TERMINAL_SOURCE,
+                );
+            } else {
+                // Cancellation must wake an already parked owner, without
+                // replaying full output as ordinary model feedback. The retained
+                // result is committed under this same store lock before the wake;
+                // the normal registered completion tool still owns its delivery.
+                let status = serde_json::json!({
+                    "handle_id": &context.handle_id,
+                    "status": command_status.as_str(),
+                    "lease": context.lease.as_str(),
+                });
+                harn_vm::orchestration::agent_inbox::push(
+                    &context.session_id,
+                    "tool_progress",
+                    &status.to_string(),
+                    harn_vm::orchestration::agent_inbox::COMMAND_PROGRESS_SOURCE,
+                );
+            }
+        });
     for tx in result_txs {
         let _ = tx.try_send(result_value.clone());
     }
