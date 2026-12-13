@@ -65,7 +65,7 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.10.201"
+version = "0.10.205"
 edition = "2021"
 rust-version = "1.99"
 license = "MIT OR Apache-2.0"
@@ -92,6 +92,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 rustls = "0.23"
 rustls-platform-verifier = "0.7"
+url = "2.5.9"
 
 # Smaller debuginfo => faster linking on macOS without losing line-level
 # backtraces. A strict win for inner-loop dev/test builds.

@@ -48,62 +48,15 @@ fn calculate_cost_uses_catalog_model_pricing() {
     let mut overlay = crate::llm_config::ProvidersConfig::default();
     overlay.models.insert(
         "gpt-4o-mini".to_string(),
-        crate::llm_config::ModelDef {
-            data_controls: None,
-            name: "Test GPT-4o Mini".to_string(),
-            display_name: None,
-            blurb: None,
-            provider: "openai".to_string(),
-            context_window: 128_000,
-            reasoning_modes: Vec::new(),
-            logical_model: None,
-            equivalence_group: None,
-            served_variant: None,
-            wire_model: None,
-            api_dialect: None,
-            rate_limits: None,
-            performance: None,
-            architecture: None,
-            local_memory: None,
-            runtime_context_window: None,
-            stream_timeout: None,
-            capabilities: Vec::new(),
-            pricing: Some(crate::llm_config::ModelPricing {
-                input_per_mtok: 10.0,
-                output_per_mtok: 20.0,
-                cache_read_per_mtok: None,
-                cache_write_per_mtok: None,
-                cache_write_1h_per_mtok: None,
-                input_token_bands: Vec::new(),
-                promotions: Vec::new(),
-                schedules: Vec::new(),
-                hosted_tool_fees: Default::default(),
-                modality_rates: None,
-            }),
-            deprecated: false,
-            deprecation_note: None,
-            sunset_date: None,
-            retires_on: None,
-            superseded_by: None,
-            serving_tiers: Vec::new(),
-            quality_tags: Vec::new(),
-            availability: crate::llm_config::ModelAvailability::default(),
-            tier: None,
-            open_weight: None,
-            strengths: Vec::new(),
-            benchmarks: std::collections::BTreeMap::new(),
-            family: None,
-            lineage: None,
-            complementary_with: Vec::new(),
-            avoid_as_reviewer_for: Vec::new(),
-            completion_review: None,
-            released: None,
-            row_kind: None,
-            current_snapshot: None,
-            embedding_dim: None,
-            operations: None,
-            embedding_max_tokens: None,
-        },
+        crate::test_support::decode_fixture::<crate::llm_config::ModelDef>(serde_json::json!({
+            "name": "Test GPT-4o Mini".to_string(),
+            "provider": "openai".to_string(),
+            "context_window": 128_000,
+            "pricing": {
+                "input_per_mtok": 10.0,
+                "output_per_mtok": 20.0
+            }
+        })),
     );
     crate::llm_config::set_user_overrides(Some(overlay));
 
@@ -160,63 +113,15 @@ fn calculate_cost_decimal_is_exact_for_inexact_catalog_rates() {
     let mut overlay = crate::llm_config::ProvidersConfig::default();
     overlay.models.insert(
         "gpt-4o-mini".to_string(),
-        crate::llm_config::ModelDef {
-            data_controls: None,
-            name: "Test GPT-4o Mini".to_string(),
-            display_name: None,
-            blurb: None,
-            provider: "openai".to_string(),
-            context_window: 128_000,
-            reasoning_modes: Vec::new(),
-            logical_model: None,
-            equivalence_group: None,
-            served_variant: None,
-            wire_model: None,
-            api_dialect: None,
-            rate_limits: None,
-            performance: None,
-            architecture: None,
-            local_memory: None,
-            runtime_context_window: None,
-            stream_timeout: None,
-            capabilities: Vec::new(),
-            // Inexact-in-binary rates, like the real catalog.
-            pricing: Some(crate::llm_config::ModelPricing {
-                input_per_mtok: 0.15,
-                output_per_mtok: 0.60,
-                cache_read_per_mtok: None,
-                cache_write_per_mtok: None,
-                cache_write_1h_per_mtok: None,
-                input_token_bands: Vec::new(),
-                promotions: Vec::new(),
-                schedules: Vec::new(),
-                hosted_tool_fees: Default::default(),
-                modality_rates: None,
-            }),
-            deprecated: false,
-            deprecation_note: None,
-            sunset_date: None,
-            retires_on: None,
-            superseded_by: None,
-            serving_tiers: Vec::new(),
-            quality_tags: Vec::new(),
-            availability: crate::llm_config::ModelAvailability::default(),
-            tier: None,
-            open_weight: None,
-            strengths: Vec::new(),
-            benchmarks: std::collections::BTreeMap::new(),
-            family: None,
-            lineage: None,
-            complementary_with: Vec::new(),
-            avoid_as_reviewer_for: Vec::new(),
-            completion_review: None,
-            released: None,
-            row_kind: None,
-            current_snapshot: None,
-            embedding_dim: None,
-            operations: None,
-            embedding_max_tokens: None,
-        },
+        crate::test_support::decode_fixture::<crate::llm_config::ModelDef>(serde_json::json!({
+            "name": "Test GPT-4o Mini".to_string(),
+            "provider": "openai".to_string(),
+            "context_window": 128_000,
+            "pricing": {
+                "input_per_mtok": 0.15,
+                "output_per_mtok": 0.60
+            }
+        })),
     );
     crate::llm_config::set_user_overrides(Some(overlay));
 
@@ -666,35 +571,33 @@ fn step_budget_failure_keeps_completed_usage_and_first_error() {
     reset_cost_state();
 }
 
-/// `gemini-2.5-pro` bills $1.25/$10 per MTok up to 200k input tokens and
-/// $2.50/$15 beyond it. A cost surface that reads the base rate pair
-/// under-reports a long-context call by the band multiplier, so the two
-/// helpers must not be interchangeable — and this pins which is which.
+/// GPT-6.2 Sol bills $2/$10 per MTok through 272,000 input tokens and
+/// $4/$15 for the entire request above that boundary.
 #[test]
 fn a_long_context_call_bills_at_the_input_token_band() {
     let _guard = crate::llm::env_guard();
-    let (provider, model) = ("gemini", "gemini-2.5-pro");
+    let (provider, model) = ("openai", "gpt-6.2-sol");
 
-    // Below the band: the two helpers agree.
+    // The last short-context request pays the standard price.
     let below =
-        pricing_aware_call_cost(provider, model, 100_000, 1_000, settlement_now()).expect("priced");
+        pricing_aware_call_cost(provider, model, 272_000, 1_000, settlement_now()).expect("priced");
     assert!(
-        (below - (100_000.0 * 1.25 + 1_000.0 * 10.0) / 1_000_000.0).abs() < 1e-9,
+        (below - (272_000.0 * 2.0 + 1_000.0 * 10.0) / 1_000_000.0).abs() < 1e-9,
         "below the band must bill at the base rate, got {below}"
     );
 
     // Above it, the band applies: input x2, output x1.5.
     let above =
-        pricing_aware_call_cost(provider, model, 300_000, 1_000, settlement_now()).expect("priced");
+        pricing_aware_call_cost(provider, model, 272_001, 1_000, settlement_now()).expect("priced");
     assert!(
-        (above - (300_000.0 * 2.50 + 1_000.0 * 15.0) / 1_000_000.0).abs() < 1e-9,
+        (above - (272_001.0 * 4.0 + 1_000.0 * 15.0) / 1_000_000.0).abs() < 1e-9,
         "above the band must bill at the banded rate, got {above}"
     );
 
     // The band-unaware pair is what the buggy surfaces used. Keep the gap
     // visible so nobody "simplifies" a usage-aware caller back onto it.
     let (base_in, base_out) = pricing_per_1k_for(provider, model).expect("priced");
-    let unbanded = (300_000.0 * base_in + 1_000.0 * base_out) / 1000.0;
+    let unbanded = (272_001.0 * base_in + 1_000.0 * base_out) / 1000.0;
     assert!(
         above > unbanded,
         "the banded price must exceed the base-rate price: {above} vs {unbanded}"

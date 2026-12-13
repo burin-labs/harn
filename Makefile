@@ -542,12 +542,30 @@ check-openapi-snapshot:
 
 # Lint GitHub Actions workflows without requiring the Harn binary. Keep this
 # target source-only so the dedicated hygiene job never pays for a Rust build.
+# Workflows use background/wait steps, which only the pinned fork parses, so
+# any other actionlint would report false syntax errors. The version is read
+# from ACTIONLINT_VERSION in ci.yml, which CI's install step also uses. A
+# `go install` build prints `actionlint.kjanat.dev v<version>` and the release
+# tarball prints it without the `v`, so the check compares the fork name and
+# the bare version.
+ACTIONLINT_VERSION := $(shell sed -n -E 's/^[[:space:]]*ACTIONLINT_VERSION: "([^"]+)"$$/\1/p' .github/workflows/ci.yml)
+ACTIONLINT_PINNED := actionlint.kjanat.dev $(ACTIONLINT_VERSION)
 lint-actions-source:
+	@if [ "$(words $(ACTIONLINT_VERSION))" != 1 ]; then \
+		echo "expected one ACTIONLINT_VERSION in .github/workflows/ci.yml, found '$(ACTIONLINT_VERSION)'." >&2; \
+		exit 1; \
+	fi
 	@if command -v actionlint >/dev/null 2>&1; then \
+		found="$$(actionlint --version | head -n 1)"; \
+		if [ "$$(echo "$$found" | sed -E 's/ v([0-9])/ \1/')" != "$(ACTIONLINT_PINNED)" ]; then \
+			echo "actionlint on PATH is '$$found', not the pinned '$(ACTIONLINT_PINNED)'." >&2; \
+			echo "hint: go install actionlint.kjanat.dev/cmd/actionlint@v$(ACTIONLINT_VERSION), ahead of other installs on PATH" >&2; \
+			exit 1; \
+		fi; \
 		actionlint; \
 	else \
 		echo "actionlint not installed; skipping GitHub Actions lint"; \
-		echo "hint: go install actionlint.kjanat.dev/cmd/actionlint@v1.16.1"; \
+		echo "hint: go install actionlint.kjanat.dev/cmd/actionlint@v$(ACTIONLINT_VERSION)"; \
 	fi
 	@if grep -R -n -E 'uses: burin-labs/\.github/\.github/workflows/runner-availability\.yml@' .github/workflows \
 		| grep -v -E '@[0-9a-f]{40}([[:space:]]|$$)'; then \
@@ -1804,6 +1822,7 @@ check-rust-test-lane-policy:
 	@echo "=== Checking Rust test lane stack contract ==="
 	@$(HARN_CMD) run scripts/check_rust_test_lane_policy.harn
 	@bash scripts/tests/rust_resource_budget_test.sh
+	@node --test scripts/tests/dist_build_environment_test.mjs
 	@node --test scripts/tests/native_qualification_budget_test.mjs
 	@bash scripts/tests/host_telemetry_test.sh
 	@bash scripts/tests/consumer_canary_test.sh

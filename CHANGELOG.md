@@ -9,6 +9,607 @@ Condensed pre-v0.6 highlights live in
 Harn had no external users before 0.6.0, so that archive intentionally
 keeps condensed series summaries instead of full per-patch history.
 
+## v0.10.204
+
+### Fixed
+
+- Keep GPT-4o, GPT-4o mini, GPT-4.1, and GPT-4.1 mini selectable ahead of OpenAI’s January 14, 2027 shutdown.
+  Keep Claude Opus 4.5 selectable ahead of Anthropic’s January 22, 2027 shutdown.
+- **Preserve the terminal budget cause (#11456)** when an agent's closing draft was
+  withdrawn. Deadline, iteration and spend stops retain their cause in the
+  result and terminal checkpoint; the withdrawal explanation remains available.
+
+## v0.10.203
+
+### Added
+
+- Add Kimi K3.1 Pro and Qwen4 Max routes with their provider-specific pricing and tool settings.
+  Enable native tools on MiniMax M3.1 Flash and correct the paid gateway rates.
+
+### Changed
+
+- The local workflow lint and developer setup now read the actionlint version
+  from the CI workflow's `ACTIONLINT_VERSION`, so bumping that one value moves
+  CI, `make lint-actions-source`, and `scripts/dev_setup.sh` together.
+- Add GPT-6.2 Sol and Astra and Gemini 4 Carbon, Hydrogen, and Neon on their direct APIs,
+  OpenRouter, and Vercel AI Gateway. Record Anthropic and Gemini API lifecycle changes.
+- Record the January 14 shutdown of GPT-4o, GPT-4o mini, GPT-4.1, and GPT-4.1 mini.
+  Keep historical prices for retired OpenAI models.
+
+### Fixed
+
+- **Expose measured Git output completeness to typed callers (#11455).**
+  `GitCommandResult` now includes optional `stdout_truncated` and
+  `stderr_truncated` fields. Existing process adapters that omit this evidence
+  continue to return `nil`; missing evidence does not become a measured `false`.
+- Run one already proposed workspace command after successful edits when the edit producer explicitly reports no repair is
+  needed and the session's controls and context remain current. Ordinary commands retain their existing completion evidence
+  role.
+- **macOS command cleanup kills a descendant caught mid-exec.** A command's
+  escaped descendant whose environment was unreadable because it was between
+  exec images (as a framework Python is right after it starts) was skipped by
+  the cleanup kill, found alive afterwards, and turned a successful command
+  into a failed one. It is now re-read and killed. An exited orphan that
+  launchd has not yet reaped is also no longer counted as a survivor.
+
+### Security
+
+- Update Wasmtime and WASI to 50.0.3, URL parsing to url 2.5.9, and cookie handling to cookie 0.18.3 for security fixes.
+
+## v0.10.202
+
+### Breaking
+
+- Approval-review schema builders, decision records, screen results, and reviewer
+  callbacks now retain their generated field types. Partial policy and usage
+  references are decoded at their existing owners while preserving nominal
+  containers, extra fields, scalar fallbacks, and malformed-value refusals.
+  Runtime grants, denials, memoization, and cost accounting remain unchanged.
+  Refs #9347.
+
+  Migration:
+
+  Decision fields such as `approved` now reject incompatible assignments. Treat
+  `cost_usd`, `risk`, and `authorization` as nullable rather than assuming a
+  reviewer answered or a provider reported its cost:
+
+  ```harn,ignore
+  const cost = decision.cost_usd
+  if cost != nil {
+  harness.stdio.println(cost * 100.0)
+  }
+  ```
+
+  Use `ApprovalReviewDecision`, `ApprovalReviewer`,
+  `ApprovalReviewScreenVerdict`, and `ApprovalReviewVerdictSchema` for generated
+  results. Decode opaque application metadata before accessing its fields.
+- Monitor sources and waits retain their state type through `MonitorSource<T>`,
+  `MonitorWaitOptions<T>`, and `MonitorWaitResult<T>`. GitHub, Linear, and Slack
+  monitor factories expose named state records. Raw provider values remain
+  `unknown`, including extra fields and nominal record containers. Slack and
+  Linear pollers now handle the initial absent push event instead of rejecting it.
+  Refs #9347.
+
+  Migration:
+
+  Give custom pollers a state contract when static field checking is needed:
+
+  ```harn,ignore
+  import { MonitorSource, wait_for } from "std/monitors"
+
+  type ReadyState = {ready: bool}
+  const source: MonitorSource<ReadyState> = {poll: { _ -> {ready: true} }}
+  const result = wait_for(harness.runtime, {
+  timeout: 1s,
+  source: source,
+  condition: { state -> state.ready },
+  })
+  if result.state != nil {
+  harness.stdio.println(result.state.ready)
+  }
+  ```
+
+  Check `result.state` before field access because an interrupted wait may have
+  no polled state. Decode opaque provider data with `schema_expect` or
+  `schema_parse` instead of reading fields through an erased dictionary:
+
+  ```harn,ignore
+  type MessageFields = {channel?: string, text?: string, ...dict<string, unknown>}
+  const message = schema_expect(state.message, schema_of(MessageFields))
+  ```
+
+  See the [monitor reference](../docs/src/stdlib/monitors.md) for the exported
+  types and event-envelope decoder.
+- Pattern-learning session readers and observation constructors now retain typed
+  tool sequences, run groups, command ledgers and normalized observations.
+  Partial references preserve existing values, nominal containers, extension
+  fields and conditional malformed-value refusals. Refs #9347.
+
+  Migration:
+
+  Use `PatternCommandLedgerEntry<TExitCode>`, `SessionRun`, and
+  `PatternLearningObservation` for generated results. Decode a raw session command's
+  `exit_code` or the raw `pl_run_goal_outcome` payload before reading typed fields;
+  those values remain `unknown` because their producer owns their shape. A
+  sanitized command's `exit_code` is `int?`, so check for `nil` before arithmetic.
+  Event extensions also require decoding:
+
+  ```harn,ignore
+  type EventExtension = {source: string, ...dict<string, unknown>}
+  const extension = schema_expect(event.extension, schema_of(EventExtension))
+  harness.stdio.println(extension.source)
+  ```
+- UI resource registration metadata and JSON-RPC message parameters now retain
+  their generated field types. Host capability normalization decodes the MCP,
+  legacy app, and OpenAI app dialects once while preserving their precedence,
+  scalar coercions, nominal records, and malformed-field refusals. Runtime
+  payload values and extension fields remain unchanged. Refs #9347.
+
+  Migration:
+
+  Treat application-specific tool arguments, context values, and browser
+  permissions as opaque until decoded. Replace direct field access such as
+  `call.params.arguments.window` with a schema check:
+
+  ```harn,ignore
+  type RefreshArguments = {window: string}
+  const arguments = schema_expect(
+  call.params.arguments,
+  schema_of(RefreshArguments),
+  )
+  harness.stdio.println(arguments.window)
+  ```
+
+  Use the same pattern for a value from
+  `update.params.structuredContent.selection` or
+  `registration.meta.ui.permissions`. Generated fields such as
+  `call.params.name` and `registration.meta.ui.csp.connectDomains` now reject
+  incompatible reads and writes during source checking.
+- **Verification results retain their declared field types (#9347).**
+  `std/verification` re-exports its owning types instead of erasing command
+  receipts. Diagnostic deltas, ladder entries, HUD models, and freshness
+  results now have explicit field contracts. Record decoders preserve nominal
+  containers, legacy scalar coercions, and extension fields.
+
+  Migration: read `VerificationStartedCheck.started.status` as a string,
+  replacing assignments that relied on its erased type. Guard a HUD model's
+  optional `last_check`, `next_check`, and `full_check` before accessing their
+  fields. Use optional access or a nil guard for indexed ladder entries, and
+  decode their `command` and other opaque metadata with `schema_parse` or
+  `schema_expect` before reading nested fields.
+- **Workflow stage helpers now check their result fields (#9347).** Condition, verification, outcome, artifact proposal,
+  retry, and execution results have explicit types. Runtime values and extra options are preserved, but source that treats
+  optional lists as present or reads custom fields from opaque payloads must change.
+
+  Migration: replace direct iteration over `verdict.findings` or `verdict.checks` with an empty-list fallback. Decode custom
+  payloads before reading their fields, and validate handled static results before requiring their payload.
+
+  ```harn
+  import { WorkflowPreparedStage } from "std/workflow/options"
+  import {
+    workflow_evaluate_verification,
+    workflow_prepare_static_stage,
+    workflow_stage_attempt_outcome,
+  } from "std/workflow/stage"
+
+  type CustomVerification = {label: string}
+
+  fn main(harness: Harness) {
+    const verdict = workflow_evaluate_verification()
+    const findings = verdict.findings ?? []
+    const checks = verdict.checks ?? []
+    require findings == [], "no findings are expected"
+    require checks == [], "no checks are expected"
+    const attempt = workflow_stage_attempt_outcome(
+      {node: {kind: "stage"}, verification: {label: "custom"}},
+    )
+    const metadata = schema_expect(attempt.verification, schema_of(CustomVerification))
+    require metadata.label == "custom", "custom metadata must survive"
+    const raw = workflow_prepare_static_stage(
+      harness.agent,
+      harness.interaction,
+      harness.tools,
+      {node: {kind: "fork"}},
+    )
+    const prepared = schema_expect(raw, schema_of(WorkflowPreparedStage))
+    require prepared.result.text == "forked", "the fork payload must be present"
+    harness.stdio.println("stage result migration assertions reached")
+  }
+  ```
+- **Run and session usage retain measured cache coverage (#11397).** Public usage views
+  include the canonical cache-category report counts and an optional physical
+  provider-call count, so clients can distinguish complete totals, partial
+  subtotals, measured zero, and legacy unknown coverage. The JSON fields remain
+  optional for older records.
+
+  Migration: Rust consumers constructing `LlmUsageRecord`, `RunViewUsage`, or
+  `LlmTraceUsageSummary` with exhaustive literals must supply the new optional
+  fields or use `..Default::default()`. Exhaustive patterns must include the new
+  fields or `..`. Treat absent coverage as unknown rather than zero, and compare
+  category report counts with physical `provider_call_count`, not logical
+  `call_count`.
+- Generate Swift and TypeScript provider-catalog field shapes from the existing JSON Schema.
+  Swift public properties, unsigned fee allowances and decoding defaults remain unchanged.
+  TypeScript now includes the supported Bedrock batch format, permits omitted completion-review scrutiny,
+  and restricts recurring pricing days to the seven weekday literals already accepted by the runtime.
+
+  Migration: Read optional review scrutiny with `review.scrutiny ?? "standard"`.
+  Annotate weekday arrays as `HarnRecurringPricingWindow["days"]` instead of `string[]`;
+  the accepted values remain `mon`, `tue`, `wed`, `thu`, `fri`, `sat`, and `sun`.
+- Preserve open maps and ordinary JSON Schema constraints in non-strict Anthropic
+  tool definitions. Strict tools and structured outputs retain strict projection.
+
+  Migration: Rust consumers matching `SchemaCompatProfile` must handle
+  `AnthropicLenient`. Schemas with arbitrary keys no longer become empty closed
+  objects unless the tool explicitly requests `strict: true`.
+- **Skill frontmatter metadata survives startup discovery (#11423).**
+  `SkillManifest` now exposes `metadata: Option<BTreeMap<String, String>>`,
+  and both full skill entries and metadata-only discovery entries preserve it.
+  Metadata is an optional opaque string map; non-string values are rejected at
+  the frontmatter boundary. Metadata does not grant tool permissions.
+
+  Migration: add `metadata: None` to exhaustive `SkillManifest` struct literals,
+  or use `..SkillManifest::default()` when its remaining defaults are appropriate.
+  Skill authors must use string values in metadata, quoting numeric or boolean
+  values when they are intended as strings. Absent or null metadata stays absent.
+- Cache stable native tool definitions separately from session context while
+  retaining automatic conversation caching on supported routes.
+
+  Migration: Rust consumers matching `BreakpointPlacement` must handle
+  `ToolsAndTopLevel { tool_index }`. Receipt consumers must accept
+  `style: {"tools_and_top_level":{"tool_index":N}}` alongside the existing
+  string styles; the zero-based index identifies the final non-deferred native tool.
+
+### Added
+
+- **Agent tools and terminal callbacks can read the loop's current budget (#7619).**
+  `harness.agent.session_loop_budget(session_id)` returns the existing loop-owned
+  iteration and grant projection, with an unavailable measurement distinct from
+  zero. Reads don't change budget or terminal retry policy.
+
+### Changed
+
+- Record a fresh learned-workflow execution study on Harn v0.10.201, including
+  explicit unknown ancillary costs, ordinary qualified dispatch, user controls,
+  and refusal of an older qualification report.
+- Triage reference readers retain typed container fields and preserve legacy
+  summary fallbacks and scalar text normalization. Start My Day feeds return
+  typed events and emission receipts with caller metadata.
+- Transcript, canon and forge reference readers preserve nominal struct
+  containers alongside dictionaries.
+- Agent prompts consolidate completion, native tool use and directive instructions while preserving authorization,
+  evidence and directive lifetime rules. Prompt overrides accept their declared string and callback forms.
+
+### Fixed
+
+- **Project session updates for standard ACP clients.** Context usage now uses the
+  canonical request estimate and effective capacity; cumulative session cost
+  remains explicitly unmeasured. Notices and completed compaction
+  receipts respect the client's standard capability grants.
+  Refs [#10763](https://github.com/burin-labs/harn/issues/10763).
+- Tool registries reuse prepared shared schema resources within each catalog
+  validation, avoiding repeated whole-corpus initialization for generated
+  adapters while preserving schema and reference checks.
+- A confined child on Linux can read the host facts runtimes size themselves
+  from: CPU topology (`/sys/devices/system/cpu`, `/sys/devices/system/node`),
+  cgroup limits (`/sys/fs/cgroup`) and the huge page mode, all read-only, so
+  DuckDB, the JVM, Go and BLAS-backed numerics start inside the sandbox. The
+  system read roots and standard devices now come from one `system_runtime`
+  section of the known-paths registry, which also adds `/sbin`, the NixOS
+  system profile and `/dev/full`. Procfs file reads are granted wherever
+  Landlock is enforced, since Landlock is what keeps a confined task out of
+  its neighbours' entries, instead of only when Yama's ptrace scope is 1 or
+  higher.
+- **Finished commands no longer scan every host process (#11398).** On Linux,
+  a guardian with confirmed subreaper custody retires the descendants a
+  finished command left behind from its own child list, so a command's cost no
+  longer grows with the number of processes on the host. The cleanup record
+  names each retired child and states custody rather than a host census. A
+  guardian whose subreaper request is refused falls back to the census and
+  says so. Other platforms read one lighter process table per cleanup pass.
+- Resolve recorded workspace paths into the current replay workspace before
+  checking tool permissions. Live branches retain workspace boundaries and
+  sensitive-path checks without access to the original working copy.
+- Keep reader paths in their known working directory when a shell redirection's
+  file path is dynamic. Unresolved commands and directory changes retain their
+  refusals. Dynamic destinations still require approval, and descriptor routing
+  retains unresolved execution semantics.
+- Source release smoke now shares the release builder's target-specific compiler
+  profile and Linux swap preparation, so it tests the settings used for distributed
+  binaries instead of using a different LTO profile on ARM and macOS.
+  Both build paths stream host resource readings through the existing telemetry
+  runner to preserve diagnostics when a runner shuts down during compilation.
+- Touched-test repeatability builds and reruns the optimized, assertion-enabled
+  CI interpreter profile. Discovery and execution use the same build profile;
+  the existing test deadlines, iteration floor and wall budget remain enforced.
+- Release requests now accept an explicit consumer pull request and carry it through
+  candidate dispatch to consumer rehearsal, with matching dry-run planning and the existing pairing validator.
+  The candidate's source and containment rules and publication binding still apply.
+- Touched-test repeatability now stages a freshness-certified Harn inventory
+  reader before workspace builds can replace the Cargo executable. Inventory
+  validation and repeatability coverage requirements remain enforced.
+  Manual runs on main use the nightly's recent-change window and can report a
+  measured recovery to scheduled suite health.
+- Touched-test selection uses a released bootstrap CLI before Rust cache setup,
+  avoiding a source build just to select tests. The inventory reader and tests
+  continue to use the checked-out source.
+- Scheduled suite health now counts manual source-build release smoke runs, which
+  exercise the same platform capability checks as scheduled runs. Candidate
+  archive smoke remains separately qualified by the release workflow.
+- Keep unchanged workspace facts as standing context instead of repeating them on
+  every agent turn. Root and mount changes still deliver an update; clearing a
+  previously delivered anchor withdraws its active facts.
+- The local workflow lint now requires the pinned actionlint build that CI uses
+  and names the version it found otherwise, so an older actionlint no longer
+  reports false syntax errors on workflows that use background steps. Developer
+  setup replaces a mismatched actionlint instead of keeping it.
+- A release whose commits pair with two consumer pull requests can now be promoted
+  through one explicit consumer pull request, but only when the revision it
+  rehearses contains every paired pull's head. A pull that is not contained
+  refuses by name, and the rehearsal binding records the superseded pulls.
+- The native CI overlap check identifies the actual fixture wait step, so a
+  duplicate display name cannot hide a wait moved after the tests.
+- Consumer checks retry temporary download refusals for an archive whose source
+  identity and digest have already been measured. Missing, denied, or changed
+  archives still refuse qualification (#10566).
+- **Release rehearsals.** Renewed consumer recording authority can read pull
+  requests during the source-bound freshness recheck from #11406. Successful
+  paired consumer runs no longer fail final binding solely because that
+  credential omitted read access to the selected and superseded pull requests.
+- **Release publication rechecks consumer components (#11421).** A combined
+  rehearsal refuses publication if a component's current head is no longer
+  contained in the rehearsed revision or its ancestry can't be measured.
+- Avoid repeatedly validating unrelated syntax subtrees while checking CLI localization calls.
+  Keep canonical compiler parsing and strict validation of every registered message call.
+- Generate timeline records and tool annotations from their owning Rust contracts across host bindings.
+  Preserve the four tool safety hints during serialization instead of dropping them.
+  Schema field order now determines optional Python positional arguments and Swift memberwise initializer
+  argument order; existing field names and Python defaults are unchanged.
+- **Confined JVM commands retain launcher options (#11449).** Isolated and granted sessions preserve `JAVA_TOOL_OPTIONS`,
+  including a caller's private Java temporary directory, while keeping ungranted credentials out of child processes.
+  Confined JVM commands without an explicit Java temporary directory use the same private temp directory as other tools.
+- Pull request consumer checks read the current pairing declaration at the source
+  head under test. Rerunning the pin job refreshes an edited declaration while
+  retaining the original authenticated CLI artifact. Both candidate attempts use
+  the newly captured consumer revision and pairing.
+- Release certification follows the native workflow's returned run ID while GitHub
+  has not yet reported its purpose. Queued qualification no longer expires as a
+  missing dispatch; exact source and terminal receipt checks still decide admission.
+- Workspace file writes through shell redirection and truncation now follow
+  ordinary command-write approval and confinement even when Git tracks the file.
+  The command scanner no longer launches Git probes or treats these writes as
+  never approvable. Unresolved execution roots, unrelated destructive commands,
+  sensitive-path policy and process confinement retain their existing guards.
+  Literal targets use the shell parser's expansion facts, including quoted
+  metacharacters. Equivalent GNU zero-size spellings retain the unresolved-root
+  floor; known-root command writes remain eligible for ordinary permissions.
+- **ACP prompt results retain the goal assessment from terminal checkpoints (#10639).**
+  Hosts receive `goal_outcome` beside the terminal without treating successful
+  delivery as task achievement. Rust embedders can use the atomic prompt
+  receipt API; the older terminal-only methods remain as deprecated adapters.
+- **Release recovery.** Completed consumer repairs now recheck the original
+  source's required adaptations against the tested consumer commit. The
+  publication freshness checks from #11421 also cover this reuse path, including
+  changed component heads, incomplete source history and local Git replacement
+  or graft views.
+
+## v0.10.201
+
+### Breaking
+
+- **Run-tape format 10 supports stable redacted placeholders (#10792).** Model
+  requests and tool arguments match after credential redaction. Older recordings
+  remain readable and need a new full recording for branching. Lossy binary
+  redaction and invalid or unmeasured metadata remain refused; secret-bearing
+  file effects remain unservable, and prompt edits require intact source
+  provenance.
+
+  Migration: create a new full recording before branching from a tape recorded
+  with an older format. Rust consumers matching `TapeRecordKind::PayloadRedaction`
+  must match `TapeRecordKind::PayloadRedaction { replay }` and inspect its
+  `RedactionReplay` eligibility; only `StablePlaceholder` permits replay.
+- **Runtime content fingerprints include the linked artifact identity (#11334).**
+  `RuntimeContentFingerprint` adds the public `artifact_id: Option<String>` field,
+  and its content digest now includes the executable or shared library identity.
+
+  Migration: obtain measured fingerprints with
+  `harn_vm::runtime_content::runtime_content_fingerprint().clone()` rather than
+  constructing the record directly. Synthetic records must explicitly set
+  `artifact_id` to `None`; they do not prove native implementation identity.
+  Requalify learned workflows against the installed artifacts because older
+  qualification reports intentionally fail the new identity check.
+- **Tool policy records retain their declaration source (#11334).**
+  `ToolPolicy` adds `source: ToolPolicySource` so explicit execution declarations
+  remain distinct from legacy annotation projections across adapters.
+
+  Migration: Rust code constructing `ToolPolicy` directly must supply
+  `source: ToolPolicySource::Declared`; TypeScript literals use
+  `source: "declared"`. JSON policies default to declared;
+  projected legacy annotations carry `source: "legacy_annotations"`.
+- **Retained tool proposals have explicit confirmation and resolution events (#11353).**
+  `ToolBatchDispositionReceipt` adds optional `retained_proposal_id` and
+  `source_tool_call_id` fields. `ToolBatchDisposition` adds `Resolved`, and
+  `ToolBatchProposalStatus` adds `Confirmed`. The non-exhaustive `AgentEvent`
+  enum includes `ToolBatchProposalResolution`.
+
+  Migration: initialize both new receipt fields to `None` when constructing
+  a receipt without a retained proposal. Handle `Resolved` as a control
+  decision rather than an executed tool attempt, and handle the `Confirmed`
+  proposal status. Regenerate protocol bindings for the new event. Consume
+  serialized events by their tagged `type` names rather than Rust enum
+  ordinal positions.
+
+- **Session replacement returns its reminder accounting (#11353).**
+  `harness.agent.session_replace_messages` returns a dictionary rather than
+  `nil`, reporting preserved, expired, decremented and deduplicated reminders.
+
+  Migration: consume or discard the returned dictionary. Remove `nil` return
+  annotations or assertions around this call; callers already discarding its
+  result need no change.
+- **Capture final command output separately from shell setup.** Command tools accept `capture.final_stage` and return a
+  typed captured or unmeasured observation through foreground and terminal background results. The runner preserves
+  one-shell execution, redaction, live output and cancellation, and supplies no attribution for unsupported syntax or
+  transport. This enables verifier consumers to exclude earlier summaries without treating command output as proof that
+  tests ran. See [#11379](https://github.com/burin-labs/harn/pull/11379).
+
+  Migration: Rust embedders that exhaustively match `harn_hostlib::process::OutputCapture` must handle the Unix
+  `PipeWithStage` variant alongside ordinary pipe capture. `DescriptorTransfer::inherited` now takes a second slice
+  containing separately owned startup descriptors; pass `&[]` when there are none. Harn command calls retain their existing
+  behavior unless final-stage capture is requested.
+- Goal reminders can omit an objective already present verbatim in a selected
+  user message, while retaining full durable text and distinct criteria. Typed
+  goal projections require `lifecycle: managed | context` and
+  `objective_covered_body`. Context projections render saved goals without
+  participating in managed retarget or completion policy. Goal rendering stays
+  with the canonical formatter; no source anchors or message-origin fields are
+  added.
+
+  Migration: direct `GoalPinProjection` constructors must add `lifecycle` and
+  `objective_covered_body`. Use `"managed"` for an active goal that participates
+  in retarget and completion policy, and `"context"` for saved advisory context.
+  For example, `{spec: goal}` becomes
+  `{spec: goal, lifecycle: "managed", objective_covered_body: full_body}`;
+  using the full reminder body preserves its text without shortening. Prefer
+  the projection returned by `pin_reminder`, which prepares both renderings
+  through the canonical formatter. Apply any custom prefix or length bound to
+  both reminder renderings.
+
+### Added
+
+- Qualify reviewed tools with fresh execution evidence using `std/agent/learned`,
+  then select them through ordinary agent tool dispatch with typed decision
+  receipts, argument binding and semantic checks, enforced read-only preflight,
+  explicit runtime dispositions, source identities, verification, and fallback
+  (#11334).
+- `scripts/install_target_gc_maintenance.sh` accepts `HARN_TARGET_GC_SCHEDULE=none`.
+  It installs the target-cache collector wrapper and removes any daily schedule the
+  installer published before, for a host whose own maintenance job runs the wrapper.
+- Agent results retain the request context matched to the first successful actor response, so callers can distinguish
+  delivered instructions from prepared context, failed transport, and helper-only inference.
+- Expose typed shell exit evidence through `std/command` and command execution semantics, distinguishing proven command
+  chains from masked or unmeasured zero exits without changing shell behavior.
+
+### Changed
+
+- CLI localization generation now runs in Harn, with typed catalog and compiler-AST validation.
+  Generated message plans and scaffolded project files retain their existing behavior.
+  Generation refuses symlinked output files instead of overwriting their targets.
+- Canon feedback readers decode legacy event, tool-result, slice and reminder
+  containers before accessing fields, preserving extension fields, fallback
+  precedence, path coercions and host-owned reminder validation.
+- Forge pull-request normalization retains decoded envelope, repository and
+  revision contracts while preserving raw fields, scalar normalization and
+  provider-specific fallbacks. Connector binding matches keep their existing
+  duplicate-path refusal.
+- CI workflow helpers handle absent strategy and action-run containers before
+  decoding hyphenated keys, preserving false, zero and empty-string values.
+- Foreground embedding checks reuse the workspace dependency feature selection while still building only the standalone
+  example and running its initialization controls. A Cargo unit-graph guard rejects duplicate dependency compilation.
+- macOS CI installs required language servers during workspace-cache restoration, with an explicit prerequisite before tests.
+- Agent responses execute authored mutations after successful coissued observations
+  without another confirmation turn. Current controls, context, permissions and
+  resource checks still apply. Dependent observations must be requested before
+  authoring an edit; verification and completion retain their phase boundaries.
+- Mixed tool batches retain deferred call arguments for explicit resume or discard after observing results. Confirmed calls
+  pass through the original dispatcher and current policy. Accepted control changes and compaction invalidate pending
+  proposals, while synthetic deferrals and discarded proposals no longer count as execution attempts.
+
+### Fixed
+
+- **Optional-chain lint preserves declared fields in nested open records
+  (#9347).** Typed optional fields stay typed through property access and literal
+  string subscripts. Unknown extension keys and declared untyped values are
+  reported once even when they occur later in a chain through typed maps.
+- Literal string subscripts preserve declared record field types and typed row
+  tails, including raw strings; incompatible return types now fail checking
+  consistently with property access.
+- Empty dictionary fallbacks retain typed map values and record field types.
+  A nullable record falling back to `{}` keeps its fields optional; incompatible
+  callback arguments, returns, and writes remain type errors.
+- **Command-bound Git grants can clone private GitHub repositories (#11321).**
+  Supported confined macOS hosts keep the complete checkout private during
+  transfer, then publish an ordinary repository to a new destination before
+  foreground or background commands report success. Existing destinations are
+  preserved; destinations on a different filesystem from the private transfer
+  directory are refused before login exposure. Credential helpers, templates
+  and tracing cannot receive the login, and options that execute programs or
+  write configuration remain ungranted.
+- Recheck guarded tool execution after approval waits, and retire tool-failure
+  completion evidence from an objective the operator explicitly replaced.
+- Check learned argument bindings against the actual invocation after tool
+  interception, refusing rewritten values before execution.
+- Enforce declared read-only tool policies for local and served MCP handlers;
+  preserve the execution policy through the connected MCP tool catalog.
+- Preserve legacy tool classifications as advisory metadata rather than applying
+  preparation restrictions to existing tool handlers.
+- Retain deterministic mock-error billing receipts so transport retries preserve
+  their measured zero or simulated cost in complete agent accounting.
+- The target-cache collector now scans dot-named entries, such as the `.cache-src`
+  target of a checkout under `.cache/`, which it used to skip while reporting a
+  complete scan. A root whose entries the walk did not all cover, or could not
+  count, makes the pass `partial` and is reported as `unscanned_roots`.
+- Keep authored and provider-normalized message fingerprints in one bounded cache
+  so growing tool-call transcripts do not repeatedly hash unchanged history.
+- Require a successful owning consumer workflow and measured pass before CI can
+  approve a change. Matching job and step names no longer excuse different failed
+  tests, and unused automatic baseline builds and rehearsals have been removed.
+- Provider requests now pair each tool result with the name of its actual
+  invocation, including when confirmation dispatches a stored operation through
+  a different handler. Stored execution records retain the semantic handler name.
+- Resolve command-reader paths from explicit working directories and literal POSIX
+  `cd` success chains before workspace approval. Keep workspace authority fixed and
+  retain conservative checks for ambiguous shell control flow or earlier processes
+  that could change later directory entries.
+- Prepared package generations can be used from read-only application bundles
+  without creating installation locks. Shared readers retain publication and
+  generation leases; initializers that need to publish reload package authority
+  after acquiring the installation lock.
+- Tool outcome summaries and execution traces exclude deferred, skipped, and
+  resolved synthetic results. Their paired feedback and original proposals remain
+  in the transcript and audit history.
+- CI cache checks retain typed matrix rows when expanding cache families and
+  checking audit jobs. Checks that require static rows now refuse matrix and
+  include expressions; runner checks still inspect known axes when include
+  rows are dynamic.
+- **CI policy workflow decoding retains typed fields (#9347).** Action lifecycle
+  fields, runner selectors, timeouts, cancellation controls, and path filters
+  are checked at their owning boundary; malformed values are refused instead
+  of being silently coerced.
+- Transcript normalization decodes legacy message, tool call and usage containers
+  before reading their fields and preserves raw payloads and extension fields.
+  Argument diagnostics now distinguish encoded JSON null from absent arguments
+  and accept valid argument objects containing their own `_raw` key.
+- Keep deferred tool instructions with their discovered schemas instead of advertising unloaded tools in the initial
+  system prompt. Native tool search retains a stable system and tool prefix; client discovery reveals the same
+  instructions with each promoted tool.
+
+  Progress reporting uses that same guidance path, including custom tool names and nudges, so deferred progress tools
+  do not leave invocation instructions in the initial system prompt.
+- Explicitly resumed edits execute after successful reads in the same response,
+  without another confirmation round. Current permissions, controls and context
+  are checked again before execution; fresh edits and verification retain their
+  phase boundaries.
+- Confined commands retain Corepack's installed package-manager location when
+  Harn relocates workspace caches, so an already installed pnpm or Yarn remains
+  available offline. Existing filesystem and network restrictions still apply.
+- Keep advisory diagnostics distinct from verified runtime failures, and avoid repeating raw tool output as review guidance
+  by default.
+- Load shared skills with standard description metadata by resolving the compact card
+  from `short`, `metadata.short-description`, or `description`.
+  Explicit invalid cards still fail validation.
+- Do not certify a shell check from a successful envelope when a known execution wrapper's child arguments could not
+  be resolved. Environment assignments and ordinary external programs retain their existing exit evidence.
+- Use Anthropic's published $0.10 per million cached input tokens when estimating Sonnet 5.5 calls.
+
+### Security
+
+- A host-declared sandbox root (a process read, write or Unix-socket root, or
+  a capability read-only root) is resolved one component at a time, keeping
+  each directory's on-disk spelling, and a root reached through a link that
+  sits where a confined process can write is not granted. A write or socket
+  root on or over the user's git, gh or ssh configuration is not granted
+  either. Each refusal is reported once with the remedy.
+
 ## v0.10.200
 
 ### Breaking

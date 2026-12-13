@@ -242,8 +242,8 @@ Normalize connector-derived inbox items into host-renderable dashboard cards:
 | `triage_normalize(input, options?)` | Convert a TriggerEvent or provider payload into `harn.triage_event.v1`, preserving provider raw payload separately |
 | `triage_dedupe_key(provider, source_kind, source_url, source_id?)` | Build a stable dedupe key from provider-neutral source provenance |
 | `triage_dedupe_events(events)` | Drop duplicate triage events by stable dedupe key |
-| `triage_emit(input, options?)` | Validate and append a triage event to the EventLog, returning an emit receipt |
-| `triage_start_my_day(inputs, options?)` | Build a deduped Start My Day feed and optionally emit each event |
+| `triage_emit(obs, input, options?)` | Validate and append a triage event to the EventLog, returning an emit receipt |
+| `triage_start_my_day(obs, inputs, options?)` | Return a `TriageFeed` with typed events and receipts, optionally emitting each event |
 
 ### std/monitors
 
@@ -1937,6 +1937,13 @@ operation data are stable for durable orchestration; `command_policy`,
 `approval`, captured output text, and new status/category values are diagnostic
 and may grow additively. Compose adapters with these aliases instead of copying
 their record shapes or widening them to `dict`.
+
+`GitCommandResult` exposes optional `stdout_truncated` and `stderr_truncated`
+booleans from the process adapter. `true` means inline output was truncated;
+`false` means the adapter did not report truncation, including when capture
+was disabled. An absent field reads as `nil` and does not prove completeness.
+These fields report the adapter's evidence; they do not enable bounded capture on an adapter that
+doesn't support it.
 
 `git_tools(...)` defaults to read-only helpers (`git_status`,
 `git_current_branch`, `git_log`, `git_diff`, `git_branch_list`, and
