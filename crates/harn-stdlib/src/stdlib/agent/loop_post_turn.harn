@@ -1,7 +1,7 @@
 import {
+  command_ledger_after_digest,
   command_ledger_has_awaited,
   command_ledger_hold,
-  command_ledger_after_digest,
   command_ledger_reconcile,
   command_ledger_release,
   command_ledger_should_hold,
@@ -16,16 +16,16 @@ import {
 import { agent_daemon_step } from "std/agent/daemon"
 import { agent_feedback_emit } from "std/agent/feedback"
 import { CompletionDirectiveReceipt, agent_evaluate_completion } from "std/agent/judge"
-import { AgentToolDispatch, __tool_names_by_status } from "std/agent/loop_result_status"
 import {
   AgentLoopCommandHoldInput,
   AgentLoopCommandHoldResult,
   CommandCompletionAttempt,
 } from "std/agent/loop_command_hold_types"
 import { __dispatch_tool_calls } from "std/agent/loop_resource_dispatch"
-import { __tool_registry_entry } from "std/agent/loop_tool_calls"
+import { AgentToolDispatch, __tool_names_by_status } from "std/agent/loop_result_status"
 import { __agent_loop_with_llm_render_context } from "std/agent/loop_support"
 import { __agent_loop_verified_completion } from "std/agent/loop_terminal"
+import { __tool_registry_entry } from "std/agent/loop_tool_calls"
 import {
   AGENT_LOOP_REJECTED_TURN_MARKER,
   __agent_loop_pop_rejected_assistant_turn,
@@ -88,13 +88,10 @@ fn __command_hold_complete_tools(
   const receipt = "command-completion-${harness.random.uuid()}"
   const calls = handles.map(
     { handle ->
-      {
-        id: "${receipt}/${handle}",
-        name: tool_name,
-        arguments: {handle_id: handle, timeout_ms: 0},
-      }
+      {id: "${receipt}/${handle}", name: tool_name, arguments: {handle_id: handle, timeout_ms: 0}}
     },
-  ).to_list()
+  )
+    .to_list()
   agent_session_record_assistant(
     harness.agent,
     session_id,
@@ -259,11 +256,7 @@ pub fn agent_loop_command_hold_transition(
     }
     const completion_dispatch = attempt.completion
     if completion_dispatch != nil {
-      ledger = command_ledger_after_digest(
-        ledger,
-        harness.clock.monotonic_ms(),
-        input.command_wait,
-      )
+      ledger = command_ledger_after_digest(ledger, harness.clock.monotonic_ms(), input.command_wait)
       return {
         action: "proceed",
         ledger: ledger,
@@ -801,10 +794,7 @@ pub fn agent_loop_post_turn_transition(
       budget_decisions: applied.decisions,
     }
   if applied.stop {
-    return {
-      action: "break",
-      state: next + pick(applied, ["final_status", "stop_reason"]),
-    }
+    return {action: "break", state: next + pick(applied, ["final_status", "stop_reason"])}
   }
   return {action: "continue", state: next}
 }

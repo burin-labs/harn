@@ -8,10 +8,7 @@ pub type CommandCompletionDispatch = {
   audit_flushes: list,
 }
 
-pub type CommandCompletionAttempt = {
-  interrupted: bool,
-  completion: CommandCompletionDispatch?,
-}
+pub type CommandCompletionAttempt = {interrupted: bool, completion: CommandCompletionDispatch?}
 
 pub type AgentLoopCommandHoldInput = {
   ledger: list,

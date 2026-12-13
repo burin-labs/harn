@@ -1,9 +1,9 @@
+import { agent_progress_payload_value } from "std/agent/progress"
 import {
   agent_emit_event,
   agent_session_await_inbox,
   agent_session_drain_command_updates,
 } from "std/agent/state"
-import { agent_progress_payload_value } from "std/agent/progress"
 
 // Command Ledger + Hold.
 //
@@ -242,13 +242,14 @@ pub fn command_ledger_ingest(ledger: any, dispatch_results: list?, now_ms: any, 
   return out
 }
 
-/** Ingest the process owner's roster without interpreting a tool's payload. */
-pub fn command_ledger_ingest_handles(
-  ledger: list,
-  handles: list,
-  now_ms: int,
-  cw: dict,
-) -> list {
+/**
+ * Ingest the process owner's roster without interpreting a tool's payload.
+ *
+ * @effects: []
+ * @errors: []
+ * @api_stability: experimental
+ */
+pub fn command_ledger_ingest_handles(ledger: list, handles: list, now_ms: int, cw: dict) -> list {
   let out = ledger
   for handle in handles {
     const id = trim(to_string(handle?.handle_id ?? ""))
@@ -267,7 +268,13 @@ pub fn command_ledger_ingest_handles(
   return out
 }
 
-/** Reconcile native process ownership before consuming its queued snapshots. */
+/**
+ * Reconcile native process ownership before consuming its queued snapshots.
+ *
+ * @effects: [host]
+ * @errors: []
+ * @api_stability: experimental
+ */
 pub fn command_ledger_reconcile(
   harness: Harness,
   session_id: string,
@@ -276,12 +283,7 @@ pub fn command_ledger_reconcile(
 ) -> list {
   const snapshot = harness.tools.list_handles({session_id: session_id})
   const now = harness.clock.monotonic_ms()
-  let live = command_ledger_ingest_handles(
-    ledger,
-    snapshot?.handles ?? [],
-    now,
-    cw,
-  )
+  let live = command_ledger_ingest_handles(ledger, snapshot?.handles ?? [], now, cw)
   const entries = agent_session_drain_command_updates(harness.agent, session_id)
   let unknown = []
   const live_ids = (snapshot?.handles ?? []).map({ handle -> handle.handle_id }).to_list()
@@ -308,12 +310,7 @@ pub fn command_ledger_reconcile(
     // The waiter publishes its terminal before removing the live entry. Either
     // side of that atomic transition therefore supplies the original lease.
     const owned = (raced?.handles ?? []) + (raced?.completed_handles ?? [])
-    live = command_ledger_ingest_handles(
-      live,
-      owned,
-      now,
-      cw,
-    )
+    live = command_ledger_ingest_handles(live, owned, now, cw)
   }
   return command_ledger_apply_updates(live, entries, harness.clock.monotonic_ms(), cw)
 }
@@ -840,17 +837,20 @@ pub fn command_ledger_hold(
       harness.agent,
       session_id,
       "progress_reported",
-      agent_progress_payload_value({
-        message: __CL_WAITING_MESSAGE,
-        entries: [],
-        replace: false,
-        metadata: {
-          producer: "harn.command_hold",
-          commands: __cl_awaited_running(live).map(
-            { row -> {handle_id: row.handle_id, descriptor: row.descriptor, status: row.status} },
-          ).to_list(),
+      agent_progress_payload_value(
+        {
+          message: __CL_WAITING_MESSAGE,
+          entries: [],
+          replace: false,
+          metadata: {
+            producer: "harn.command_hold",
+            commands: __cl_awaited_running(live).map(
+              { row -> {handle_id: row.handle_id, descriptor: row.descriptor, status: row.status} },
+            )
+              .to_list(),
+          },
         },
-      }),
+      ),
     )
   }
   while true {
@@ -907,25 +907,29 @@ pub fn command_ledger_hold(
         harness.agent,
         session_id,
         "progress_reported",
-        agent_progress_payload_value({
-          message: len(__cl_awaited_running(live)) == 0 ? __CL_FINISHED_MESSAGE : __CL_WAITING_MESSAGE,
-          entries: [],
-          replace: false,
-          metadata: {
-            producer: "harn.command_hold",
-            commands: live.filter({ row -> row?.lease == "awaited" }).map(
-              { row ->
-                {
-                  handle_id: row.handle_id,
-                  descriptor: row.descriptor,
-                  status: row.status,
-                  elapsed_ms: row.last_elapsed_ms,
-                  byte_count: row.output_offset,
-                }
-              },
-            ).to_list(),
+        agent_progress_payload_value(
+          {
+            message:
+              len(__cl_awaited_running(live)) == 0 ? __CL_FINISHED_MESSAGE : __CL_WAITING_MESSAGE,
+            entries: [],
+            replace: false,
+            metadata: {
+              producer: "harn.command_hold",
+              commands: live.filter({ row -> row?.lease == "awaited" }).map(
+                { row ->
+                  {
+                    handle_id: row.handle_id,
+                    descriptor: row.descriptor,
+                    status: row.status,
+                    elapsed_ms: row.last_elapsed_ms,
+                    byte_count: row.output_offset,
+                  }
+                },
+              )
+                .to_list(),
+            },
           },
-        }),
+        ),
       )
     }
     const decision = command_ledger_decide(live, now2, cw)
@@ -942,7 +946,9 @@ pub fn command_ledger_hold(
       const terminal_succeeded = __cl_terminal_batch_succeeded(live)
       const completed_handles = live.filter(
         { row -> row?.lease == "awaited" && row.status != "running" },
-      ).map({ row -> to_string(row.handle_id) }).to_list()
+      )
+        .map({ row -> to_string(row.handle_id) })
+        .to_list()
       // A digest carrying a terminal completion re-enters the model UNCAPPED —
       // acting on results needs reasoning budget. A progress-only digest ("keep
       // waiting") is capped: the model's cheapest action (say nothing) is right.

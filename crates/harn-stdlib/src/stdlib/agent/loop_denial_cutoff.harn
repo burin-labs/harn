@@ -1,8 +1,8 @@
+import { AgentLoopCommandHoldResult } from "std/agent/loop_command_hold_types"
 import "std/agent/loop_result_status"
 import "std/agent/loop_turn_options"
 import { agent_emit_event, agent_session_record_usage } from "std/agent/state"
 import { agent_tool_handler_result_denial } from "std/agent/tool_lifecycle"
-import { AgentLoopCommandHoldResult } from "std/agent/loop_command_hold_types"
 
 pub type AgentPostDispatchUsage = {
   tokens_used: int,

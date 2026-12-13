@@ -1,5 +1,5 @@
-import { CompletionPrecheckConfig } from "std/agent/completion_precheck"
 import { CommandWaitOptions } from "std/agent/command_ledger"
+import { CompletionPrecheckConfig } from "std/agent/completion_precheck"
 import { GoalSpec } from "std/agent/goal_contract"
 import { AgentStallCheckpoint } from "std/agent/stall_types"
 // Canonical declarations for the typed agent-loop option surface.
