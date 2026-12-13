@@ -696,7 +696,7 @@ mod tests {
                 task_id: None,
                 token: Some(token.to_string()),
             },
-            &EncodingKey::from_secret(b"secret"),
+            &EncodingKey::from_secret(b"secret").expect("fixture HMAC key"),
         )
         .unwrap()
     }

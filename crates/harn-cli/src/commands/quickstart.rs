@@ -420,7 +420,7 @@ fn read_line(prompt_label: &str) -> Result<String, String> {
     );
     match editor.read_line(&prompt) {
         Ok(Signal::Success(line)) => Ok(line),
-        Ok(Signal::CtrlC | Signal::CtrlD) => Err("quickstart cancelled".to_string()),
+        Ok(Signal::CtrlC(_) | Signal::CtrlD) => Err("quickstart cancelled".to_string()),
         Ok(_) => Err("quickstart input was not accepted".to_string()),
         Err(error) => Err(format!("failed to read input: {error}")),
     }

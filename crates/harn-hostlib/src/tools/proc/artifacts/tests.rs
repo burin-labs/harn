@@ -1,5 +1,4 @@
 use super::*;
-use filetime::FileTime;
 use tempfile::tempdir;
 
 /// A fixed instant for tests that inject `now`: the sweep compares the
@@ -21,8 +20,7 @@ fn create_artifact_dir(parent: &Path, pid: u32, nanos: u128, counter: u64) -> Pa
 }
 
 fn set_dir_mtime(path: &Path, time: SystemTime) {
-    let file_time = FileTime::from_system_time(time);
-    filetime::set_file_mtime(path, file_time).unwrap();
+    std::fs::set_times(path, std::fs::FileTimes::new().set_modified(time)).unwrap();
 }
 
 fn artifacts_in(dir: &Path) -> CommandArtifacts {

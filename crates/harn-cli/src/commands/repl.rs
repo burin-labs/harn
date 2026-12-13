@@ -497,7 +497,7 @@ async fn run_repl_interactive() {
                 line_editor = editor;
                 session.eval_line(&line).await;
             }
-            Ok((_, Ok(Signal::CtrlC))) | Ok((_, Ok(Signal::CtrlD))) => {
+            Ok((_, Ok(Signal::CtrlC(_)))) | Ok((_, Ok(Signal::CtrlD))) => {
                 println!("{}", crate::localization::formatted!("Goodbye!"));
                 break;
             }

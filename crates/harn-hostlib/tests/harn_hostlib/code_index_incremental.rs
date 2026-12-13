@@ -73,7 +73,12 @@ fn write_with_fresh_mtime(path: &Path, contents: &str) {
     }
     fs::write(path, contents).unwrap();
     let secs = NEXT_MTIME_SECS.fetch_add(1, Ordering::Relaxed);
-    filetime::set_file_mtime(path, filetime::FileTime::from_unix_time(secs, 0)).unwrap();
+    std::fs::set_times(
+        path,
+        std::fs::FileTimes::new()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs as u64)),
+    )
+    .unwrap();
 }
 
 /// A small workspace with resolvable imports and parseable symbols in two
@@ -390,9 +395,10 @@ fn a_refresh_that_changed_nothing_does_not_rewrite_the_snapshot() {
         .unwrap();
     // Stamp a fixed, unmistakably old mtime so a rewrite is visible even
     // inside one filesystem timestamp tick.
-    filetime::set_file_mtime(
+    std::fs::set_times(
         &snapshot,
-        filetime::FileTime::from_unix_time(1_600_000_000, 0),
+        std::fs::FileTimes::new()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000)),
     )
     .unwrap();
     let backdated = fs::metadata(&snapshot).unwrap().modified().unwrap();

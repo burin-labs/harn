@@ -866,7 +866,6 @@ fn delta_to_value(delta: &ScanDelta) -> VmValue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filetime::{set_file_mtime, FileTime};
     use std::fs;
 
     #[test]
@@ -923,7 +922,12 @@ mod tests {
         .unwrap();
         let secs = cached_mtime / 1000;
         let nanos = ((cached_mtime % 1000) * 1_000_000) as u32;
-        set_file_mtime(&file, FileTime::from_unix_time(secs, nanos)).unwrap();
+        std::fs::set_times(
+            &file,
+            std::fs::FileTimes::new()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::new(secs as u64, nanos)),
+        )
+        .unwrap();
 
         let second = scan_incremental(&token, None, opts);
         let names = symbol_names(&second);
@@ -967,7 +971,12 @@ mod tests {
         fs::write(&file, "pub fn omega_name() {}\n").unwrap();
         let secs = cached_mtime / 1000;
         let nanos = ((cached_mtime % 1000) * 1_000_000) as u32;
-        set_file_mtime(&file, FileTime::from_unix_time(secs, nanos)).unwrap();
+        std::fs::set_times(
+            &file,
+            std::fs::FileTimes::new()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::new(secs as u64, nanos)),
+        )
+        .unwrap();
 
         // Without an explicit signal the heuristics legitimately miss this
         // rare length-preserving same-instant case...

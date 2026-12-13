@@ -416,7 +416,7 @@ mod tests {
                 exp: 4_102_444_800,
                 jti: "jwt-1".to_string(),
             },
-            &EncodingKey::from_secret(b"secret"),
+            &EncodingKey::from_secret(b"secret").expect("fixture HMAC key"),
         )
         .unwrap()
     }

@@ -76,11 +76,11 @@ keywords = ["ai", "agents", "pipeline", "llm", "language"]
 categories = ["compilers", "command-line-utilities"]
 
 [workspace.dependencies]
-jsonschema = { version = "0.60.2", default-features = false }
-referencing = "0.60.2"
-rstest = { version = "0.28", default-features = false }
+jsonschema = { version = "0.61.2", default-features = false }
+referencing = "0.61.2"
+rstest = { version = "0.29", default-features = false }
 # Native SQLite has one links owner across Harn and embedding hosts.
-rusqlite = { version = "0.41", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 # One HTTP client and one TLS crypto provider. reqwest's `rustls` feature and
 # rustls's default features both select aws-lc-rs, the provider the runtime
 # installs process-wide. HTTPS and WSS clients verify servers against the OS

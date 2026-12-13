@@ -263,8 +263,9 @@ edition = "2024"
 
 fn touch_after_snapshot(path: &Path, snapshot_max_mtime_ms: i64) {
     let base_secs = snapshot_max_mtime_ms.max(0).div_euclid(1_000);
-    let new_mtime = filetime::FileTime::from_unix_time(base_secs.saturating_add(60), 0);
-    filetime::set_file_mtime(path, new_mtime).unwrap();
+    let new_mtime =
+        std::time::UNIX_EPOCH + std::time::Duration::from_secs(base_secs.saturating_add(60) as u64);
+    std::fs::set_times(path, std::fs::FileTimes::new().set_modified(new_mtime)).unwrap();
 }
 
 #[derive(Default)]

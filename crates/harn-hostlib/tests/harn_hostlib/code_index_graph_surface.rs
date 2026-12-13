@@ -256,12 +256,12 @@ fn restored_graph_reconciles_a_commit_and_an_uncommitted_edit() {
     // A commit may replace contents without changing a file's size or mtime.
     // A HEAD mismatch must verify bytes before retaining the old graph.
     let a = dir.path().join("src/a.rs");
-    let old_mtime = filetime::FileTime::from_last_modification_time(&fs::metadata(&a).unwrap());
+    let old_mtime = fs::metadata(&a).unwrap().modified().unwrap();
     let before = fs::read_to_string(&a).unwrap();
     let after = before.replace("alpha", "delta");
     assert_eq!(before.len(), after.len());
     fs::write(&a, after).unwrap();
-    filetime::set_file_mtime(&a, old_mtime).unwrap();
+    std::fs::set_times(&a, std::fs::FileTimes::new().set_modified(old_mtime)).unwrap();
     // Git's index trusts a matching size and mtime. Where it has no inode
     // change time to compare (Windows), `git add` would stage nothing and the
     // commit would find nothing to commit. Dropping the entry forces a re-hash.
@@ -283,14 +283,14 @@ fn restored_graph_reconciles_a_commit_and_an_uncommitted_edit() {
     // A second process also sees an ordinary uncommitted edit. Its saved
     // snapshot already carries the new HEAD, so this exercises file refresh.
     let b = dir.path().join("src/b.rs");
-    let old_mtime = filetime::FileTime::from_last_modification_time(&fs::metadata(&b).unwrap());
+    let old_mtime = fs::metadata(&b).unwrap().modified().unwrap();
     let before = fs::read_to_string(&b).unwrap();
     let after = before.replace("gamma", "theta");
     assert_eq!(before.len(), after.len());
     fs::write(&b, after).unwrap();
-    filetime::set_file_mtime(
+    std::fs::set_times(
         &b,
-        filetime::FileTime::from_unix_time(old_mtime.unix_seconds() + 2, 0),
+        std::fs::FileTimes::new().set_modified(old_mtime + std::time::Duration::from_secs(2)),
     )
     .unwrap();
     let (edited_registry, edited) = registry();
