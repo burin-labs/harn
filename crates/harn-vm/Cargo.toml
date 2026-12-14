@@ -188,7 +188,7 @@ grep-regex = "0.1"
 grep-searcher = "0.1"
 walkdir = "2"
 toml = "1.1"
-serde-saphyr = "2.0"
+serde-saphyr = "3.0"
 serde = { version = "1", features = ["derive"] }
 schemars = "=1.2.3"
 ts-rs = { version = "=12.0.1", features = ["serde-json-impl"] }
@@ -234,7 +234,7 @@ buildid = "=1.1.0"
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "1.1", optional = true }
-windows-sys = { version = "0.61.2", features = [
+windows-sys = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",
