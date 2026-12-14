@@ -20,7 +20,7 @@
     "test:harn": "cargo run --quiet --bin harn -- test tests/code_librarian/query_nl_test.harn --filter"
   },
   "overrides": {
-    "js-yaml": "5.5.0",
+    "js-yaml": "5.5.1",
     "katex": "0.19.0",
     "minimatch@^10": "11.0.13",
     "react": "19.2.6",
@@ -30,14 +30,14 @@
     "smol-toml": "1.9.1"
   },
   "devDependencies": {
-    "@actions/expressions": "0.3.61",
+    "@actions/expressions": "0.3.62",
     "@eslint/js": "^10.0.1",
-    "@redocly/cli": "^2.72.1",
-    "concurrently": "^10.0.6",
-    "eslint": "^10.14.0",
-    "js-yaml": "5.5.0",
-    "markdownlint-cli": "^0.50.0",
-    "prettier": "^3.9.10",
+    "@redocly/cli": "^2.87.0",
+    "concurrently": "^10.1.0",
+    "eslint": "^10.16.0",
+    "js-yaml": "5.5.1",
+    "markdownlint-cli": "^0.50.1",
+    "prettier": "^3.10.2",
     "smol-toml": "1.9.1",
     "typescript": "^7.0.2"
   }
