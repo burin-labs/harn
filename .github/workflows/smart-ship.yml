@@ -69,7 +69,7 @@ jobs:
       && format('{0}', github.event.workflow_run.pull_requests[0].base.repo.id) == github.repository_id
       && github.event.workflow_run.pull_requests[0].base.ref == 'main'
       && github.event.workflow_run.pull_requests[0].number > 0))
-    uses: burin-labs/.github/.github/workflows/smart-ship.yml@c08aac6f9a6fe77078be244a71bb364f150f647e
+    uses: burin-labs/.github/.github/workflows/smart-ship.yml@d2a7979d2547125e2790895618167127af8980bc
     with:
       runs-on: '"ubuntu-24.04"'
       repair: false
