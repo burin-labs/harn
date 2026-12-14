@@ -162,7 +162,7 @@ fn oidc_id_token(kid: &str, secret: &[u8], issuer: &str, audience: &str, exp: i6
             "iat": 1_700_000_000,
             "exp": exp,
         }),
-        &EncodingKey::from_secret(secret),
+        &EncodingKey::from_secret(secret).expect("fixture HMAC key"),
     )
     .expect("encode id token")
 }

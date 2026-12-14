@@ -1,15 +1,13 @@
 #![cfg(unix)]
 
+use harn_hostlib::process::{install_spawner, MockProcessConfig, MockSpawner};
+use harn_hostlib::HostlibError;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, SystemTime};
 use std::{process, process::Stdio};
-
-use filetime::FileTime;
-use harn_hostlib::process::{install_spawner, MockProcessConfig, MockSpawner};
-use harn_hostlib::HostlibError;
 use tempfile::tempdir;
 
 use super::support::*;
@@ -214,15 +212,15 @@ fn command_creation_sweeps_only_owned_namespace_and_never_ambient_siblings() {
     let stale = namespace.join(format!("harn-command-cmd_{}_100_1", unused_high_pid()));
     std::fs::create_dir(&stale).unwrap();
     std::fs::write(stale.join("combined.txt"), "stale").unwrap();
-    let old = FileTime::from_unix_time(0, 0);
-    filetime::set_file_mtime(&stale, old).unwrap();
+    let old = std::time::UNIX_EPOCH;
+    std::fs::set_times(&stale, std::fs::FileTimes::new().set_modified(old)).unwrap();
     let ambient_owner = unused_high_pid();
     for counter in 1..=AMBIENT_SIBLING_COUNT {
         let ambient = temp
             .path()
             .join(format!("harn-command-cmd_{ambient_owner}_200_{counter}"));
         std::fs::create_dir(&ambient).unwrap();
-        filetime::set_file_mtime(ambient, old).unwrap();
+        std::fs::set_times(ambient, std::fs::FileTimes::new().set_modified(old)).unwrap();
     }
 
     let mut run_resp = None;
@@ -392,7 +390,11 @@ fn command_creation_pressure_caps_recent_completed_siblings_and_keeps_new_output
     let recent_completed = namespace.join(format!("harn-command-cmd_{}_100_1", std::process::id()));
     std::fs::create_dir(&recent_completed).unwrap();
     std::fs::write(recent_completed.join("combined.txt"), "recent").unwrap();
-    filetime::set_file_mtime(&recent_completed, FileTime::from_unix_time(0, 0)).unwrap();
+    std::fs::set_times(
+        &recent_completed,
+        std::fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH),
+    )
+    .unwrap();
 
     let mut run_req = dict_map();
     run_req.insert("argv".into(), vlist_str(&["bash", "-c", "echo new"]));
@@ -442,7 +444,11 @@ fn registered_result_survives_a_foreign_pressure_sweep_until_bounded_eviction() 
     let victim = namespace.join(format!("harn-command-cmd_{}_100_1", unused_high_pid()));
     std::fs::create_dir(&victim).unwrap();
     std::fs::write(victim.join("combined.txt"), "victim").unwrap();
-    filetime::set_file_mtime(&victim, FileTime::from_unix_time(0, 0)).unwrap();
+    std::fs::set_times(
+        &victim,
+        std::fs::FileTimes::new().set_modified(std::time::UNIX_EPOCH),
+    )
+    .unwrap();
 
     let child_test = "process_artifact_retention::foreign_pressure_sweep_child";
     let status = process::Command::new(std::env::current_exe().unwrap())
@@ -504,7 +510,7 @@ fn completed_artifacts_from_a_live_foreign_pid_do_not_starve_fresh_output() {
             .spawn()
             .unwrap(),
     );
-    let old = FileTime::from_system_time(SystemTime::UNIX_EPOCH + Duration::from_mins(1));
+    let old = SystemTime::UNIX_EPOCH + Duration::from_mins(1);
     for counter in 1..=2 {
         let completed = namespace.join(format!(
             "harn-command-cmd_{}_100_{counter}",
@@ -512,7 +518,7 @@ fn completed_artifacts_from_a_live_foreign_pid_do_not_starve_fresh_output() {
         ));
         std::fs::create_dir(&completed).unwrap();
         std::fs::write(completed.join("combined.txt"), "old").unwrap();
-        filetime::set_file_mtime(&completed, old).unwrap();
+        std::fs::set_times(&completed, std::fs::FileTimes::new().set_modified(old)).unwrap();
     }
 
     let mut run_req = dict_map();

@@ -20,7 +20,7 @@ harn-vm = { path = "../harn-vm", version = "=0.10.205", default-features = false
 harn-rules = { path = "../harn-rules", version = "=0.10.205", optional = true }
 base64 = "0.23"
 chrono-tz = "0.10.4"
-croner = "4.0.0"
+croner = "5.0.0"
 flate2 = "1"
 hex = "0.4"
 globset = "0.4"

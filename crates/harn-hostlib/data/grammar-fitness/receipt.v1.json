@@ -189,11 +189,11 @@
         "safe_edit"
       ],
       "package": {
-        "artifact_digest": "sha256:c1aac67f1ad71de1d6d39708d34811081c26dfa495658de6c14c34200849357c",
-        "checksum": "c1aac67f1ad71de1d6d39708d34811081c26dfa495658de6c14c34200849357c",
+        "artifact_digest": "sha256:54b3cdb7aeae9018e60908aa18937708de29338c83ecf3701de534b23d365c30",
+        "checksum": "54b3cdb7aeae9018e60908aa18937708de29338c83ecf3701de534b23d365c30",
         "name": "tree-sitter-c-sharp",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "version": "0.23.5"
+        "version": "0.24.0"
       }
     },
     {
@@ -237,11 +237,11 @@
         "safe_edit"
       ],
       "package": {
-        "artifact_digest": "sha256:d9779e392d38af4254f48be0e57b7eed4d50ec7a6e55a7e5e2e74df8f8f032d3",
-        "checksum": "d9779e392d38af4254f48be0e57b7eed4d50ec7a6e55a7e5e2e74df8f8f032d3",
+        "artifact_digest": "sha256:5be68f5b75fc311f7bef753d164d7bb891e5b63cb036c27899ca86c1d0a57c0a",
+        "checksum": "5be68f5b75fc311f7bef753d164d7bb891e5b63cb036c27899ca86c1d0a57c0a",
         "name": "tree-sitter-php",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "version": "0.25.1"
+        "version": "0.25.2"
       }
     },
     {
@@ -253,11 +253,11 @@
         "safe_edit"
       ],
       "package": {
-        "artifact_digest": "sha256:c554730d29306d9c7cdd26912638d2401378c26961e12d161a071df43f49b81b",
-        "checksum": "c554730d29306d9c7cdd26912638d2401378c26961e12d161a071df43f49b81b",
+        "artifact_digest": "sha256:3a50564a8d499f956174da3bdff36b32d99c3cf713cd8e44337a61f8fc46b60d",
+        "checksum": "3a50564a8d499f956174da3bdff36b32d99c3cf713cd8e44337a61f8fc46b60d",
         "name": "tree-sitter-scala",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "version": "0.26.3"
+        "version": "0.26.13"
       }
     },
     {
@@ -461,11 +461,11 @@
         "safe_edit"
       ],
       "package": {
-        "artifact_digest": "sha256:9d198ad3c319c02e43c21efa1ec796b837afcb96ffaef1a40c1978fbdcec7d17",
-        "checksum": "9d198ad3c319c02e43c21efa1ec796b837afcb96ffaef1a40c1978fbdcec7d17",
+        "artifact_digest": "sha256:711e236e1ae0708f911d8413c3b5656f522416cba683ea91589aebc49eda1b5a",
+        "checksum": "711e236e1ae0708f911d8413c3b5656f522416cba683ea91589aebc49eda1b5a",
         "name": "tree-sitter-sequel",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "version": "0.3.11"
+        "version": "0.3.13"
       }
     },
     {
@@ -486,5 +486,5 @@
     }
   ],
   "schema_version": 1,
-  "tree_sitter_runtime": "0.27.1"
+  "tree_sitter_runtime": "0.27.2"
 }

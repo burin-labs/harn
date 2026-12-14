@@ -26,7 +26,7 @@ brotli = { version = "9.0.0", optional = true }
 chrono = "0.4"
 chrono-tz = "0.10.4"
 cookie = { version = "0.18.3", features = ["signed", "key-expansion"] }
-croner = "4.0.0"
+croner = "5.0.0"
 csv = "1"
 flate2 = { version = "1.1.9", optional = true }
 futures = "0.3"
@@ -41,7 +41,7 @@ hex = "0.4"
 hkdf = "0.13"
 ignore = "0.4"
 libc = "0.2"
-lopdf = { version = "0.46", default-features = false, features = ["wasm_js"], optional = true }
+lopdf = { version = "0.47", default-features = false, features = ["wasm_js"], optional = true }
 markdown = { version = "1.0", optional = true }
 parking_lot = "0.13"
 rand = "0.10"

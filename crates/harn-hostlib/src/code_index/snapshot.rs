@@ -931,8 +931,13 @@ mod tests {
         // A same-size edit with a later timestamp, so the stat gate rereads it.
         let path = dir.path().join("src/alpha.rs");
         fs::write(&path, "pub fn gamma() -> i32 { 1 }\n").unwrap();
-        filetime::set_file_mtime(&path, filetime::FileTime::from_unix_time(2_000_000_000, 0))
-            .unwrap();
+        std::fs::set_times(
+            &path,
+            std::fs::FileTimes::new().set_modified(
+                std::time::UNIX_EPOCH + std::time::Duration::from_secs(2_000_000_000),
+            ),
+        )
+        .unwrap();
         assert_eq!(state.refresh_from_root(None).files_reindexed, 1);
         assert!(state.words.get("alpha").is_empty());
         assert!(!trigram_files(&state).contains(&alpha));
@@ -956,8 +961,13 @@ mod tests {
         // postings have tombstones as well as delta hits.
         let path = root.join("src/alpha.rs");
         fs::write(&path, "pub fn alpha() -> i32 { beta() }\n").unwrap();
-        filetime::set_file_mtime(&path, filetime::FileTime::from_unix_time(2_000_000_000, 0))
-            .unwrap();
+        std::fs::set_times(
+            &path,
+            std::fs::FileTimes::new().set_modified(
+                std::time::UNIX_EPOCH + std::time::Duration::from_secs(2_000_000_000),
+            ),
+        )
+        .unwrap();
         assert_eq!(state.refresh_from_root(None).files_reindexed, 1);
 
         let snapshot_path = CodeIndexSnapshot::path_for(root);
