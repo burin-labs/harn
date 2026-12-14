@@ -5,19 +5,28 @@ use super::*;
 
 #[cfg(unix)]
 async fn command_hold_projection(stop: bool, cancel_command: bool) {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let fifo = dir.path().join("command-gate");
+    let tempdir = tempfile::tempdir().expect("tempdir");
+    // macOS temp paths sit under the /var -> /private/var symlink; give the
+    // session its resolved root so path-scoped tools judge the real location.
+    let root = tempdir.path().canonicalize().expect("canonical tempdir");
+    let dir = root.as_path();
+    let fifo = dir.join("command-gate");
+    assert!(std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("run mkfifo")
+        .success());
     let fifo_literal = serde_json::to_string(&fifo).unwrap();
-    let handle_path = dir.path().join("command-handle.txt");
+    let handle_path = dir.join("command-handle.txt");
     let handle_literal = serde_json::to_string(&handle_path).unwrap();
-    let terminal_path = dir.path().join("collected-terminal.json");
+    let terminal_path = dir.join("collected-terminal.json");
     let terminal_literal = serde_json::to_string(&terminal_path).unwrap();
-    let pipeline = dir.path().join("hold.harn");
+    let pipeline = dir.join("hold.harn");
     std::fs::write(&pipeline, "pipeline default(harness: Harness) {}\n").unwrap();
     let (request_tx, mut response_rx, server, session_id) = start_acp_code_session_with_config(
         AcpServerConfig::for_pipeline(pipeline.to_string_lossy().to_string())
             .with_runtime_configurator(Arc::new(InstallHostlib)),
-        serde_json::json!(dir.path()),
+        serde_json::json!(dir),
     )
     .await;
     let source = format!(
@@ -26,7 +35,6 @@ import {{ agent_emit_event }} from "std/agent/state"
 import {{ agent_tool_handler_result }} from "std/agent/tool_lifecycle"
 
 pipeline default(harness: Harness) {{
-  assert_eq(harness.tools.run_command({{argv: ["mkfifo", {fifo_literal}]}}).exit_code, 0)
   agent_emit_event(harness.agent, "{session_id}", "progress_reported", {{
     entries: [{{content: "Preserve the user's plan", status: "in_progress"}}], replace: true,
   }})
@@ -123,7 +131,7 @@ pipeline default(harness: Harness) {{
         narrations
             .iter()
             .any(|text| text == "Waiting for running commands"),
-        "actual hold narration: {narrations:?}"
+        "actual hold narration: {narrations:?}; prompt result: {result}"
     );
     if stop {
         assert_eq!(result["stopReason"], "cancelled", "{result}");
