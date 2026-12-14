@@ -21,6 +21,8 @@ async fn command_hold_projection(stop: bool, cancel_command: bool) {
     let handle_literal = serde_json::to_string(&handle_path).unwrap();
     let terminal_path = dir.join("collected-terminal.json");
     let terminal_literal = serde_json::to_string(&terminal_path).unwrap();
+    let start_path = dir.join("command-start.json");
+    let start_literal = serde_json::to_string(&start_path).unwrap();
     let pipeline = dir.join("hold.harn");
     std::fs::write(&pipeline, "pipeline default(harness: Harness) {}\n").unwrap();
     let (request_tx, mut response_rx, server, session_id) = start_acp_code_session_with_config(
@@ -44,6 +46,7 @@ pipeline default(harness: Harness) {{
   let tools = tool_define(tool_registry(), "start", "Start command", {{parameters: {{}},
     handler: {{ _args ->
       const running = harness.tools.run_command({{argv: ["cat", {fifo_literal}], background_after_ms: 1}})
+      harness.fs.write_text({start_literal}, json_stringify(running))
       assert_eq(running.status, "running")
       harness.fs.write_text({handle_literal}, running.handle_id)
       return agent_tool_handler_result("started", {{opaque_native_result: running}})
@@ -131,7 +134,8 @@ pipeline default(harness: Harness) {{
         narrations
             .iter()
             .any(|text| text == "Waiting for running commands"),
-        "actual hold narration: {narrations:?}; prompt result: {result}"
+        "actual hold narration: {narrations:?}; prompt result: {result}; command start: {}",
+        std::fs::read_to_string(&start_path).unwrap_or_else(|err| format!("<not written: {err}>"))
     );
     if stop {
         assert_eq!(result["stopReason"], "cancelled", "{result}");
