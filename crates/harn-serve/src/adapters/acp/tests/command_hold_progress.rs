@@ -45,7 +45,12 @@ pipeline default(harness: Harness) {{
   harness.llm.mock_enqueue({{text: "##DONE##"}})
   let tools = tool_define(tool_registry(), "start", "Start command", {{parameters: {{}},
     handler: {{ _args ->
-      const running = harness.tools.run_command({{argv: ["cat", {fifo_literal}], background_after_ms: 1}})
+      const running = try {{
+        harness.tools.run_command({{argv: ["cat", {fifo_literal}], background_after_ms: 1}})
+      }} catch (error) {{
+        harness.fs.write_text({start_literal}, "REFUSED:" + to_string(error))
+        throw error
+      }}
       harness.fs.write_text({start_literal}, json_stringify(running))
       assert_eq(running.status, "running")
       harness.fs.write_text({handle_literal}, running.handle_id)
@@ -130,12 +135,29 @@ pipeline default(harness: Harness) {{
         plans[0]["entries"][0]["content"],
         "Preserve the user's plan"
     );
+    let start =
+        std::fs::read_to_string(&start_path).unwrap_or_else(|err| format!("<not written: {err}>"));
+    let held = narrations
+        .iter()
+        .any(|text| text == "Waiting for running commands");
+    // A Mac with relaxed System Integrity Protection cannot confine a session
+    // command, so the runtime refuses to start it. Hosted CI Macs are like that.
+    if cfg!(target_os = "macos") && !harn_vm::process_sandbox::active_backend_filesystem_available()
+    {
+        assert!(
+            start.starts_with("REFUSED:")
+                && start.contains("harn.process.sandbox_mechanism_unavailable.v1"),
+            "an unconfined host must refuse the command by type: {start}"
+        );
+        assert!(
+            !held,
+            "a refused command leaves nothing to hold: {narrations:?}"
+        );
+        return;
+    }
     assert!(
-        narrations
-            .iter()
-            .any(|text| text == "Waiting for running commands"),
-        "actual hold narration: {narrations:?}; prompt result: {result}; command start: {}",
-        std::fs::read_to_string(&start_path).unwrap_or_else(|err| format!("<not written: {err}>"))
+        held,
+        "actual hold narration: {narrations:?}; prompt result: {result}; command start: {start}"
     );
     if stop {
         assert_eq!(result["stopReason"], "cancelled", "{result}");

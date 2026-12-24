@@ -29,6 +29,7 @@ pub fn native_completion(
   const starts = harness.runtime.atomic(0)
   const waits = harness.runtime.atomic(0)
   const releases = harness.runtime.atomic(0)
+  const post_turn_calls = harness.runtime.atomic(0)
   const minted = harness.runtime.shared_cell(
     {scope: "task_group", key: "${session}/minted", initial: ""},
   )
@@ -177,6 +178,10 @@ pub fn native_completion(
             tool_format: format,
             llm_caller: caller,
             command_wait: {completion_tool: "collect_command"},
+            post_turn_callback: { info ->
+              harness.runtime.atomic_add(post_turn_calls, len(info.resolved_tool_calls ?? []))
+              return nil
+            },
             loop_until_done: true,
             done_sentinel: "##DONE##",
             final_wrapup: false,
@@ -191,6 +196,11 @@ pub fn native_completion(
     assert_eq(harness.runtime.atomic_get(starts), 1, "no respawn")
     assert_eq(harness.runtime.atomic_get(waits), 1, "one normal completion dispatch")
     assert_eq(len(captured.result.tools.calls), 2, "both actual dispatches accounted")
+    assert_eq(
+      harness.runtime.atomic_get(post_turn_calls),
+      2,
+      "the post-turn transition counts the locally dispatched completion",
+    )
     assert(
       captured.result.tools.successful.contains("collect_command"),
       "completion reaches the normal success fold",

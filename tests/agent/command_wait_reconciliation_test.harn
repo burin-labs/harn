@@ -1,5 +1,7 @@
 import {
+  command_ledger_after_digest,
   command_ledger_has_awaited,
+  command_ledger_hold,
   command_ledger_ingest,
   command_ledger_ingest_handles,
   command_ledger_new,
@@ -98,4 +100,29 @@ pipeline test_cancelled_native_command_is_reconciled_without_terminal_inbox(harn
   } finally {
     harness.tools.cancel_handle({handle_id: running.handle_id, wait_result_ms: 1000})
   }
+}
+
+pipeline test_finished_command_is_delivered_before_a_peer_reaches_its_ceiling(harness: Harness) {
+  const session = "ceiling-delivery-${harness.random.uuid()}"
+  agent_session_init(harness.agent, "Run commands", nil, {provider: "mock", session_id: session})
+  const cw = command_wait_normalize({completion_tool: "collect_command"})
+  const now = harness.clock.monotonic_ms()
+  const ledger = command_ledger_ingest_handles(
+    [],
+    [
+      {handle_id: "finished", lease: "awaited", status: "completed"},
+      {handle_id: "stuck", lease: "awaited", status: "running"},
+    ],
+    now - (cw.max_awaited_wall_ms ?? 0),
+    cw,
+  )
+  const held = command_ledger_hold(harness, session, ledger, cw, {reentries: 0})
+  assert_eq(held.outcome, "digest")
+  assert_eq(held.completed_handles, ["finished"], "the registered tool still owns this result")
+  assert_eq(held.ledger[0].lease, "awaited", "an undelivered result is not retired")
+  assert_eq(held.ledger[1].escalated, false, "the ceiling waits for the delivery")
+  const delivered = command_ledger_after_digest(held.ledger, now, cw)
+  const next = command_ledger_hold(harness, session, delivered, cw, held.hold_state)
+  assert_eq(next.outcome, "digest")
+  assert_eq(next.ledger[1].escalated, true, "the ceiling applies on the next hold")
 }

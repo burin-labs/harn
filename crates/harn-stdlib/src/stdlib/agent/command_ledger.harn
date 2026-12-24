@@ -858,14 +858,15 @@ pub fn command_ledger_hold(
       return {ledger: live, outcome: "resolved", hold_state: state, receipts: receipts}
     }
     const now = __cl_now_ms(harness.clock)
-    const ceiling = command_ledger_apply_ceiling(
-      harness.agent,
-      harness.tools,
-      live,
-      now,
-      cw,
-      session_id,
-    )
+    // A registered completion tool delivers finished commands before the wall
+    // ceiling acts on the rest. An escalation digest would retire those rows
+    // without the dispatch that carries their full result. The ceiling applies
+    // on the next hold.
+    const ceiling = if (cw?.completion_tool ?? "") != "" && __cl_has_terminal_awaited(live) {
+      {ledger: live, breached: false, escalated: false, receipts: []}
+    } else {
+      command_ledger_apply_ceiling(harness.agent, harness.tools, live, now, cw, session_id)
+    }
     live = ceiling.ledger
     for receipt in ceiling.receipts {
       receipts.push(receipt)
