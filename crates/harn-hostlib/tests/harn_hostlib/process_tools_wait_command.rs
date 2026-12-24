@@ -6,7 +6,7 @@ use harn_vm::value::VmDictExt as _;
 use std::sync::mpsc;
 
 use harn_hostlib::process::{ExitStatus, MockProcessConfig};
-use harn_hostlib::tools::long_running::register_result_notifier;
+use harn_hostlib::tools::long_running::{cancel_session_handles, register_result_notifier};
 use harn_vm::VmValue;
 
 use super::support::*;
@@ -158,5 +158,33 @@ fn long_running_result_notifier_fires_after_inbox_feedback_is_visible() {
     assert_eq!(
         payload.get("handle_id").and_then(|value| value.as_str()),
         Some(handle_id.as_str())
+    );
+}
+
+#[test]
+fn a_command_reaped_after_session_teardown_leaves_no_inbox_update() {
+    let session_id = unique_session_id("test-wait-command-teardown-reap");
+    let _session_guard = harn_vm::agent_sessions::enter_current_session(session_id.clone());
+    let _ = harn_vm::orchestration::agent_inbox::drain(&session_id);
+    let (_spawner, controller, _guard) = install_mock_with(MockProcessConfig::running());
+
+    let mut req = dict_map();
+    req.insert("argv".into(), vlist_str(&["sh", "-c", "sleep 60"]));
+    req.put_bool("background", true);
+    let start = require_dict(call_tool("hostlib_tools_run_command", req).unwrap());
+    let handle_id = require_str(&start, "handle_id");
+    let result_rx = register_result_notifier(&handle_id).expect("handle should still be live");
+
+    // Teardown cancels the handle and drains the inbox before the waiter has
+    // reaped the child; the reap lands afterwards.
+    cancel_session_handles(&session_id);
+    let _ = harn_vm::orchestration::agent_inbox::drain(&session_id);
+    controller.complete_with(ExitStatus::from_signal(9));
+    harn_clock::test_support::recv_within("teardown reap result", &result_rx);
+
+    let stale = harn_vm::orchestration::agent_inbox::drain(&session_id);
+    assert!(
+        stale.is_empty(),
+        "a reap after teardown must not refill the drained inbox, got {stale:?}"
     );
 }
