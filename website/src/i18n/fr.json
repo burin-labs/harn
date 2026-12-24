@@ -11,10 +11,7 @@
     "codeLink": "Lire le guide de contribution",
     "discussTitle": "Partager votre expérience",
     "discussBody": "Posez une question ou expliquez comment vous utilisez Harn dans les discussions de la communauté.",
-    "discussLink": "Participer à une discussion",
-    "tipTitle": "Laisser un pourboire facultatif",
-    "tipBody": "Si Harn vous a déjà été utile, vous pouvez laisser un pourboire ponctuel à {company}. Aucun bien, service ou avantage n’est fourni en contrepartie.",
-    "tipLink": "Laisser un pourboire avec Stripe"
+    "discussLink": "Participer à une discussion"
   },
   "common": {
     "siteName": "Harn",

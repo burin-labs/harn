@@ -9,6 +9,22 @@ Condensed pre-v0.6 highlights live in
 Harn had no external users before 0.6.0, so that archive intentionally
 keeps condensed series summaries instead of full per-patch history.
 
+## v0.10.205
+
+### Changed
+
+- **Scoped file writes and deletes resolve beneath the workspace root (#11408).**
+  `write_file` and `delete_file` under a path scope open the root once with
+  cap-std and resolve every component from it, never following a symlink at
+  the final component. A refused symlink is reported as a sandbox violation
+  naming the link on every Unix.
+- Update the December Rust dependency group, including Wasmtime 51, jsonwebtoken 12, reedline 0.53,
+  notify 9, croner 5, and the tree-sitter grammars.
+- `jwt_verify` with `HS256` now throws `invalid HS256 secret` for an empty key instead of verifying
+  against it.
+- `match_path` character classes never match `/` (globset 0.4.22, matching git): `a[/]b` and `a[!x]b` no longer
+  match `a/b`.
+
 ## v0.10.204
 
 ### Fixed

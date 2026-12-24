@@ -39,10 +39,8 @@ describe("localized contribution route", () => {
       "https://github.com/burin-labs/harn/issues",
       "https://github.com/burin-labs/harn/blob/main/CONTRIBUTING.md",
       "https://github.com/burin-labs/harn/discussions",
-      "https://buy.stripe.com/fZubIUaPo6gv2hu5d34c800",
     ])
-    expect(links.map((link) => link.textContent)).toEqual([t.reportLink, t.codeLink, t.discussLink, t.tipLink])
-    expect(article.textContent).toContain(format(t.tipBody, { company: "Burin Labs, LLC" }))
+    expect(links.map((link) => link.textContent)).toEqual([t.reportLink, t.codeLink, t.discussLink])
     for (const link of links) expect(link.getAttribute("rel")).toBe("noopener noreferrer")
   })
 
