@@ -253,11 +253,11 @@
         "safe_edit"
       ],
       "package": {
-        "artifact_digest": "sha256:3a50564a8d499f956174da3bdff36b32d99c3cf713cd8e44337a61f8fc46b60d",
-        "checksum": "3a50564a8d499f956174da3bdff36b32d99c3cf713cd8e44337a61f8fc46b60d",
+        "artifact_digest": "sha256:1221e084be69d1a111bdfbe272395fb980d94703334ef0aafb178477a0f040a3",
+        "checksum": "1221e084be69d1a111bdfbe272395fb980d94703334ef0aafb178477a0f040a3",
         "name": "tree-sitter-scala",
         "source": "registry+https://github.com/rust-lang/crates.io-index",
-        "version": "0.26.13"
+        "version": "0.26.14"
       }
     },
     {
