@@ -187,7 +187,7 @@ jobs:
           SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
         run: git checkout --detach "$SOURCE_SHA"
       - name: Install Go formatter
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.26.6"
           cache: false
@@ -240,7 +240,7 @@ jobs:
         if: ${{ github.event_name == 'pull_request' && steps.macos-warm-restore.outputs.macos_warm_restore == 'hit' }}
         run: ./scripts/ci/reuse_workspace_crates.sh restore
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68 # v2.88.1
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: nextest@0.9.132
       - name: Wait for language-server fixtures

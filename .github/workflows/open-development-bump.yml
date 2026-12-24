@@ -89,7 +89,7 @@ jobs:
       - name: Mint read-only historical observation credential
         if: inputs.retire_source_sha != ''
         id: observer-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -111,7 +111,7 @@ jobs:
       - name: Mint GitHub App installation token
         if: steps.development.outputs.required == 'true'
         id: app-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -132,7 +132,7 @@ jobs:
       - name: Install the published paperwork interpreter
         if: steps.development.outputs.required == 'true'
         id: published-runtime
-        uses: burin-labs/harn/.github/actions/setup-harn@dbf2821c6ac2987d751c4e37460127c0c485ec81
+        uses: burin-labs/harn/.github/actions/setup-harn@fd9fef807af36492163c14f8e969e7669ea01c46
         with:
           version: ${{ steps.development.outputs.published_tag }}
           cache-dir: ${{ runner.temp }}/paperwork-runtime-cache
