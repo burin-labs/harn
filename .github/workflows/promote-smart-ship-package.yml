@@ -60,7 +60,7 @@ jobs:
 
   promote:
     needs: plan
-    uses: burin-labs/.github/.github/workflows/promote-release.yml@33b26d5c385f92dc9bba9de73037de091d433530
+    uses: burin-labs/.github/.github/workflows/promote-release.yml@05aec8ec2b72dcbffc2244c6781c65ed6d6bb04b
     permissions:
       contents: read
       actions: read

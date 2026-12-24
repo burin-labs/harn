@@ -55,7 +55,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      - uses: burin-labs/.github/.github/actions/pr-title-check@afd182de69c70f74aef97e24b2ac12801983eec4
+      - uses: burin-labs/.github/.github/actions/pr-title-check@05aec8ec2b72dcbffc2244c6781c65ed6d6bb04b
         with:
           areas: "Parser|VM|LLM|Models|Stdlib|Agent|CLI|Modules|Orchestrator|ACP|Evals|Docs|CI|Release"
           area-suggestions: "Build=CI|Lint=CI"
