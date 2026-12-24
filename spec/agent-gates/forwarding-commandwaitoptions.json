@@ -128,7 +128,7 @@
   {
     "scope": "CommandWaitOptions",
     "file": "crates/harn-stdlib/src/stdlib/agent/command_ledger.harn",
-    "expression": "command_ledger_apply_ceiling(\n      harness.agent,\n      harness.tools,\n      live,\n      now,\n      cw,\n      session_id,\n    )",
+    "expression": "command_ledger_apply_ceiling(harness.agent, harness.tools, live, now, cw, session_id)",
     "owner": "command_ledger_apply_ceiling",
     "evidence": "Consumer command_ledger_apply_ceiling.cw in crates/harn-stdlib/src/stdlib/agent/command_ledger.harn is an independently required binding origin for CommandWaitOptions; its literal reads are audited under that owner.",
     "consumers": [
