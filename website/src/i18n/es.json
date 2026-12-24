@@ -11,10 +11,7 @@
     "codeLink": "Leer la guía de contribución",
     "discussTitle": "Compartir tu experiencia",
     "discussBody": "Haz una pregunta o comparte cómo usas Harn en los debates de la comunidad.",
-    "discussLink": "Participar en un debate",
-    "tipTitle": "Dejar una propina opcional",
-    "tipBody": "Si Harn ya te ha resultado útil, puedes dejar una propina única a {company}. No se ofrecen bienes, servicios ni beneficios a cambio.",
-    "tipLink": "Dejar una propina con Stripe"
+    "discussLink": "Participar en un debate"
   },
   "common": {
     "siteName": "Harn",
