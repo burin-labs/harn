@@ -11,10 +11,7 @@
     "codeLink": "阅读贡献指南",
     "discussTitle": "分享使用经验",
     "discussBody": "在社区讨论中提问，或分享你使用 Harn 的方法。",
-    "discussLink": "参与讨论",
-    "tipTitle": "自愿打赏",
-    "tipBody": "如果 Harn 已经对你有所帮助，你可以向 {company} 进行一次性打赏。打赏不提供任何商品、服务或权益作为回报。",
-    "tipLink": "通过 Stripe 打赏"
+    "discussLink": "参与讨论"
   },
   "common": {
     "siteName": "Harn",
