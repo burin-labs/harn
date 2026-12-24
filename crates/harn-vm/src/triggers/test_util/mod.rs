@@ -1910,7 +1910,7 @@ fn a2a_push_fixture_jwt(jti: &str) -> String {
             token: "opaque-token".to_string(),
             task_id: "task-123".to_string(),
         },
-        &jsonwebtoken::EncodingKey::from_secret(b"secret"),
+        &jsonwebtoken::EncodingKey::from_secret(b"secret").expect("fixture HMAC key"),
     )
     .expect("encode fixture jwt")
 }

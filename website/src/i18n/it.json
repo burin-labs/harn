@@ -11,10 +11,7 @@
     "codeLink": "Leggi la guida ai contributi",
     "discussTitle": "Condividere la tua esperienza",
     "discussBody": "Fai una domanda o racconta come usi Harn nelle discussioni della comunità.",
-    "discussLink": "Partecipa a una discussione",
-    "tipTitle": "Lasciare una mancia facoltativa",
-    "tipBody": "Se Harn ti è già stato utile, puoi lasciare una mancia una tantum a {company}. Non vengono forniti beni, servizi o vantaggi in cambio.",
-    "tipLink": "Lascia una mancia con Stripe"
+    "discussLink": "Partecipa a una discussione"
   },
   "common": {
     "siteName": "Harn",

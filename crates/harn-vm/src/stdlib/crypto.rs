@@ -1209,7 +1209,11 @@ fn jwt_verify_impl(args: &[VmValue], _out: &mut String) -> Result<VmValue, VmErr
         }
     };
     let decoding_key = match algorithm {
-        Algorithm::HS256 => DecodingKey::from_secret(key_str.as_bytes()),
+        Algorithm::HS256 => DecodingKey::from_secret(key_str.as_bytes()).map_err(|e| {
+            VmError::Thrown(VmValue::string(format!(
+                "jwt_verify: invalid HS256 secret: {e}"
+            )))
+        })?,
         Algorithm::ES256 => DecodingKey::from_ec_pem(key_str.as_bytes()).map_err(|e| {
             VmError::Thrown(VmValue::string(format!(
                 "jwt_verify: invalid ES256 public key: {e}"

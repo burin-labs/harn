@@ -11,10 +11,7 @@
     "codeLink": "Beitragsleitfaden lesen",
     "discussTitle": "Deine Erfahrungen teilen",
     "discussBody": "Stelle eine Frage oder teile in den Community-Diskussionen, wie du Harn nutzt.",
-    "discussLink": "An einer Diskussion teilnehmen",
-    "tipTitle": "Ein freiwilliges Trinkgeld geben",
-    "tipBody": "Wenn Harn dir bereits geholfen hat, kannst du {company} ein einmaliges Trinkgeld geben. Dafür werden keine Waren, Dienstleistungen oder Vorteile gewährt.",
-    "tipLink": "Trinkgeld über Stripe geben"
+    "discussLink": "An einer Diskussion teilnehmen"
   },
   "common": {
     "siteName": "Harn",

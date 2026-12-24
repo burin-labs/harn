@@ -11,10 +11,7 @@
     "codeLink": "Ler o guia de contribuição",
     "discussTitle": "Compartilhar sua experiência",
     "discussBody": "Faça uma pergunta ou compartilhe como usa o Harn nas discussões da comunidade.",
-    "discussLink": "Participar de uma discussão",
-    "tipTitle": "Deixar uma gorjeta opcional",
-    "tipBody": "Se o Harn já foi útil para você, pode deixar uma gorjeta única para {company}. Nenhum bem, serviço ou benefício é oferecido em troca.",
-    "tipLink": "Deixar uma gorjeta pelo Stripe"
+    "discussLink": "Participar de uma discussão"
   },
   "common": {
     "siteName": "Harn",

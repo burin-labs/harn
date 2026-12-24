@@ -212,8 +212,12 @@ fn compile_pipeline_cached_serves_cached_chunk_until_mtime_advances() {
     // 2_000_000_000 = 2033-05-18, comfortably after any plausible CI clock
     // and well past the whole-second rounding some filesystems apply to
     // fresh writes.
-    let bumped = filetime::FileTime::from_unix_time(2_000_000_000, 0);
-    filetime::set_file_mtime(&pipeline_path, bumped).expect("bump mtime");
+    let bumped = std::time::UNIX_EPOCH + std::time::Duration::from_secs(2_000_000_000);
+    std::fs::set_times(
+        &pipeline_path,
+        std::fs::FileTimes::new().set_modified(bumped),
+    )
+    .expect("bump mtime");
     let (_chunk, hit3) = server
         .compile_pipeline_cached(named_source, Some(pipeline_path.as_path()), Some("alpha"))
         .expect("named compile");

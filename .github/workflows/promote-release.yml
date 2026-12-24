@@ -146,7 +146,7 @@ jobs:
       - name: Mint consumer revision read authority
         id: consumer-read
         if: needs.resolve.outputs.standalone_harn != 'true'
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -319,7 +319,7 @@ jobs:
       - name: Mint registered consumer read authority
         if: needs.plan.outputs.requires_attached_consumer == 'true' || needs.plan.outputs.requires_consumer_repair == 'true'
         id: completed-consumer-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -399,7 +399,7 @@ jobs:
       - name: Mint consumer revision read authority
         if: needs.plan.outputs.standalone_harn != 'true' && needs.plan.outputs.requires_rehearsal == 'false' && needs.plan.outputs.requires_attached_consumer != 'true'
         id: binding-read
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -460,7 +460,7 @@ jobs:
       issues: write
       id-token: write
       attestations: write
-    uses: burin-labs/.github/.github/workflows/dependency-security-proof.yml@f5e66608d43b316d2fecdb1a6ec561a7a6a05c26
+    uses: burin-labs/.github/.github/workflows/dependency-security-proof.yml@05aec8ec2b72dcbffc2244c6781c65ed6d6bb04b
     with:
       source-revision: ${{ needs.plan.outputs.source_sha }}
       policy: false
@@ -476,7 +476,7 @@ jobs:
       contents: read
       actions: read
       attestations: read
-    uses: burin-labs/.github/.github/workflows/promote-release.yml@33b26d5c385f92dc9bba9de73037de091d433530
+    uses: burin-labs/.github/.github/workflows/promote-release.yml@05aec8ec2b72dcbffc2244c6781c65ed6d6bb04b
     with:
       sha: ${{ needs.plan.outputs.source_sha }}
       run-id: ${{ needs.plan.outputs.run_id }}
@@ -501,7 +501,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.promote.result == 'success' && needs.plan.outputs.standalone_harn != 'true' && !inputs.inspect_publication_only }}
     permissions:
       contents: read
-    uses: burin-labs/.github/.github/workflows/repin.yml@fb0b947f5ba9cbc1210f7feb3e5be954a3886f6a
+    uses: burin-labs/.github/.github/workflows/repin.yml@05aec8ec2b72dcbffc2244c6781c65ed6d6bb04b
     with:
       released-repository: ${{ github.repository }}
       tag: ${{ needs.promote.outputs.tag }}
@@ -563,7 +563,7 @@ jobs:
           done
 
       - name: Log in to GHCR
-        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}

@@ -16,7 +16,7 @@
           "transport": "JSONRPC"
         }
       ],
-      "version": "0.10.205",
+      "version": "0.10.206",
       "provider": {
         "organization": "Harn",
         "url": "https://harn.dev"

@@ -168,10 +168,13 @@ fn checkpoint_resumes_head_verification_and_invalidates_progress_on_another_head
         write(root, name, "def original():\n    return 12345\n");
     }
     // The fourth file changes while retaining the exact size and timestamp.
-    let stamp =
-        filetime::FileTime::from_last_modification_time(&fs::metadata(root.join("d.py")).unwrap());
+    let stamp = fs::metadata(root.join("d.py")).unwrap().modified().unwrap();
     write(root, "d.py", "def replaced():\n    return 2\n");
-    filetime::set_file_mtime(root.join("d.py"), stamp).unwrap();
+    std::fs::set_times(
+        root.join("d.py"),
+        std::fs::FileTimes::new().set_modified(stamp),
+    )
+    .unwrap();
     interrupt_after_two(&mut state);
     let checkpoint = CodeIndexSnapshot::load(root).unwrap().unwrap();
     assert_eq!(checkpoint.meta.git_head.as_deref(), Some("first"));

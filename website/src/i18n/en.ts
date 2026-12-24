@@ -7,7 +7,6 @@
 //   - `{name}` placeholders are filled with `format()` from `index.ts`.
 //   - Code identifiers, CLI commands, URLs, and file paths are NOT here. They
 //     are not translatable content and live with their structural data.
-export const CONTRIBUTION_COMPANY = "Burin Labs, LLC"
 
 export const en = {
   common: {
@@ -98,9 +97,6 @@ export const en = {
     discussTitle: "Share your experience",
     discussBody: "Ask a question or share how you use Harn in the community discussions.",
     discussLink: "Join a discussion",
-    tipTitle: "Leave an optional tip",
-    tipBody: "If Harn has already been useful to you, you can leave a one-time tip to {company}. No goods, services, or benefits are provided in return.",
-    tipLink: "Leave a tip with Stripe",
   },
 
   notFound: {
