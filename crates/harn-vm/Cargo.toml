@@ -186,9 +186,9 @@ globset = "0.4"
 grep-matcher = "0.1"
 grep-regex = "0.1"
 grep-searcher = "0.1"
-walkdir = "2"
+walkdir = "3"
 toml = "1.1"
-serde-saphyr = "2.0"
+serde-saphyr = "3.1"
 serde = { version = "1", features = ["derive"] }
 schemars = "=1.2.3"
 ts-rs = { version = "=12.0.1", features = ["serde-json-impl"] }
@@ -201,7 +201,7 @@ tokio-util = { version = "0.7", features = ["io"] }
 futures = "0.3"
 httpdate = "1"
 ipnet = "2"
-if-addrs = "0.15"
+if-addrs = "0.16"
 ignore = "0.4"
 notify = "9"
 unicode-normalization = "0.1"
@@ -234,7 +234,7 @@ buildid = "=1.1.0"
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "1.1", optional = true }
-windows-sys = { version = "0.61.2", features = [
+windows-sys = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_Storage_FileSystem",

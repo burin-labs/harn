@@ -188,7 +188,7 @@ notify = "9"
 rusqlite.workspace = true
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 globset = "0.4"
-walkdir = "2"
+walkdir = "3"
 base64 = "0.23"
 regex = "1"
 clap = { version = "4.6", default-features = false, features = ["std", "help", "usage", "string"], optional = true }
@@ -197,7 +197,7 @@ regex-automata = "0.4"
 # Computer-use local backend (screenshot capture + synthetic input). Optional;
 # only compiled when the `computer-local` feature is enabled. `image` backs PNG
 # encoding of captured frames (and is already xcap's image dependency).
-xcap = { version = "0.9", optional = true }
+xcap = { version = "0.10", optional = true }
 enigo = { version = "0.6", optional = true }
 image = { version = "0.25", optional = true }
 
@@ -211,7 +211,7 @@ arcstr = { version = "1", features = ["serde", "std"] }
 libc = "0.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61.2", features = [
+windows-sys = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",

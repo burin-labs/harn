@@ -39,7 +39,7 @@ linkme = "0.3"
 parking_lot = "0.13"
 pin-project-lite = "0.2"
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
-quick_cache = "0.7"
+quick_cache = "0.8"
 rand = "0.10"
 rust_decimal = "1"
 regex = "1"
@@ -60,7 +60,7 @@ zstd = { version = "0.14", default-features = false }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = [
+windows-sys = { version = "0.101.0", features = [
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
 ] }
@@ -68,7 +68,7 @@ windows-sys = { version = "0.61.2", features = [
 [dev-dependencies]
 harn-source-fingerprint-build = { path = "../harn-source-fingerprint-build", version = "=0.10.206" }
 tokio = { version = "1", features = ["test-util"] }
-walkdir = "2"
+walkdir = "3"
 harn-modules = { path = "../harn-modules", version = "=0.10.206", features = ["bundled-stdlib"] }
 proptest = "1"
 static_assertions = "1.1"
