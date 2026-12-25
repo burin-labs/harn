@@ -3,7 +3,7 @@
   "proofSchema": "harn.dependency_security.v1",
   "predicateType": "https://burin.dev/attestations/dependency-security/v1",
   "signerWorkflow": "burin-labs/.github/.github/workflows/dependency-security-proof.yml",
-  "signerRevision": "05aec8ec2b72dcbffc2244c6781c65ed6d6bb04b",
+  "signerRevision": "5e7d86e1ef56138a5923f0032dd529209f21aa15",
   "maximumAgeMs": 3600000,
   "discoveryWindowMs": 86400000
 }
