@@ -181,7 +181,7 @@ mod tests {
         let socket = dir.path().join("bus");
         let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind bus");
         let (release, released) = std::sync::mpsc::channel::<()>();
-        let bus = std::thread::spawn(move || {
+        let bus = crate::runtime_stack::spawn(move || {
             let received = [(); 2].map(|()| {
                 let (mut stream, _) = listener.accept().expect("accept a probe");
                 stream.write_all(HANDSHAKE).expect("answer the handshake");
