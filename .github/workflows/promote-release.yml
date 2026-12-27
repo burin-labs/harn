@@ -460,7 +460,7 @@ jobs:
       issues: write
       id-token: write
       attestations: write
-    uses: burin-labs/.github/.github/workflows/dependency-security-proof.yml@05aec8ec2b72dcbffc2244c6781c65ed6d6bb04b
+    uses: burin-labs/.github/.github/workflows/dependency-security-proof.yml@5e7d86e1ef56138a5923f0032dd529209f21aa15
     with:
       source-revision: ${{ needs.plan.outputs.source_sha }}
       policy: false
@@ -476,7 +476,7 @@ jobs:
       contents: read
       actions: read
       attestations: read
-    uses: burin-labs/.github/.github/workflows/promote-release.yml@05aec8ec2b72dcbffc2244c6781c65ed6d6bb04b
+    uses: burin-labs/.github/.github/workflows/promote-release.yml@5e7d86e1ef56138a5923f0032dd529209f21aa15
     with:
       sha: ${{ needs.plan.outputs.source_sha }}
       run-id: ${{ needs.plan.outputs.run_id }}
@@ -501,7 +501,7 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.promote.result == 'success' && needs.plan.outputs.standalone_harn != 'true' && !inputs.inspect_publication_only }}
     permissions:
       contents: read
-    uses: burin-labs/.github/.github/workflows/repin.yml@05aec8ec2b72dcbffc2244c6781c65ed6d6bb04b
+    uses: burin-labs/.github/.github/workflows/repin.yml@5e7d86e1ef56138a5923f0032dd529209f21aa15
     with:
       released-repository: ${{ github.repository }}
       tag: ${{ needs.promote.outputs.tag }}

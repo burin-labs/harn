@@ -197,7 +197,7 @@ jobs:
       issues: write
       id-token: write
       attestations: write
-    uses: burin-labs/.github/.github/workflows/dependency-security-proof.yml@05aec8ec2b72dcbffc2244c6781c65ed6d6bb04b
+    uses: burin-labs/.github/.github/workflows/dependency-security-proof.yml@5e7d86e1ef56138a5923f0032dd529209f21aa15
     with:
       source-revision: ${{ needs.detect-drift.outputs.source_sha }}
       policy: false

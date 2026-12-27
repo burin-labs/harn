@@ -2670,7 +2670,7 @@ jobs:
           cache-dependency-path: package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Check CI latency policy
-        uses: burin-labs/.github/.github/actions/ci-latency-policy@2e03686922fc615537d868b48e74a56a7efeac9f
+        uses: burin-labs/.github/.github/actions/ci-latency-policy@5e7d86e1ef56138a5923f0032dd529209f21aa15
         with:
           baseline-sha: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
           github-token: ${{ github.token }}
@@ -2704,7 +2704,7 @@ jobs:
       - name: Check Dependabot config
         # Always-on delivery-policy gate owned by burin-labs/.github. Harn's
         # family-membership deepening stays in `make check-dependabot-groups`.
-        uses: burin-labs/.github/.github/actions/check-dependabot-config@fb0b947f5ba9cbc1210f7feb3e5be954a3886f6a
+        uses: burin-labs/.github/.github/actions/check-dependabot-config@5e7d86e1ef56138a5923f0032dd529209f21aa15
       - name: Check hosted runner labels
         # Always-on org gate: reject the floating latest-Ubuntu label, which
         # GitHub moves to a new image without a commit here. Router code that
