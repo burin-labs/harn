@@ -141,7 +141,6 @@ semver = "1"
 rand = "0.10"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time", "test-util", "process", "io-util", "io-std", "macros"] }
 reqwest = { workspace = true, features = ["form", "json", "multipart", "stream"] }
-eventsource-stream = "0.2"
 rmcp = { version = "=3.9.0", default-features = false, features = ["client", "transport-child-process"] }
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
@@ -262,10 +261,10 @@ zbus-secret-service-keyring-store = { version = "2.0", features = ["crypto-rust"
 # The lock-state probe in `secrets/secret_service_lock.rs` talks to the Secret
 # Service directly, on the same versions and runtime the adapter above pins.
 secret-service = { version = "6.0", features = ["crypto-rust"], optional = true }
-# 6.9.0 is the first release without RUSTSEC-2026-0724.
-zbus = { version = "6.9", default-features = false, features = ["default-rt"], optional = true }
+# 6.10.0 is the first release without RUSTSEC-2026-0740.
+zbus = { version = "6.10", default-features = false, features = ["default-rt"], optional = true }
 # The runtime zbus runs on; the probe needs its timer.
-zruntime = { version = "0.2", default-features = false, features = ["helper"], optional = true }
+zruntime = { version = "0.3", default-features = false, features = ["helper"], optional = true }
 
 [dev-dependencies]
 # Integration tests and benches run scripts against every builtin family, so
