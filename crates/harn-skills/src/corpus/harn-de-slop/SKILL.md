@@ -32,7 +32,7 @@ evidence.
 - Fix the owner or its interface when projections disagree.
 - Prefer the existing Harn runtime and stdlib over host glue.
 - Keep hosts responsible for native UX, mutations, and undo.
-- Keep Harn Cloud responsible for remote durability, not language semantics.
+- Keep a remote runtime responsible for remote durability, not language semantics.
 
 ## Deep modules
 

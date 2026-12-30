@@ -81,7 +81,7 @@ export const en = {
     issues: "Issues",
     discussions: "Discussions",
     contributing: "Contributing",
-    copyright: "© {year} Burin Labs. Harn is open source.",
+    copyright: "© {year} Burin Labs contributors. Harn is open source.",
   },
 
   contribute: {

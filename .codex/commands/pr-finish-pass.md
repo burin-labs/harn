@@ -36,7 +36,7 @@ end-of-turn summary.
 3. **Sloppy comments — strip aggressively.** Historical narration
    ("previously this used X"), restating obvious code, references to private
    or cross-org repos by name (use neutral phrasing — "a Harn integrator",
-   "a Harn host", "a Harn Cloud workspace", "a downstream Harn consumer"),
+   "a Harn host", "a hosted Harn runtime", "a downstream Harn consumer"),
    task/PR-bound comments ("added for #1234"), multi-paragraph docstrings on
    small functions. The bar: would removing it confuse a future reader?
    If no, delete.

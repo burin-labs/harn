@@ -27,7 +27,7 @@ Every semantic decision has one authoritative owner:
   capability policy, and durable audit semantics.
 - Product hosts own native interaction, presentation, approval UX, concrete
   mutations, and undo/redo.
-- Harn Cloud owns durable remote execution and control-plane concerns without
+- A remote runtime owns durable remote execution and control-plane concerns without
   redefining language or orchestration semantics.
 
 CLI, TUI, IDE, headless, and cloud surfaces are projections or adapters. They

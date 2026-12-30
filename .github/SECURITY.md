@@ -15,14 +15,11 @@ Please include:
 - the affected `harn` version (`harn --version`) and platform
 - whether the issue has been disclosed publicly or to other parties
 
-## Response window
+## What to expect
 
-We aim to:
-
-- acknowledge new reports within **2 business days**
-- triage and confirm (or dispute) within **5 business days**
-- ship a fix or mitigation within **30 days** for confirmed issues, faster for
-  actively-exploited or sandbox-escape bugs
+Harn is a free, open-source project with one maintainer, so responses are best
+effort. Actively exploited and sandbox-escape bugs come first. If you hear
+nothing after two weeks, send a follow-up to the same address.
 
 ## Scope
 
@@ -41,15 +38,14 @@ In scope:
 
 Out of scope for *this* repository:
 
-- vulnerabilities in a downstream host product or Harn Cloud. Still report them,
-  to the same address — **security@harn.cloud** — naming the product. Do not
-  open a public issue against them.
+- vulnerabilities in an application built on Harn. Report those to that
+  application's maintainers.
 - a script that is merely granted broad capabilities by its author. Harn
   enforces the policy it is given; a script explicitly granted process and
   network access is behaving as configured, not escaping the sandbox.
 
 ## Coordinated disclosure
 
-We support coordinated disclosure. Please give us the response window above
+We support coordinated disclosure. Please allow 30 days for a fix
 before publishing details. We will credit reporters in the release notes for
 the fix unless asked otherwise.

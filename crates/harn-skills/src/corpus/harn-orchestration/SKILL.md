@@ -17,7 +17,7 @@ deterministic verification, and [[harn-product-quality]] for product projections
 
 - Harn owns scheduling, lifecycle, transcript, replay, lineage, and audit.
 - A host adapts Harn state into native UI and concrete capabilities.
-- Harn Cloud durably runs the same semantics; it does not fork them.
+- A remote runtime durably runs the same semantics; it does not fork them.
 - CLI, TUI, IDE, headless, and cloud should consume one execution contract.
 - Do not add a second scheduler, retry engine, or completion model to a host.
 - Repair drift at the owner or projection interface.

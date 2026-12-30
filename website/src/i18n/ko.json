@@ -79,7 +79,7 @@
     "issues": "이슈",
     "discussions": "토론",
     "contributing": "기여하기",
-    "copyright": "© {year} Burin Labs. Harn은 오픈 소스입니다."
+    "copyright": "© {year} Burin Labs contributors. Harn은 오픈 소스입니다."
   },
   "notFound": {
     "code": "404",

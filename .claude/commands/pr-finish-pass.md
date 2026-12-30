@@ -118,7 +118,7 @@ process-wide globals under parallel execution. Reference: `docs/src/dev/testing.
   `// return result`. If the comment paraphrases the line below, delete it.
 - **References to private/cross-org repos by name:** this codebase is
   open-source. Replace downstream repository names and internal product names with neutral
-  phrasing — "a Harn integrator", "a Harn host", "a Harn Cloud workspace", "a
+  phrasing — "a Harn integrator", "a Harn host", "a hosted Harn runtime", "a
   downstream Harn consumer." External integrators read this code.
 - **Task/PR-bound comments:** "added for #1234", "see PR #4567", "needed by the
   foo flow." Move to the commit / PR description; delete the comment.

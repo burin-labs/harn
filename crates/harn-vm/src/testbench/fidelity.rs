@@ -2,11 +2,8 @@
 //!
 //! Compares two [`EventTape`]s and emits a structured [`FidelityReport`]
 //! listing every diverging record. The oracle drives the
-//! `harn test-bench fidelity` CLI subcommand and is the artifact behind
-//! [harn-cloud#19][cloud19]'s "byte-for-byte vs. semantic" leaderboard
-//! metric.
-//!
-//! [cloud19]: https://github.com/burin-labs/harn-cloud/issues/19
+//! `harn test-bench fidelity` CLI subcommand and separates byte-for-byte
+//! from semantic replay fidelity.
 //!
 //! # Modes
 //!

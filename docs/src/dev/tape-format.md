@@ -283,11 +283,10 @@ certify a program as replayable.
 
 The CLI emits a structured JSON report (a [`FidelityReport`][report])
 listing every diverging record with a stable category tag. CI pipelines
-gate on `divergences == []`; the public leaderboard ([harn-cloud#19])
-ingests the score directly.
+gate on `divergences == []`; other tools can
+read the score directly.
 
 [report]: https://docs.rs/harn-vm/latest/harn_vm/testbench/fidelity/struct.FidelityReport.html
-[harn-cloud#19]: https://github.com/burin-labs/harn-cloud/issues/19
 
 ### Example
 
@@ -332,8 +331,8 @@ record kinds. The following are tracked separately:
   through every connector is its own ticket.
 - Tape compaction / GC. The current encoding stores every record;
   pruning can come once tapes get large in practice.
-- Cross-runtime tape exchange (Inngest/Temporal interop). Lives in the
-  leaderboard harness ([harn-cloud#19]), not this crate.
+- Cross-runtime tape exchange (Inngest/Temporal interop). Out of
+  scope for this crate.
 
 ## See also
 
