@@ -169,7 +169,8 @@ impl SqliteSessionStore {
     /// mode, so every mutating [`SessionStore`] operation fails at the database
     /// boundary without SQLite touching source WAL/SHM bookkeeping. When it does
     /// hold one, copying would release its locks, so the handle reads the live
-    /// store through a read-only connection instead (see `process_locks`).
+    /// store through a read-only connection instead (see `process_locks`). It
+    /// does the same when another process writes through every copy attempt.
     /// Missing, malformed, and stale-schema databases are reported without
     /// creating the database, its parent directory, or an initialization lock.
     pub fn open_read_only(path: impl AsRef<Path>) -> StoreResult<Self> {
@@ -181,7 +182,14 @@ impl SqliteSessionStore {
         path: impl AsRef<Path>,
         hooks: StoreHooks,
     ) -> StoreResult<Self> {
-        let path = path.as_ref().to_path_buf();
+        Self::open_read_only_observed(path.as_ref().to_path_buf(), hooks, || {})
+    }
+
+    fn open_read_only_observed(
+        path: PathBuf,
+        hooks: StoreHooks,
+        before_copy: impl FnMut(),
+    ) -> StoreResult<Self> {
         // Holding the registry across the copy keeps any connection from
         // opening on the file until the copy has closed its descriptors.
         let held = process_locks::lock();
@@ -189,8 +197,13 @@ impl SqliteSessionStore {
             drop(held);
             return Self::open_live_read_only(path, hooks);
         }
-        let (snapshot, snapshot_path) = copy_sqlite_snapshot(&path)?;
+        let copied = copy_sqlite_snapshot(&path, before_copy)?;
         drop(held);
+        let Some((snapshot, snapshot_path)) = copied else {
+            // A steady writer can outlast any number of copies. SQLite gives a
+            // consistent view beside it without waiting for the writer to stop.
+            return Self::open_live_read_only(path, hooks);
+        };
         let conn = Connection::open_with_flags(&snapshot_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(|error| StoreError::Backend(error.to_string()))?;
         conn.pragma_update(None, "foreign_keys", "ON")
@@ -210,8 +223,9 @@ impl SqliteSessionStore {
         })
     }
 
-    /// Read through a SQLite connection on the live files because this process
-    /// already holds locks on them; a raw copy here would release those locks.
+    /// Read through a SQLite connection on the live files, either because this
+    /// process already holds locks on them, which a raw copy would release, or
+    /// because another process kept changing them while they were copied.
     /// One read transaction gives every query on the handle the same frozen
     /// view, so drop the handle promptly to let WAL checkpoints proceed.
     fn open_live_read_only(path: PathBuf, hooks: StoreHooks) -> StoreResult<Self> {
@@ -477,15 +491,24 @@ struct SnapshotSource {
     modified: Option<std::time::SystemTime>,
 }
 
-fn copy_sqlite_snapshot(path: &Path) -> StoreResult<(tempfile::TempDir, PathBuf)> {
+/// Copy the store's files, or return `None` when another process changed them
+/// during every attempt. A missing or unreadable main database is an error.
+///
+/// `before_copy` runs between listing the files and copying them; tests use it
+/// to change the store at the one moment a copy must notice.
+fn copy_sqlite_snapshot(
+    path: &Path,
+    mut before_copy: impl FnMut(),
+) -> StoreResult<Option<(tempfile::TempDir, PathBuf)>> {
     const MAX_ATTEMPTS: usize = 3;
-    for attempt in 0..MAX_ATTEMPTS {
+    for _ in 0..MAX_ATTEMPTS {
         let before = snapshot_sources(path)?;
         let snapshot = tempfile::Builder::new()
             .prefix("harn-session-store-inspect-")
             .tempdir()
             .map_err(|error| StoreError::Backend(error.to_string()))?;
         let snapshot_path = snapshot.path().join("session-store.sqlite");
+        before_copy();
         let mut copy_failed = false;
         for source in &before {
             let destination = if source.path == path {
@@ -501,37 +524,32 @@ fn copy_sqlite_snapshot(path: &Path) -> StoreResult<(tempfile::TempDir, PathBuf)
             }
         }
         if !copy_failed && snapshot_sources(path)? == before {
-            return Ok((snapshot, snapshot_path));
-        }
-        if attempt + 1 == MAX_ATTEMPTS {
-            return Err(StoreError::Backend(
-                "session store changed while creating a read-only snapshot".to_string(),
-            ));
+            return Ok(Some((snapshot, snapshot_path)));
         }
     }
-    unreachable!("snapshot attempt loop returns on success or exhaustion")
+    Ok(None)
 }
 
 fn snapshot_sources(path: &Path) -> StoreResult<Vec<SnapshotSource>> {
-    let mut paths = vec![path.to_path_buf()];
+    let source = |path: PathBuf| {
+        std::fs::metadata(&path).map(|metadata| SnapshotSource {
+            path,
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
+        })
+    };
+    let backend = |error: std::io::Error| StoreError::Backend(error.to_string());
+    let mut sources = vec![source(path.to_path_buf()).map_err(backend)?];
     for suffix in ["-wal", "-shm"] {
-        let sidecar = sqlite_sidecar_path(path, suffix);
-        if sidecar.exists() {
-            paths.push(sidecar);
+        // SQLite deletes both sidecars when the last connection closes, so one
+        // that is gone is part of the state being compared, not a failure.
+        match source(sqlite_sidecar_path(path, suffix)) {
+            Ok(sidecar) => sources.push(sidecar),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(backend(error)),
         }
     }
-    paths
-        .into_iter()
-        .map(|path| {
-            let metadata =
-                std::fs::metadata(&path).map_err(|error| StoreError::Backend(error.to_string()))?;
-            Ok(SnapshotSource {
-                path,
-                len: metadata.len(),
-                modified: metadata.modified().ok(),
-            })
-        })
-        .collect()
+    Ok(sources)
 }
 
 pub(crate) fn sqlite_sidecar_path(path: &Path, suffix: &str) -> PathBuf {
