@@ -13,14 +13,13 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use eventsource_stream::{EventStreamError, Eventsource};
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
-use futures::{FutureExt, Stream};
+use futures::{FutureExt, Stream, StreamExt};
 use reqwest::header::{HeaderValue, ACCEPT, CONTENT_TYPE};
 use reqwest::{RequestBuilder, Response, StatusCode};
 
-pub(super) use eventsource_stream::Event as SseMessage;
+use crate::sse_frames::{EventStream, EventStreamError, SseMessage};
 
 const INITIAL_RETRY_DELAY: Duration = Duration::from_millis(300);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -39,8 +38,7 @@ pub(super) enum SseEvent {
 pub(super) enum SseError {
     RequestNotCloneable,
     Transport(reqwest::Error),
-    Utf8(std::string::FromUtf8Error),
-    Parser(String),
+    Utf8(std::str::Utf8Error),
     InvalidStatusCode(StatusCode),
     InvalidContentType(HeaderValue),
     InvalidLastEventId(String),
@@ -53,7 +51,6 @@ impl fmt::Display for SseError {
             Self::RequestNotCloneable => f.write_str("expected a cloneable request"),
             Self::Transport(error) => error.fmt(f),
             Self::Utf8(error) => error.fmt(f),
-            Self::Parser(error) => f.write_str(error),
             Self::InvalidStatusCode(status) => write!(f, "Invalid status code: {status}"),
             Self::InvalidContentType(value) => write!(f, "Invalid header value: {value:?}"),
             Self::InvalidLastEventId(id) => write!(f, "Invalid `Last-Event-ID`: {id}"),
@@ -66,7 +63,6 @@ impl From<EventStreamError<reqwest::Error>> for SseError {
     fn from(error: EventStreamError<reqwest::Error>) -> Self {
         match error {
             EventStreamError::Utf8(error) => Self::Utf8(error),
-            EventStreamError::Parser(error) => Self::Parser(error.to_string()),
             EventStreamError::Transport(error) => Self::Transport(error),
         }
     }
@@ -135,9 +131,9 @@ impl EventSource {
 
     fn open(&mut self, response: Response) {
         self.last_delay = None;
-        let mut messages = response.bytes_stream().eventsource();
-        messages.set_last_event_id(self.last_event_id.clone());
-        self.messages = Some(Box::pin(messages));
+        let messages = EventStream::new(response.bytes_stream().boxed())
+            .with_last_event_id(self.last_event_id.clone());
+        self.messages = Some(messages.boxed());
     }
 
     fn observe(&mut self, message: &SseMessage) {
