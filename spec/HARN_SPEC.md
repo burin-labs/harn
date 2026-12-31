@@ -7888,8 +7888,8 @@ url = "https://packages.harnlang.com/harn-package-index.toml"
 ```
 
 The default URL points at the GitHub-Pages-hosted public index in
-`burin-labs/harn-packages`. A Harn Cloud deployment can serve a separately
-configured mirror at `/index.toml`. Override per-project via `[registry] url =
+`burin-labs/harn-packages`. You can serve your own mirror from any URL.
+Override per-project via `[registry] url =
 ...` in `harn.toml`, or globally via `HARN_PACKAGE_REGISTRY`.
 
 Registry index format:

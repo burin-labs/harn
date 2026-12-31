@@ -79,7 +79,7 @@
     "issues": "问题",
     "discussions": "讨论",
     "contributing": "贡献",
-    "copyright": "© {year} Burin Labs。Harn 是开源的。"
+    "copyright": "© {year} Burin Labs contributors。Harn 是开源的。"
   },
   "notFound": {
     "code": "404",

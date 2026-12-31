@@ -79,7 +79,7 @@
     "issues": "Problèmes",
     "discussions": "Discussions",
     "contributing": "Contribution",
-    "copyright": "© {year} Burin Labs. Harn est open source."
+    "copyright": "© {year} Burin Labs contributors. Harn est open source."
   },
   "notFound": {
     "code": "404",

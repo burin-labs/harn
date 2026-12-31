@@ -79,7 +79,7 @@
     "issues": "Проблемы",
     "discussions": "Обсуждения",
     "contributing": "Участие в разработке",
-    "copyright": "© {year} Burin Labs. Harn — проект с открытым исходным кодом."
+    "copyright": "© {year} Burin Labs contributors. Harn — проект с открытым исходным кодом."
   },
   "notFound": {
     "code": "404",

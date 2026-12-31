@@ -19,7 +19,7 @@ Treat every surface as a projection of one execution contract.
 
 - Harn owns orchestration, lifecycle, replay, evaluation, lineage, and audit.
 - Hosts own native presentation, approval UX, mutations, and undo/redo.
-- Harn Cloud owns durable remote execution without redefining Harn semantics.
+- A remote runtime owns durable remote execution without redefining Harn semantics.
 - Keep lifecycle and completion meanings identical across projections.
 - Put product-specific rendering behind adapters at a real seam.
 - Do not parse prose to recover state the runtime already knows.

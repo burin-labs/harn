@@ -79,7 +79,7 @@
     "issues": "Issue",
     "discussions": "ディスカッション",
     "contributing": "貢献する",
-    "copyright": "© {year} Burin Labs. Harn はオープンソースです。"
+    "copyright": "© {year} Burin Labs contributors. Harn はオープンソースです。"
   },
   "notFound": {
     "code": "404",

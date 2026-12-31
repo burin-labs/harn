@@ -69,7 +69,7 @@ Subsequent lines are annotations:
 | `note` | — | free-text commentary |
 | `marker` | `span` (often) | replay-for-teaching anchor |
 | `mute` | — | suppress a flake on dashboards |
-| `hypothesis` | `hypothesis_status` (`active` \| `verifying` \| `confirmed` \| `disproven` \| `stale`) | human-prior-to-verify loop ([harn-cloud#54](https://github.com/burin-labs/harn-cloud/issues/54)) |
+| `hypothesis` | `hypothesis_status` (`active` \| `verifying` \| `confirmed` \| `disproven` \| `stale`) | human-prior-to-verify loop |
 | `friction` | `friction_kind` (must match the [friction taxonomy](#friction-kind-taxonomy)) | friction roll-up ([harn#452](https://github.com/burin-labs/harn/issues/452)), context-pack candidates |
 | `crystallize_here` | `span` (recommended) | crystallization candidate detector ([harn#451](https://github.com/burin-labs/harn/issues/451)) |
 

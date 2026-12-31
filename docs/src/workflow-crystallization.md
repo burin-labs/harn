@@ -640,5 +640,4 @@ This subcommand is intentionally a one-shot ingest path. It does not:
 - introduce a new workflow loader or Burin UI mechanism (Burin local
   loading lives in
   the downstream host's workflow integration),
-- or host a tenant candidate inbox (that lives in
-  [harn-cloud#145](https://github.com/burin-labs/harn-cloud/issues/145)).
+- or host a tenant candidate inbox (that belongs to the host).
