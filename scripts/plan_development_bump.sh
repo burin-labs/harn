@@ -7,7 +7,6 @@ root="${HARN_RELEASE_ROOT:-$script_root}"
 cd "$root"
 # shellcheck source=scripts/lib/release_version.sh
 source "$script_root/scripts/lib/release_version.sh"
-source "$script_root/scripts/lib/release_consumer_verdict.sh"
 release_validate_retirement_request
 
 requested_tag="${PUBLISHED_TAG:-}"

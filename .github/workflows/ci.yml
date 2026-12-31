@@ -117,8 +117,6 @@ jobs:
       release_residual: ${{ steps.post_merge_tier.outputs.active != 'true' || steps.surface_filter.outputs.release_residual == 'true' }}
       post_merge_tier: ${{ steps.post_merge_tier.outputs.active }}
       main_full_suite: ${{ steps.post_merge_tier.outputs.main_full_suite }}
-      consumer: ${{ steps.surface_filter.outputs.consumer }}
-      pull_request_base: ${{ steps.merged_base.outputs.sha }}
       provider_contract_probe: ${{ steps.surface_filter.outputs.provider_contract_probe }}
       swift_protocol_binding: ${{ steps.surface_filter.outputs.swift_protocol_binding }}
     steps:
@@ -126,21 +124,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-
-      - name: Resolve the merge commit's base
-        id: merged_base
-        if: github.event_name == 'pull_request'
-        env:
-          MERGE_SHA: ${{ github.sha }}
-        run: |
-          # The base this run's CLI is built on. `pull_request.base.sha` records
-          # the base tip when the event fired and lags main, so a base rehearsal
-          # built there blames the pull request for whatever landed since.
-          set -euo pipefail
-          [[ "$(git rev-parse HEAD)" == "$MERGE_SHA" ]] || { echo "::error::checkout is not the merge commit $MERGE_SHA"; exit 1; }
-          read -r -a parents <<< "$(git rev-list --parents -n 1 HEAD)"
-          [[ "${#parents[@]}" -eq 3 ]] || { echo "::error::$MERGE_SHA is not a two-parent merge commit"; exit 1; }
-          echo "sha=${parents[1]}" >> "$GITHUB_OUTPUT"
 
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
@@ -197,28 +180,6 @@ jobs:
               - 'scripts/**'
               - 'spec/**'
               - 'website/**'
-            # The surfaces the downstream consumer builds on: host library tools
-            # (edit, refactor, code index, sandbox), execution policy and tool
-            # annotations, ACP and protocol artifacts, and the stdlib.
-            consumer:
-              - '.github/workflows/consumer-canary.yml'
-              - 'scripts/ci/consumer_canary.sh'
-              - 'scripts/lib/consumer-observer.mjs'
-              - 'scripts/lib/consumer_pairing_superset.sh'
-              - 'crates/harn-hostlib/**'
-              - 'crates/harn-execution-policy/**'
-              - 'crates/harn-vm/src/process_sandbox.rs'
-              - 'crates/harn-vm/src/tool_annotations.rs'
-              - 'crates/harn-vm/src/tool_annotations/**'
-              - 'crates/harn-vm/src/tool_surface.rs'
-              - 'crates/harn-vm/src/tool_surface/**'
-              - 'crates/harn-vm/src/tool_registry.rs'
-              - 'crates/harn-vm/src/tool_registry/**'
-              - 'crates/harn-cli/src/acp/**'
-              - 'crates/harn-cli/src/commands/dump_protocol_artifacts.rs'
-              - 'crates/harn-serve/src/adapters/acp/**'
-              - 'spec/protocol-artifacts/**'
-              - 'crates/harn-stdlib/src/stdlib/**'
             # The offline provider campaign has the same scope on pull
             # requests, merge groups and main pushes. Its standalone workflow
             # owns only scheduled and manual runs.
@@ -310,9 +271,8 @@ jobs:
               - '.github/workflows/release*'
               - 'CHANGELOG.md'
               - 'Cargo.toml'
-              - 'scripts/lib/release_version.sh'
-              - 'scripts/lib/release_consumer_verdict.sh'
-              - 'scripts/lib/consumer_pairing_superset.sh'
+              - 'scripts/lib/github-actions-records.mjs'
+              - 'scripts/lib/release*'
               - 'scripts/prepare_development_version.sh'
               - 'scripts/publish*'
               - 'scripts/release*'
@@ -930,20 +890,6 @@ jobs:
         with:
           name: harn-cli.tar.zst
           path: ${{ runner.temp }}/harn-cli.tar.zst
-          archive: false
-          if-no-files-found: error
-          retention-days: 1
-      - name: Package stripped consumer CLI
-        run: >-
-          ./scripts/ci/rust_artifact.sh pack-consumer-cli
-          "$RUNNER_TEMP/harn-cli.tar.zst"
-          "$RUNNER_TEMP/harn-consumer-cli.tar.zst"
-          "$GITHUB_SHA"
-      - name: Upload stripped consumer CLI
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: harn-consumer-cli.tar.zst
-          path: ${{ runner.temp }}/harn-consumer-cli.tar.zst
           archive: false
           if-no-files-found: error
           retention-days: 1
@@ -2753,118 +2699,6 @@ jobs:
   # nightly failures (a separate check context) blocked nothing — remove the
   # duplicate so `e2e.yml` is the single owner.
 
-  # Runs the downstream consumer's checks against this pull request's CLI, so
-  # a change that breaks the consumer reds here instead of days later in its
-  # update. `consumer-canary.yml` owns dispatch, custody and observation; the
-  # consumer installs the CLI `rust-cli` uploaded to this run.
-  #
-  # Required through `ci-status` whenever it is expected: a same-repository,
-  # non-Dependabot pull request that touches the consumer's surfaces. A fail
-  # verdict always blocks. Matching baseline job/step names cannot establish
-  # equivalent failed cases, so no automatic baseline build can excuse it.
-  # Each attempt observes the child's
-  # declared queue and execution budget across renewed credential windows.
-  # If neither attempt measures a verdict, the pull request blocks by reason.
-  # Fork and Dependabot pull requests never run it; it needs the release app
-  # credential, which neither receives.
-  #
-  # The current declaration and consumer commit are captured together here,
-  # so both candidate attempts measure the same selection.
-  consumer-pin:
-    name: Pin the consumer commit
-    needs: [changes, rust-cli]
-    if: >-
-      github.event_name == 'pull_request'
-      && github.event.pull_request.head.repo.full_name == github.repository
-      && github.actor != 'dependabot[bot]'
-      && needs.changes.outputs.consumer == 'true'
-      && needs.rust-cli.result == 'success'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      sha: ${{ steps.read.outputs.sha }}
-      paired_pull: ${{ steps.read.outputs.paired_pull }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: "22"
-      - name: Mint the consumer read credential
-        id: token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ secrets.CONSUMER_CANARY_REPOSITORY }}
-          permission-contents: read
-          permission-pull-requests: read
-      - name: Pin the selected consumer source
-        id: read
-        env:
-          GH_TOKEN: ${{ steps.token.outputs.token }}
-          PARENT_READ_TOKEN: ${{ github.token }}
-          CONSUMER: ${{ github.repository_owner }}/${{ secrets.CONSUMER_CANARY_REPOSITORY }}
-          PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}
-          PULL_REQUEST_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: node scripts/ci/consumer-pin.mjs
-
-  consumer-check:
-    name: Consumer check
-    needs: [changes, rust-cli, consumer-pin]
-    if: >-
-      github.event_name == 'pull_request'
-      && github.event.pull_request.head.repo.full_name == github.repository
-      && github.actor != 'dependabot[bot]'
-      && needs.changes.outputs.consumer == 'true'
-      && needs.rust-cli.result == 'success'
-      && needs.consumer-pin.result == 'success'
-    uses: ./.github/workflows/consumer-canary.yml
-    permissions:
-      actions: read
-      contents: read
-    with:
-      source_revision: ${{ github.sha }}
-      pull_request_cli_run: ${{ github.run_id }}
-      pull_request_base: ${{ needs.changes.outputs.pull_request_base }}
-      consumer_revision: ${{ needs.consumer-pin.outputs.sha }}
-      consumer_pull_request: ${{ needs.consumer-pin.outputs.paired_pull }}
-    secrets:
-      RELEASE_APP_CLIENT_ID: ${{ secrets.RELEASE_APP_CLIENT_ID }}
-      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-      CONSUMER_CANARY_REPOSITORY: ${{ secrets.CONSUMER_CANARY_REPOSITORY }}
-
-  # One fresh rehearsal when the first reached no verdict (queue or timing
-  # deadline, refused dispatch, interrupted observation). Each attempt's job
-  # names its own reason; a measured fail is never retried.
-  consumer-check-retry:
-    name: Consumer check retry
-    needs: [changes, consumer-pin, consumer-check]
-    if: >-
-      !cancelled()
-      && (needs.consumer-check.result == 'failure' || needs.consumer-check.result == 'cancelled')
-      && needs.consumer-check.outputs.verdict == ''
-    uses: ./.github/workflows/consumer-canary.yml
-    permissions:
-      actions: read
-      contents: read
-    with:
-      source_revision: ${{ github.sha }}
-      pull_request_cli_run: ${{ github.run_id }}
-      pull_request_base: ${{ needs.changes.outputs.pull_request_base }}
-      consumer_revision: ${{ needs.consumer-pin.outputs.sha }}
-      consumer_pull_request: ${{ needs.consumer-pin.outputs.paired_pull }}
-    secrets:
-      RELEASE_APP_CLIENT_ID: ${{ secrets.RELEASE_APP_CLIENT_ID }}
-      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-      CONSUMER_CANARY_REPOSITORY: ${{ secrets.CONSUMER_CANARY_REPOSITORY }}
-
   provider-contract-probe:
     name: Provider contract probe (offline)
     needs: [changes, rust-cli]
@@ -2913,8 +2747,6 @@ jobs:
         release-residual-audit,
         rust-checks,
         rust-cli,
-        consumer-check,
-        consumer-check-retry,
         provider-contract-probe,
         swift-protocol-binding,
         rust-check-inputs,
@@ -2941,11 +2773,6 @@ jobs:
         setup-harn-action,
       ]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          sparse-checkout: scripts/ci/consumer_verdict.sh
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
       - name: Verify required CI jobs
         env:
           RELEASE_CONTRACT_EXPECTED: ${{ github.event_name != 'pull_request' || needs.changes.outputs.release_contract == 'true' }}
@@ -2962,12 +2789,6 @@ jobs:
           PROVIDER_CONTRACT_PROBE_EXPECTED: ${{ needs.changes.outputs.provider_contract_probe }}
           # Exactly `swift-protocol-binding`'s own condition.
           SWIFT_PROTOCOL_BINDING_EXPECTED: ${{ github.event_name != 'pull_request' || needs.changes.outputs.swift_protocol_binding == 'true' }}
-          # Exactly `consumer-check`'s own condition.
-          CONSUMER_EXPECTED: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' && needs.changes.outputs.consumer == 'true' && needs.rust-cli.result == 'success' }}
-          CONSUMER_RESULT: ${{ needs.consumer-check.outputs.verdict && needs.consumer-check.result || needs.consumer-check-retry.result }}
-          CONSUMER_VERDICT: ${{ needs.consumer-check.outputs.verdict || needs.consumer-check-retry.outputs.verdict }}
-          CONSUMER_RUN: ${{ needs.consumer-check.outputs.verdict && needs.consumer-check.outputs.consumer_run || needs.consumer-check-retry.outputs.consumer_run }}
-          CONSUMER_REASONS: first=${{ needs.consumer-check.outputs.reason || 'none' }} retry=${{ needs.consumer-check-retry.outputs.reason || 'none' }}
         run: |
           case "$POST_MERGE_TIER_ACTIVE" in
             true|false) ;;
@@ -3084,10 +2905,6 @@ jobs:
           echo "Shared Harn CLI build: $rust_cli_result"
           require_result "$rust_cli_result" \
             "Shared Harn CLI build failed or skipped while Rust proof was required." [ "${{ needs.changes.outputs.rust }}" != "true" ]
-
-          # Only a measured pass from a successful owner is authoritative.
-          # Baseline job/step hashes cannot excuse a measured failure.
-          bash scripts/ci/consumer_verdict.sh || exit 1
 
           case "$PROVIDER_CONTRACT_PROBE_EXPECTED" in
             true|false) ;;
@@ -3251,7 +3068,7 @@ jobs:
         run: |
           set -euo pipefail
           ids="$(gh api "$RUN_URL?per_page=100" --paginate --jq '.artifacts[]
-            | select(.name == "harn-cli.tar.zst" or .name == "harn-consumer-cli.tar.zst" or .name == "harn-security.tar.zst" or .name == "harn-workspace-tests.tar.zst")
+            | select(.name == "harn-cli.tar.zst" or .name == "harn-security.tar.zst" or .name == "harn-workspace-tests.tar.zst")
             | "\(.id)\t\(.name)\t\(.size_in_bytes)"')"
           deleted=0 bytes=0
           while IFS=$'\t' read -r id name size; do

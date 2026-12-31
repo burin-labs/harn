@@ -50,12 +50,6 @@ if release_next_patch_stable 1.2.3-rc.1 >/dev/null; then
   echo "release_version_test: prerelease accepted as stable base" >&2
   exit 1
 fi
-[[ "$(release_published_version_for_workspace 1.2.3)" == "1.2.3" ]]
-[[ "$(release_published_version_for_workspace 1.2.4-dev)" == "1.2.3" ]]
-if release_published_version_for_workspace 1.2.4-rc.1 >/dev/null; then
-  echo "release_version_test: arbitrary prerelease projected as published" >&2
-  exit 1
-fi
 
 tmp_repo="$(mktemp -d)"
 trap 'rm -rf "$tmp_repo"' EXIT

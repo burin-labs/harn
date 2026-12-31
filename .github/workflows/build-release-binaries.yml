@@ -13,8 +13,7 @@ run-name: ${{ github.event_name == 'workflow_dispatch' && format('Build release 
 #      audit lanes and release smoke) on those same files. The run is green only
 #      when the files it built passed every check. A separate promotion workflow
 #      publishes exactly these files, and only on request; nothing here creates a
-#      tag, a GitHub release, or a container. It qualifies the archives against
-#      the consumer before promotion reauthenticates the recorded proof.
+#      tag, a GitHub release, or a container.
 #
 #      The macOS smoke runs on a trusted host whose runner group admits this
 #      workflow only on refs/heads/main, so a candidate built on any other ref
@@ -48,11 +47,6 @@ on:
         required: false
         type: boolean
         default: false
-      consumer_pull_request:
-        description: Optional consumer pull request; existing source-pairing and containment rules apply
-        required: false
-        default: ''
-        type: string
       warm_cache_only:
         description: 'Build the release matrix on main only to refresh default-branch Rust caches.'
         required: false
@@ -126,7 +120,6 @@ jobs:
       build_matrix: ${{ steps.resolve.outputs.build_matrix }}
       build_mode: ${{ steps.resolve.outputs.build_mode }}
       candidate_purpose: ${{ steps.resolve.outputs.candidate_purpose }}
-      rehearsal_source_sha: ${{ steps.resolve.outputs.rehearsal_source_sha }}
       runner_profile: ${{ steps.resolve.outputs.runner_profile }}
       cli_aot_primary_runner: ${{ steps.resolve.outputs.cli_aot_primary_runner }}
       cli_aot_standard_runner: ${{ steps.resolve.outputs.cli_aot_standard_runner }}
@@ -212,7 +205,6 @@ jobs:
           CANDIDATE_SOURCE_SHA=""
           BUILD_MODE=""
           CANDIDATE_PURPOSE=none
-          REHEARSAL_SOURCE_SHA=""
           RUNNER_PROFILE="${INPUT_RUNNER_PROFILE:-policy}"
           BUILD_MATRIX="[]"
           CLI_AOT_PRIMARY_RUNNER="$(jq -er '.jobs.cli_aot.primary | select(type == "string" and length > 0)' .github/release-runner-policy.json)"
@@ -264,7 +256,6 @@ jobs:
             printf '\nSource candidate decision: %s\n' "$(cat "$SOURCE_DECISION")" >> "$GITHUB_STEP_SUMMARY"
             REF="$GITHUB_SHA"
             CANDIDATE_SOURCE_SHA="$GITHUB_SHA"
-            REHEARSAL_SOURCE_SHA="$CANDIDATE_SOURCE_SHA"
             BUILD_MATRIX="$(resolve_runner_matrix "$BUILD_MODE" "$RUNNER_PROFILE")"
             SHOULD_BUILD_BINARIES=true
             SHOULD_PACKAGE_ARCHIVES=true
@@ -366,7 +357,6 @@ jobs:
             echo "candidate_source_sha=$CANDIDATE_SOURCE_SHA"
             echo "build_mode=$BUILD_MODE"
             echo "candidate_purpose=$CANDIDATE_PURPOSE"
-            echo "rehearsal_source_sha=$REHEARSAL_SOURCE_SHA"
             echo "runner_profile=$RUNNER_PROFILE"
             echo "cli_aot_primary_runner=$CLI_AOT_PRIMARY_RUNNER"
             echo "cli_aot_standard_runner=$CLI_AOT_STANDARD_RUNNER"
@@ -1805,26 +1795,6 @@ jobs:
     with:
       candidate-commit: ${{ needs.setup.outputs.candidate_source_sha }}
 
-  consumer-rehearsal:
-    name: Consumer release rehearsal
-    # The observer admits the archive only after every smoke has passed, so wait for them here.
-    needs: [setup, build, collect_candidate_manifest, release-smoke, native-qualification]
-    if: >-
-      !cancelled() && needs.setup.result == 'success' && needs.setup.outputs.rehearsal_source_sha != '' &&
-      (needs.setup.outputs.build_mode != 'candidate' ||
-      (needs.build.result == 'success' && needs.collect_candidate_manifest.result == 'success' &&
-      needs.release-smoke.result == 'success' && needs.native-qualification.result == 'success'))
-    uses: ./.github/workflows/consumer-canary.yml
-    with:
-      source_revision: ${{ needs.setup.outputs.rehearsal_source_sha }}
-      consumer_pull_request: ${{ inputs.consumer_pull_request }}
-      release_producer_run_id: ${{ needs.setup.outputs.build_mode == 'candidate' && github.run_id || '' }}
-      release_producer_run_attempt: ${{ needs.setup.outputs.build_mode == 'candidate' && github.run_attempt || '' }}
-    secrets:
-      RELEASE_APP_CLIENT_ID: ${{ secrets.RELEASE_APP_CLIENT_ID }}
-      RELEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-      CONSUMER_CANARY_REPOSITORY: ${{ secrets.CONSUMER_CANARY_REPOSITORY }}
-
   # Promotion requires exact-source macOS qualification; start it beside the
   # build so the release does not wait on a person to dispatch it.
   native-qualification:
@@ -1847,7 +1817,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           SOURCE_SHA: ${{ needs.setup.outputs.candidate_source_sha }}
         run: bash scripts/ci/dispatch_native_qualification.sh
-      - name: Require successful native qualification before consumer work
+      - name: Require successful native qualification
         timeout-minutes: 85
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1872,7 +1842,7 @@ jobs:
   # On a candidate this is the verdict that promotion reads.
   candidate-verdict:
     name: Release candidate verdict
-    needs: [setup, source-security, source-ci, prepare_cli_aot, build, collect_candidate_manifest, release-residual-audit, release-smoke, consumer-rehearsal, native-qualification]
+    needs: [setup, source-security, source-ci, prepare_cli_aot, build, collect_candidate_manifest, release-residual-audit, release-smoke, native-qualification]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1881,24 +1851,11 @@ jobs:
         env:
           SETUP_RESULT: ${{ needs.setup.result }}
           BUILD_MODE: ${{ needs.setup.outputs.build_mode }}
-          CANDIDATE_PURPOSE: ${{ needs.setup.outputs.candidate_purpose }}
-          REHEARSAL_SOURCE_SHA: ${{ needs.setup.outputs.rehearsal_source_sha }}
-          CONSUMER_RESULT: ${{ needs.consumer-rehearsal.result }}
-          NATIVE_RESULT: ${{ needs.native-qualification.result }}
           RESULTS: ${{ toJSON(needs) }}
         run: |
           set -euo pipefail
           if [[ "$SETUP_RESULT" != success ]]; then
             echo "::error::Resolve release context finished $SETUP_RESULT; no candidate verdict is possible."
-            exit 1
-          fi
-          if [[ -n "$REHEARSAL_SOURCE_SHA" && "$CONSUMER_RESULT" != success ]]; then
-            echo "::error::Consumer release rehearsal at $REHEARSAL_SOURCE_SHA finished ${CONSUMER_RESULT:-missing}; publication refused."
-            exit 1
-          fi
-          if [[ ( "$BUILD_MODE" == candidate || "$CANDIDATE_PURPOSE" == release ) &&
-                ( -z "$REHEARSAL_SOURCE_SHA" || "$CONSUMER_RESULT" != success ) ]]; then
-            echo "::error::Release has no successful exact-source consumer rehearsal; publication refused."
             exit 1
           fi
           if [[ "$BUILD_MODE" != candidate ]]; then
@@ -1915,12 +1872,8 @@ jobs:
             echo "This run builds no candidate (build mode ${BUILD_MODE:-unset})."
             exit 0
           fi
-          if [[ "$NATIVE_RESULT" != success ]]; then
-            echo "::error::Native release qualification finished ${NATIVE_RESULT:-missing}; candidate refused."
-            exit 1
-          fi
           if ! jq -e '
-            ["setup", "source-security", "source-ci", "prepare_cli_aot", "build", "collect_candidate_manifest", "release-residual-audit", "release-smoke"] as $required |
+            ["setup", "source-security", "source-ci", "prepare_cli_aot", "build", "collect_candidate_manifest", "release-residual-audit", "release-smoke", "native-qualification"] as $required |
             . as $jobs | all($required[]; $jobs[.].result == "success")
           ' <<<"$RESULTS" >/dev/null; then
             echo "::error::A candidate job did not succeed: $RESULTS"

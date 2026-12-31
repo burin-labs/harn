@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import {execFile} from 'node:child_process';
 import {realpathSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
-import {ghRead,rehearsalBinding} from './lib/release-candidate-state.mjs';
+import {ghRead,qualifiedProducerIdentity} from './lib/release-candidate-state.mjs';
 import {releaseRequest,requestsForMainPush,runRequestedRelease,reportRequestedRelease,releaseObservation} from './lib/release-on-demand.mjs';
 
 export function releaseApi(repository) {
@@ -20,7 +20,7 @@ export function releaseApi(repository) {
   return {token,fetch:ghRead,read,write,
     dispatch:(workflow,inputs)=>write(`repos/${repository}/actions/workflows/${workflow}/dispatches`,
       {ref:'main',inputs,return_run_details:true}),
-    qualify:(id,source)=>rehearsalBinding(token,repository,id,source,ghRead),
+    qualify:(id,source)=>qualifiedProducerIdentity(token,repository,id,source,ghRead),
     async ensureBlockedLabel(){
       const labels=await this.list(`repos/${repository}/labels`);
       if (!labels.some(label=>label.name==='release-blocked')) await write(`repos/${repository}/labels`,
@@ -74,7 +74,7 @@ async function main() {
     fs.writeFileSync(filename+'.tmp',JSON.stringify(state,null,2)+'\n');fs.renameSync(filename+'.tmp',filename);
   };
   try {
-    const request=await releaseRequest(api,repository,number,dryRun,process.env.RELEASE_REQUEST_CONSUMER_PULL??'');
+    const request=await releaseRequest(api,repository,number,dryRun);
     state=await runRequestedRelease(api,request,{dryRun,progress});
     if (dryRun && process.env.RELEASE_REQUEST_INSPECT_RUN) {
       state.live_observation=await releaseObservation(api,request,'candidate',Number(process.env.RELEASE_REQUEST_INSPECT_RUN));

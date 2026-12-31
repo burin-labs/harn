@@ -21,16 +21,8 @@ grep -Fq 'SOURCE_DECISION=' "$tmp/resolve.sh" \
   || fail "could not extract the setup resolver from $workflow"
 
 repo="$tmp/repo"
-mkdir -p "$repo/scripts/lib" "$repo/scripts/ci" "$repo/.github"
-cp "$root/scripts/lib/release_version.sh" "$root/scripts/lib/release_candidate_run.sh" \
-  "$root/scripts/lib/release_consumer_verdict.sh" "$root/scripts/lib/consumer_canary_policy.sh" \
-  "$root/scripts/lib/candidate_archive_contract.sh" "$root/scripts/lib/sha256.sh" \
-  "$root/scripts/lib/green_checkpoint.sh" "$repo/scripts/lib/"
-cp "$root/scripts/lib/release-candidate-state.mjs" "$root/scripts/lib/consumer-observer.mjs" \
-  "$root/scripts/lib/consumer-pairing.mjs" "$root/scripts/lib/consumer-repair-pairing.mjs" \
-  "$root/scripts/lib/consumer-observation-budget.mjs" "$repo/scripts/lib/"
-cp "$root/scripts/ci/consumer_observation_budget.json" "$repo/scripts/ci/"
-cp "$root/scripts/ci/consumer_canary_policy.json" "$repo/scripts/ci/"
+mkdir -p "$repo/scripts/lib" "$repo/.github"
+cp "$root/scripts/lib/release_version.sh" "$repo/scripts/lib/"
 cp "$root/scripts/release_contract.env" "$root/scripts/release_runner_matrix.sh" "$repo/scripts/"
 cp "$root/scripts/release_contract.harn" "$root/scripts/path_visibility.harn" "$repo/scripts/"
 cp "$root/.github/release-runner-policy.json" "$repo/.github/"
@@ -105,7 +97,7 @@ resolve warm RELEASE_BUILD_INPUTS_CHANGED=true
   || fail "a build-input push did not warm: $(cat "$tmp/warm.outputs")"
 
 # Falsifier: a commit moving main to an unpublished stable version starts no
-# candidate and no rehearsal, with or without a build input, and even when its
+# candidate, with or without a build input, and even when its
 # subject looks like a release.
 commit_version 0.10.142 "Release v0.10.142"
 head_sha="$(git -C "$repo" rev-parse HEAD)"
@@ -113,8 +105,7 @@ for inputs_changed in false true; do
   resolve "version_commit_$inputs_changed" RELEASE_BUILD_INPUTS_CHANGED="$inputs_changed"
   [[ "$(output "version_commit_$inputs_changed" build_mode)" == warm &&
      "$(output "version_commit_$inputs_changed" should_package_archives)" == false &&
-     -z "$(output "version_commit_$inputs_changed" candidate_source_sha)" &&
-     -z "$(output "version_commit_$inputs_changed" rehearsal_source_sha)" ]] \
+     -z "$(output "version_commit_$inputs_changed" candidate_source_sha)" ]] \
     || fail "a version commit started a candidate: $(cat "$tmp/version_commit_$inputs_changed.outputs")"
 done
 for trigger in workflow_run schedule push; do
@@ -126,21 +117,18 @@ awk '/^on:/{on=1;next} /^[a-z]/{on=0} on' "$root/.github/workflows/promote-relea
 ! awk '/^on:/{on=1;next} /^[a-z]/{on=0} on' "$workflow" | grep -Eq '^  schedule:' \
   || fail "the candidate producer has its own schedule beside the checkpoint"
 
-# Pull requests and merge groups build and rehearse nothing, version or not.
+# Pull requests and merge groups build nothing, version or not.
 resolve release_pull_request EVENT_NAME=pull_request REF_NAME=8861/merge
-[[ -z "$(output release_pull_request rehearsal_source_sha)" &&
-   "$(output release_pull_request should_build_binaries)" == false &&
+[[ "$(output release_pull_request should_build_binaries)" == false &&
    "$(output release_pull_request build_mode)" == none ]] \
-  || fail "a version pull request built or rehearsed something"
+  || fail "a version pull request built something"
 resolve release_merge_group EVENT_NAME=merge_group REF_NAME=gh-readonly-queue/main/pr-1
-[[ -z "$(output release_merge_group rehearsal_source_sha)" &&
-   "$(output release_merge_group should_build_binaries)" == false &&
+[[ "$(output release_merge_group should_build_binaries)" == false &&
    "$(output release_merge_group build_mode)" == none &&
    "$(output release_merge_group candidate_purpose)" == none ]] \
-  || fail "a version merge group built or rehearsed something"
+  || fail "a version merge group built something"
 
-# A source candidate qualifies its exact archives against the consumer before
-# promotion starts.
+# A source candidate builds the full signed matrix at exactly the main commit.
 resolve source EVENT_NAME=workflow_dispatch INPUT_SOURCE_CANDIDATE=true
 [[ "$(output source build_mode)" == candidate &&
    "$(output source candidate_purpose)" == source &&
@@ -150,8 +138,6 @@ resolve source EVENT_NAME=workflow_dispatch INPUT_SOURCE_CANDIDATE=true
 [[ "$(matrix_targets source)" == "$(matrix_targets warm)" &&
    "$(matrix_targets source)" == "aarch64-apple-darwin,aarch64-unknown-linux-gnu,x86_64-apple-darwin,x86_64-pc-windows-msvc,x86_64-unknown-linux-gnu" ]] \
   || fail "source candidate does not cover the full matrix: $(matrix_targets source)"
-[[ "$(output source rehearsal_source_sha)" == "$(output source candidate_source_sha)" ]] \
-  || fail "a source candidate omitted its exact-source consumer rehearsal"
 [[ "$(output source source_candidate_decision | jq -er '.accepted and .reason == "accepted"')" == true ]] \
   || fail "actual source resolver did not emit its typed admission receipt"
 

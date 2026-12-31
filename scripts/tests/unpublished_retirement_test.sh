@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the actual planner against named API/log/manifest observations. No
+# Run the actual planner against named API observations. No
 # candidate is built, published, dispatched or retired by this fixture.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -8,19 +8,13 @@ trap 'rm -rf "$fixture"' EXIT
 mkdir -p "$fixture/bin" "$fixture/workspace"
 printf '[workspace.package]\nversion = "1.2.4"\n' > "$fixture/workspace/Cargo.toml"
 export RETIRE_SOURCE_SHA=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-export RETIRE_PRODUCER_RUN=3 RETIRE_PROMOTION_RUN=5 RETIRE_RESOLVER_JOB=6
-export RETIRE_RELEASE_PR=2
-export RETIRE_CONSUMER_JOB=7 RETIRE_AUTHORIZATION_JOB=8 RETIRE_CONSUMER_RUN=9 RETIRE_FAILED_JOB=10
-export RETIRE_CONSUMER_REPOSITORY=example/consumer
+export RETIRE_PRODUCER_RUN=3 RETIRE_RELEASE_PR=2 RETIRE_SOURCE_CI_RUN=11
 export GITHUB_REPOSITORY=example/harn GH_TOKEN=fixture
 export FIXTURE_ROOT="$fixture" HARN_RELEASE_ROOT="$fixture/workspace" PUBLISHED_TAG=v1.2.3
 export PATH="$fixture/bin:$PATH"
 source "$root/scripts/lib/full_suite_jobs.sh"
 FULL_SUITE_JOBS="$(printf '%s\n' "${RELEASE_FULL_SUITE_JOBS[@]}")"
 export FULL_SUITE_JOBS
-source "$root/scripts/lib/candidate_archive_contract.sh"
-CANDIDATE_TARGETS_JSON="$(candidate_archive_expected_targets_json)"
-export CANDIDATE_TARGETS_JSON
 
 cat > "$fixture/bin/git" <<'EOF'
 #!/usr/bin/env bash
@@ -55,22 +49,6 @@ if [[ "$1 $2" == 'release view' ]]; then
   printf '%s\n' '{"tagName":"v1.2.3","isDraft":false,"isPrerelease":false,"publishedAt":"2026-10-03T00:00:00Z"}'
   exit 0
 fi
-if [[ "$1 $2" == 'run download' ]]; then
-  while [[ "$1" != --dir ]]; do shift; done
-  mkdir -p "$2"
-  jq -n --arg source "${RETIRE_SOURCE_SHA}" '
-    {schemaVersion:"burin-labs.candidate_manifest.v1",repository:"example/harn",
-     sourceCommit:$source,runId:"3",runAttempt:"1",artifacts:
-     (["aarch64-apple-darwin","aarch64-unknown-linux-gnu","x86_64-apple-darwin",
-       "x86_64-pc-windows-msvc","x86_64-unknown-linux-gnu"] | map({kind:"archive",target:.,
-       sha256:("a" * 64),attestationPredicateType:"https://harnlang.com/attestations/release-archive/v1"}))}
-  ' > "$2/candidate-manifest.json"
-  if [[ "${MUTATION:-}" == manifest_mismatch ]]; then
-    sed 's/"runId": "3"/"runId": "99"/' "$2/candidate-manifest.json" > "$2/changed"
-    mv "$2/changed" "$2/candidate-manifest.json"
-  fi
-  exit 0
-fi
 if [[ "$1 $2" == 'pr list' ]]; then exit 0; fi
 if [[ "$1 $2" == 'pr create' ]]; then
   while [[ "$1" != --body-file ]]; do shift; done
@@ -103,22 +81,9 @@ case "${endpoint:?}" in
   */contents/Cargo.toml\?*)
     [[ "${MUTATION:-}" != source_version_mismatch ]] || { printf '[workspace.package]\nversion = "1.2.5"\n'; exit 0; }
     printf '[workspace.package]\nversion = "1.2.4"\n' ;;
-  */actions/runs/3/artifacts\?per_page=*)
-    # The resolver's inventory: a retired candidate's archives still exist.
-    jq -nc --argjson targets "$CANDIDATE_TARGETS_JSON" --arg source "$RETIRE_SOURCE_SHA" '$targets
-      | [.[] | "harn-" + .] + ["candidate-manifest-" + $source, "harn-release-files"]
-      | {total_count:length, artifacts:to_entries | map({id:(.key + 100),name:.value,
-          expired:false,size_in_bytes:100,workflow_run:{id:3,repository_id:1,
-            head_repository_id:1,head_sha:$source,head_branch:"main"}})}' ;;
-  */actions/runs/3/artifacts\?*)
-    count=1; [[ "${MUTATION:-}" != duplicate_manifest ]] || count=2
-    jq -n --arg source "$RETIRE_SOURCE_SHA" --argjson count "$count" '
-      {total_count:$count,artifacts:[{id:41,name:("candidate-manifest-"+$source),expired:false,
-        workflow_run:{id:3,head_sha:$source}}]}' ;;
   */actions/runs/3)
     sha="$RETIRE_SOURCE_SHA"; [[ "${MUTATION:-}" != producer_wrong_source ]] || sha=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-    conclusion=success
-    [[ -z "${RETIRE_SOURCE_CI_RUN:-}" ]] || conclusion=failure
+    conclusion=failure
     case "${MUTATION:-}" in
       producer_success|ci_success_missing_family) conclusion=success ;;
       producer_cancelled) conclusion=cancelled ;;
@@ -165,68 +130,6 @@ case "${endpoint:?}" in
           .[0].jobs |= map(if .name == "Windows cross-compile check" then .conclusion="skipped" else . end)
         else . end
       else . end' ;;
-  */actions/runs/5|*/actions/runs/9)
-    id="${endpoint##*/}"; repo=example/harn; path=promote-release.yml; conclusion=failure
-    if [[ "$id" == 9 ]]; then repo=example/consumer; path=harn-repin-rehearsal.yml; conclusion=cancelled; fi
-    [[ "${MUTATION:-}" != live_parent || "$id" != 5 ]] || conclusion=null
-    event=workflow_dispatch
-    [[ "${PARENT_EVENT:-}" == "" || "$id" != 5 ]] || event="$PARENT_EVENT"
-    [[ "${MUTATION:-}" != foreign_parent_event || "$id" != 5 ]] || event=pull_request_target
-    jq -n --argjson id "$id" --arg repo "$repo" --arg path "$path" --arg conclusion "$conclusion" --arg event "$event" '
-      {id:$id,repository:{full_name:$repo},head_repository:{full_name:$repo},path:(".github/workflows/"+$path),
-       event:$event,head_branch:"main",status:"completed",conclusion:$conclusion,run_attempt:1}' ;;
-  */actions/jobs/*/logs)
-    job="${endpoint%/logs}"; job="${job##*/}"
-    case "$job" in
-      6)
-        printf '%s\n' '##[group]Run bash scripts/resolve-release-promotion-source.sh' 'env:' \
-          "  CANDIDATE_RUN_ID: $RETIRE_PRODUCER_RUN" "  EXPECTED_SOURCE_SHA: $RETIRE_SOURCE_SHA" '##[endgroup]' ;;
-      7)
-        receipt='CONSUMER_CANARY failure_receipt=recorded queue_depth=0 pending=0'
-        [[ "${MUTATION:-}" != stray_terminal_record ]] || receipt='CONSUMER_CANARY unexpected=1'
-        printf '%s\n' '##[group]Run CANARY_REPOSITORY="$CANARY_OWNER/$CANARY_NAME" \' 'env:' \
-          "  SOURCE_REVISION: $RETIRE_SOURCE_SHA" '  CANARY_WORKFLOW: harn-repin-rehearsal.yml' '##[endgroup]' \
-          'CONSUMER_CANARY dispatched run=9 ref=default started_at=1700000000' \
-          '##[group]Run CANARY_REPOSITORY="$CANARY_OWNER/$CANARY_NAME" bash scripts/ci/consumer_canary.sh --observe' \
-          'env:' '  CANARY_RUN_ID: 9' '  CANARY_STARTED_AT: 1700000000' \
-          '  CANARY_WINDOW_SECONDS: 2700' '  CANARY_DEADLINE_SECONDS: 7200' '##[endgroup]' \
-          'CONSUMER_CANARY verdict=fail conclusion=cancelled run=9 wall_seconds=30' \
-          'CONSUMER_CANARY timing={"owned":1,"wall_seconds":31}' \
-          "$receipt" \
-          '##[error]CONSUMER_CANARY reason=consumer_rehearsal_failed run=9 conclusion=cancelled' \
-          '##[error]Process completed with exit code 1.' \
-          '##[end-action id=observe-1.observe;outcome=failure;conclusion=failure;duration_ms=1]' ;;
-      8)
-        printf '%s\n' '##[group]Run bash scripts/authorize-release-rehearsal.sh' 'env:' \
-          "  SOURCE_SHA: $RETIRE_SOURCE_SHA" '  REQUIRES_REHEARSAL: true' '  REHEARSAL_RESULT: failure' \
-          '  REHEARSAL_VERDICT: fail' "  REHEARSAL_SOURCE_SHA: $RETIRE_SOURCE_SHA" '##[endgroup]' \
-          '##[error]Process completed with exit code 1.' ;;
-      *) exit 2 ;;
-    esac
-    printf '%s\n' 'Post job cleanup.' 'Cleaning up orphan processes' ;;
-  */actions/jobs/*)
-    id="${endpoint##*/}"; run=5; repo=example/harn; conclusion=failure
-    step='Run the harn-linked TUI suite against the candidate'
-    case "$id" in
-      6) name='Resolve certified source'; conclusion=success ;;
-      7) name='Measure consumer rehearsal / Consumer canary' ;;
-      8) name='Require publication qualification' ;;
-      10) name='Prove the candidate against the harn-linked TUI suite'; run=9; repo=example/consumer ;;
-      *) exit 2 ;;
-    esac
-    if [[ "$id" == 10 ]]; then
-      [[ "${FAILED_LEG:-}" != gauntlet ]] || {
-        name='Prove the candidate against the first-run gauntlet'
-        step='Run the first-run gauntlet against the candidate'; }
-      [[ "${MUTATION:-}" != leg_step_mismatch ]] || name='Prove the candidate against the first-run gauntlet'
-      [[ "${MUTATION:-}" != unknown_leg ]] || name='Rehearse the Harn repin surface'
-    fi
-    [[ "${MUTATION:-}" != wrong_job_run ]] || run=11
-    [[ "${MUTATION:-}" != successful_authorizer || "$id" != 8 ]] || conclusion=success
-    jq -n --argjson id "$id" --argjson run "$run" --arg repo "$repo" --arg name "$name" --arg step "$step" --arg conclusion "$conclusion" '
-      {id:$id,run_id:$run,run_attempt:1,name:$name,status:"completed",conclusion:$conclusion,
-       html_url:("https://github.com/"+$repo+"/actions/runs/"+($run|tostring)+"/job/"+($id|tostring)),
-       steps:[{name:$step,status:"completed",conclusion:"failure"}]}' ;;
   */releases\?*)
     [[ "${MUTATION:-}" != release_unreadable ]] || exit 1
     [[ "${MUTATION:-}" != empty_releases ]] || { printf '[[]]\n'; exit 0; }
@@ -253,48 +156,17 @@ esac
 EOF
 chmod +x "$fixture/bin/gh" "$fixture/bin/git"
 export GITHUB_OUTPUT="$fixture/output"
-bash "$root/scripts/plan_development_bump.sh" > "$fixture/valid.log"
-grep -Fxq required=true "$GITHUB_OUTPUT"
-grep -Fxq version=1.2.5 "$GITHUB_OUTPUT"
-grep -Fxq reason=failed_unpublished_identity_retired "$GITHUB_OUTPUT"
-grep -Fxq published_tag=v1.2.3 "$GITHUB_OUTPUT"
-# The first-run gauntlet leg retires an identity the same way as the linked suite.
-: > "$GITHUB_OUTPUT"
-FAILED_LEG=gauntlet bash "$root/scripts/plan_development_bump.sh" > "$fixture/gauntlet-leg.log"
-grep -Fxq reason=failed_unpublished_identity_retired "$GITHUB_OUTPUT"
-# The automatic promotion owner is the workflow_run trigger; its failed run
-# carries the same evidence as a manual dispatch.
-: > "$GITHUB_OUTPUT"
-PARENT_EVENT=workflow_run bash "$root/scripts/plan_development_bump.sh" > "$fixture/workflow-run.log"
-grep -Fxq reason=failed_unpublished_identity_retired "$GITHUB_OUTPUT"
-for mutation in tags_unreadable known_tag_absent tag_present conflicting_attempt misnamed_attempt merged_closed_attempt foreign_closed_attempt release_unreadable empty_releases \
-  release_present live_publisher partial_publishers empty_publishers manifest_mismatch duplicate_manifest \
-  source_version_mismatch producer_wrong_source live_parent wrong_job_run successful_authorizer wrong_pr_merge foreign_parent_event leg_step_mismatch unknown_leg stray_terminal_record; do
-  : > "$GITHUB_OUTPUT"
-  if MUTATION="$mutation" bash "$root/scripts/plan_development_bump.sh" > "$fixture/$mutation.log" 2>&1; then
-    echo "FAIL: accepted $mutation" >&2; exit 1
-  fi
-  [[ ! -s "$GITHUB_OUTPUT" ]] || { echo "FAIL: emitted authority for $mutation" >&2; exit 1; }
-done
-if RETIRE_SOURCE_SHA='' bash "$root/scripts/plan_development_bump.sh" > "$fixture/partial.log" 2>&1; then
-  echo 'FAIL: partial retirement request authorized' >&2; exit 1
-fi
-
-# The actual producer-failure entry point has no downstream IDs or manifest.
-producer_plan() {
-  RETIRE_SOURCE_CI_RUN=11 RETIRE_PROMOTION_RUN='' RETIRE_RESOLVER_JOB='' \
-    RETIRE_CONSUMER_JOB='' RETIRE_AUTHORIZATION_JOB='' RETIRE_CONSUMER_RUN='' RETIRE_FAILED_JOB='' \
-    bash "$root/scripts/plan_development_bump.sh"
-}
+plan() { bash "$root/scripts/plan_development_bump.sh"; }
 # A source that can never promote retires whatever its producer concluded.
 for accepted in '' producer_success producer_cancelled ci_success_missing_family closed_attempt; do
   : > "$GITHUB_OUTPUT"
-  MUTATION="$accepted" producer_plan > "$fixture/producer-valid-$accepted.log" 2>&1 || {
+  MUTATION="$accepted" plan > "$fixture/producer-valid-$accepted.log" 2>&1 || {
     cat "$fixture/producer-valid-$accepted.log" >&2; echo "FAIL: unpromotable source refused: ${accepted:-default}" >&2; exit 1;
   }
   grep -Fxq required=true "$GITHUB_OUTPUT"
   grep -Fxq version=1.2.5 "$GITHUB_OUTPUT"
   grep -Fxq reason=failed_unpublished_identity_retired "$GITHUB_OUTPUT"
+  grep -Fxq published_tag=v1.2.3 "$GITHUB_OUTPUT"
 done
 grep -Fq '"reason":"source_ci_failed"' "$fixture/producer-valid-producer_success.log"
 grep -Fq '"reason":"source_ci_not_full_suite"' "$fixture/producer-valid-ci_success_missing_family.log"
@@ -308,14 +180,22 @@ for mutation in ci_success ci_success_producer_failed ci_cancelled ci_first_atte
   tags_unreadable known_tag_absent tag_present conflicting_attempt misnamed_attempt merged_closed_attempt foreign_closed_attempt release_unreadable empty_releases \
   release_present live_publisher partial_publishers empty_publishers wrong_pr_merge source_version_mismatch; do
   : > "$GITHUB_OUTPUT"
-  if MUTATION="$mutation" producer_plan > "$fixture/producer-$mutation.log" 2>&1; then
+  if MUTATION="$mutation" plan > "$fixture/producer-$mutation.log" 2>&1; then
     echo "FAIL: producer retirement accepted $mutation" >&2; exit 1
   fi
   [[ ! -s "$GITHUB_OUTPUT" ]] || { echo "FAIL: producer emitted authority for $mutation" >&2; exit 1; }
 done
-if RETIRE_SOURCE_CI_RUN=11 bash "$root/scripts/plan_development_bump.sh" > "$fixture/mixed.log" 2>&1; then
-  echo 'FAIL: mixed source-CI and consumer retirement authority accepted' >&2; exit 1
-fi
+# Every request field is required together; a partial request has no authority.
+for field in RETIRE_SOURCE_SHA RETIRE_PRODUCER_RUN RETIRE_RELEASE_PR RETIRE_SOURCE_CI_RUN; do
+  : > "$GITHUB_OUTPUT"
+  if (export "$field="; plan) > "$fixture/partial-$field.log" 2>&1; then
+    echo "FAIL: retirement request without $field authorized" >&2; exit 1
+  fi
+  grep -Fq 'incomplete unpublished retirement request' "$fixture/partial-$field.log" || {
+    echo "FAIL: missing $field refused for another reason" >&2; exit 1;
+  }
+  [[ ! -s "$GITHUB_OUTPUT" ]] || { echo "FAIL: partial request without $field emitted authority" >&2; exit 1; }
+done
 
 # Reach the actual opener, then change authoritative publication state during
 # preparation. Its second read must refuse before signing a branch or opening
@@ -348,11 +228,9 @@ fi
 }
 rm "$fixture/prepared"
 printf '[workspace.package]\nversion = "1.2.4"\n' > "$fixture/workspace/Cargo.toml"
-ALLOW_OPEN=1 RETIRE_SOURCE_CI_RUN=11 RETIRE_PROMOTION_RUN='' RETIRE_RESOLVER_JOB='' \
-  RETIRE_CONSUMER_JOB='' RETIRE_AUTHORIZATION_JOB='' RETIRE_CONSUMER_RUN='' RETIRE_FAILED_JOB='' \
-  HARN_BIN="$fixture/bin/harn" EXPECTED_DEVELOPMENT_VERSION=1.2.5 RELEASE_PUBLISHED_VERSION=v1.2.3 \
+ALLOW_OPEN=1 HARN_BIN="$fixture/bin/harn" EXPECTED_DEVELOPMENT_VERSION=1.2.5 RELEASE_PUBLISHED_VERSION=v1.2.3 \
   bash "$root/scripts/open_development_bump.sh" > "$fixture/producer-open.log" 2>&1
 [[ -e "$fixture/branch_published" && -s "$fixture/opened-body" ]]
 grep -Fq 'Source aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa can never promote: main CI 11' "$fixture/opened-body"
 grep -Fxq pr_url=https://github.com/example/harn/pull/12 "$GITHUB_OUTPUT"
-echo 'Unpublished retirement: consumer failures and unpromotable sources advance through the actual planner; promotable sources and false authorities refuse; the automatic promotion trigger is accepted; actual opener rechecks publication after preparation.'
+echo 'Unpublished retirement: unpromotable sources advance through the actual planner; promotable sources and false authorities refuse; the actual opener rechecks publication after preparation.'

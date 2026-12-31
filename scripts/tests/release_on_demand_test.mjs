@@ -19,7 +19,7 @@ function fixture(options={}) {
     display_title:id===42?'Build release binaries [source-candidate]':`Promote release ${options.newSource??source}`,
     status:'completed',conclusion:'success',...options.run,...(options.runs?.[id]??{})});
   const jobs=(id)=>options.jobs?.[id]??[{id:id+100,run_id:id,run_attempt:1,head_sha:run(id).head_sha,
-    name:id===42?'Consumer release rehearsal / Consumer canary':'Promote / Publish',status:'completed',conclusion:'success'}];
+    name:id===42?'Release candidate verdict':'Promote / Publish',status:'completed',conclusion:'success'}];
   const api={token:'fixture',
     async read(endpoint) {
       if(endpoint.endsWith('/pulls/17'))return {number:17,state:'closed',merged:true,merge_commit_sha:merge,
@@ -44,7 +44,7 @@ function fixture(options={}) {
     },
     async qualify(id,sha) {
       assert.equal(id,'42');assert.equal(sha,options.newSource??source);
-      if(options.bindingFailure)throw new Error('rehearsal_binding_identity_mismatch');
+      if(options.producerFailure)throw new Error('source_candidate_attempt_changed');
     },
     async list(endpoint) {return endpoint.includes('/comments')?options.comments??[]:options.issues??[];},
     async write(endpoint,body,method) {writes.push({endpoint,body,method});},
@@ -66,61 +66,6 @@ test('merged labeled request dispatches exact fresh candidate then exact-source 
   assert.equal(result.observed_jobs,1);assert.deepEqual(result.pending_jobs,[]);assert.deepEqual(result.failing_jobs,[]);
 });
 
-test('explicit consumer selection reaches candidate planning and dispatch',async()=>{
-  const f=fixture({pull:{body:'Pairs-with: consumer#99'}});
-  const admitted=await releaseRequest(f.api,repository,17,false,'77');
-  assert.equal(admitted.consumer_pull_request,'77');
-  const planned=await runRequestedRelease(f.api,admitted,{...f.execution,dryRun:true});
-  assert.deepEqual(planned.dispatch_plan[0].inputs,{source_candidate:true,consumer_pull_request:'77'});
-  assert.equal(f.dispatches.length,0);
-  const result=await runRequestedRelease(f.api,admitted,f.execution);
-  assert.equal(result.verdict,'complete');
-  assert.deepEqual(f.dispatches,[
-    {workflow:'build-release-binaries.yml',inputs:{source_candidate:true,consumer_pull_request:'77'}},
-    {workflow:'promote-release.yml',inputs:{candidate_sha:source,candidate_run_id:'42'}},
-  ]);
-});
-
-test('a mutable request description cannot choose the consumer',async()=>{
-  const f=fixture({pull:{body:'Pairs-with: consumer#99'}});
-  assert.deepEqual(await releaseRequest(f.api,repository,17),request);
-});
-
-test('candidate workflow carries the requested consumer into its actual rehearsal',async()=>{
-  const candidate=load(fs.readFileSync(new URL('../../.github/workflows/build-release-binaries.yml',import.meta.url),'utf8'));
-  const canary=load(fs.readFileSync(new URL('../../.github/workflows/consumer-canary.yml',import.meta.url),'utf8'));
-  const input=candidate.on.workflow_dispatch.inputs.consumer_pull_request;
-  assert.equal(input?.type,'string');
-  assert.equal(input.required,false);
-  assert.equal(input.default,'');
-  assert.equal(canary.on.workflow_call.inputs.consumer_pull_request.type,input.type);
-  const rehearsal=candidate.jobs['consumer-rehearsal'];
-  assert.equal(rehearsal.uses,'./.github/workflows/consumer-canary.yml');
-  for(const selection of ['', '77']) {
-    const f=fixture();
-    const admitted=await releaseRequest(f.api,repository,17,false,selection);
-    const planned=await runRequestedRelease(f.api,admitted,{...f.execution,dryRun:true});
-    const value=planned.dispatch_plan[0].inputs.consumer_pull_request??input.default;
-    const expression=rehearsal.with.consumer_pull_request;
-    assert.match(expression,/^\$\{\{.*\}\}$/s);
-    const tokens=new Lexer(expression.slice(3,-2)).lex();
-    const context=new data.Dictionary({key:'inputs',value:new data.Dictionary(
-      {key:'consumer_pull_request',value:new data.StringData(value)})});
-    const forwarded=new Evaluator(new Parser(tokens.tokens,['inputs'],[]).parse(),context).evaluate().coerceString();
-    assert.equal(forwarded,selection);
-  }
-});
-
-for(const [name,selection] of [
-  ['null',null],['object',{}],['numeric',77],['zero','0'],['multiple','77,78'],
-]) {
-  test(`${name} request pairing refuses before dispatch`,async()=>{
-    const f=fixture();
-    await assert.rejects(releaseRequest(f.api,repository,17,false,selection),/consumer_pairing_invalid/);
-    assert.equal(f.dispatches.length,0);
-  });
-}
-
 for(const [name,options] of Object.entries({unmerged:{pull:{merged:false}},unlabeled:{pull:{labels:[]}},
   foreignBase:{pull:{base:{ref:'main',repo:{full_name:'another/repo'}}}},behind:{comparison:{status:'behind'}},
   foreignMergeBase:{comparison:{merge_base_commit:{sha:source}}}})) {
@@ -134,6 +79,10 @@ test('dry run reads the actual request and plans both owner dispatches without w
   const admitted=await releaseRequest(f.api,repository,17,true);
   const result=await runRequestedRelease(f.api,admitted,{...f.execution,dryRun:true});
   assert.equal(result.verdict,'dry-run');assert.equal(result.dispatch_plan.length,2);
+  for(const {workflow,inputs} of result.dispatch_plan){
+    const owner=load(fs.readFileSync(new URL(`../../.github/workflows/${workflow}`,import.meta.url),'utf8'));
+    for(const name of Object.keys(inputs))assert(owner.on.workflow_dispatch.inputs[name],`${workflow} declares ${name}`);
+  }
   assert.equal(f.dispatches.length,0);assert.equal(f.writes.length,0);
 });
 
@@ -143,7 +92,7 @@ for(const [name,options] of Object.entries({
   skippedOnly:{jobs:{42:[{id:1,run_id:42,run_attempt:1,head_sha:source,name:'Build',status:'completed',conclusion:'skipped'}]}},
   partialRerun:{run:{run_attempt:2}},foreignRun:{run:{head_repository:{full_name:'another/repo'}}},
   warm:{run:{display_title:'Build release binaries [warm]'}},unknown:{run:{status:'unexpected'}},
-  binding:{bindingFailure:true},missingDispatchId:{dispatchResponse:{}},dispatchFailed:{dispatchFailure:true},
+  changedProducer:{producerFailure:true},missingDispatchId:{dispatchResponse:{}},dispatchFailed:{dispatchFailure:true},
 })) {
   test(`${name} cannot dispatch promotion or report release completion`,async()=>{
     const f=fixture(options);const result=await runRequestedRelease(f.api,request,f.execution);
@@ -155,10 +104,10 @@ for(const [name,options] of Object.entries({
 test('failed job names survive alongside pending names',async()=>{
   const f=fixture({runs:{42:{conclusion:'failure'}},jobs:{42:[
     {id:1,run_id:42,run_attempt:1,head_sha:source,name:'Build platform',status:'completed',conclusion:'failure'},
-    {id:2,run_id:42,run_attempt:1,head_sha:source,name:'Rehearse',status:'in_progress',conclusion:null}]}});
+    {id:2,run_id:42,run_attempt:1,head_sha:source,name:'Smoke',status:'in_progress',conclusion:null}]}});
   const result=await runRequestedRelease(f.api,request,f.execution);
   assert.equal(result.verdict,'blocked');assert.deepEqual(result.failing_jobs,['Build platform']);
-  assert.deepEqual(result.pending_jobs,['Rehearse']);assert.equal(f.dispatches.length,1);
+  assert.deepEqual(result.pending_jobs,['Smoke']);assert.equal(f.dispatches.length,1);
 });
 
 test('a stalled candidate exhausts its deadline using a virtual clock',async()=>{
@@ -199,11 +148,11 @@ test('blocked requests update one owned PR comment and issue; successful recover
   const marker='<!-- harn.release-on-demand.v1 pr=17 -->';
   const f=fixture({comments:[{id:7,body:marker,user:{login:'github-actions[bot]'}},
     {id:8,body:marker,user:{login:'untrusted'}}],issues:[{id:9,number:19,body:marker,user:{login:'github-actions[bot]'}}]});
-  const state={...request,phase:'candidate',verdict:'blocked',observed_jobs:1,pending_jobs:['Rehearse'],failing_jobs:['Build']};
+  const state={...request,phase:'candidate',verdict:'blocked',observed_jobs:1,pending_jobs:['Smoke'],failing_jobs:['Build']};
   await reportRequestedRelease(f.api,state,controller);
   assert(f.writes.some(row=>row.endpoint?.endsWith('/issues/comments/7')&&row.method==='PATCH'));
   assert(f.writes.some(row=>row.endpoint?.endsWith('/issues/19')&&row.method==='PATCH'&&row.body.state==='open'));
-  assert(releaseReport(state,controller).includes('Pending (1): Rehearse. Failing (1): Build.'));
+  assert(releaseReport(state,controller).includes('Pending (1): Smoke. Failing (1): Build.'));
   await reportRequestedRelease(f.api,{...state,verdict:'complete',pending_jobs:[],failing_jobs:[]},controller);
   assert(f.writes.some(row=>row.endpoint?.endsWith('/issues/19')&&row.body.state==='closed'));
 });
@@ -268,11 +217,8 @@ test('the deployed caller admits only trusted main and uses a typed merged-reque
   assert.equal(workflow.on.pull_request_target,undefined);
   assert(workflow.on.workflow_call);
   assert.equal(workflow.on.workflow_dispatch.inputs.dry_run.default,true);
-  assert.deepEqual(workflow.on.workflow_dispatch.inputs.consumer_pull_request,
-    workflow.on.workflow_call.inputs.consumer_pull_request);
-  assert.equal(workflow.on.workflow_dispatch.inputs.consumer_pull_request.type,'string');
-  assert.equal(workflow.on.workflow_dispatch.inputs.consumer_pull_request.default,'');
-  assert.equal(workflow.jobs.release.env.RELEASE_REQUEST_CONSUMER_PULL,'${{ inputs.consumer_pull_request }}');
+  assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs),['pull_request','dry_run','inspect_candidate_run']);
+  assert.deepEqual(Object.keys(workflow.on.workflow_call.inputs),Object.keys(workflow.on.workflow_dispatch.inputs));
   assert.equal(workflow.on.schedule,undefined);
   assert(workflow.jobs.report.if.includes('always()'));
   for(const job of Object.values(workflow.jobs)) {

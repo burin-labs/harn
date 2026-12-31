@@ -37,14 +37,29 @@ pipeline test_publication_refreshes_security_after_all_other_authority(harness: 
   const security = flow.jobs["publication-security"]
   assert(security.uses.contains("/.github/workflows/dependency-security-proof.yml@"))
   assert_eq(security.uses, supply.jobs["cargo-deny"].uses)
-  assert_eq(security.needs, ["plan", "authorize"])
+  assert_eq(security.needs, "plan")
   assert_eq(security.with["source-revision"], expression("needs.plan.outputs.source_sha"))
   assert_eq(security.with.policy, false)
   assert_eq(security["continue-on-error"], nil)
-  assert(security["if"].contains("needs.authorize.result == 'success'"))
-  assert(security["if"].contains("needs.authorize.outputs.ready == 'true'"))
-  assert(flow.jobs.promote.needs.contains("publication-security"))
-  assert(flow.jobs.promote["if"].contains("needs.publication-security.result == 'success'"))
+  // With no condition of its own, a job runs only when every job it needs
+  // succeeded, so each step of the chain is required.
+  for name in [
+    "plan",
+    "publication-security",
+    "promote",
+    "repin",
+    "container",
+    "open-development-bump",
+  ] {
+    assert_eq(flow.jobs[name]["if"], nil, name + " must not relax the chain")
+    assert_eq(flow.jobs[name]["continue-on-error"], nil)
+  }
+  assert_eq(flow.jobs.plan.needs, "resolve")
+  assert_eq(flow.jobs.promote.needs, ["plan", "publication-security"])
+  assert_eq(flow.jobs.repin.needs, "promote")
+  for name in ["container", "open-development-bump"] {
+    assert(flow.jobs[name].needs.contains("promote"))
+  }
 }
 
 pipeline test_existing_tag_recovery_uses_the_same_source_bound_security_owner(harness: Harness) {
@@ -72,86 +87,54 @@ pipeline test_existing_tag_recovery_uses_the_same_source_bound_security_owner(ha
   }
 }
 
-pipeline test_recovery_requires_exact_source_ci_and_native_before_the_consumer(harness: Harness) {
+pipeline test_promotion_requires_exact_source_ci_and_native_proof(harness: Harness) {
   const workflow = read_yaml(harness.fs, "../../.github/workflows/promote-release.yml", nil)
-  assert_eq(workflow.jobs["consumer-rehearsal"].needs, "plan")
-  for job_name in ["plan", "authorize"] {
-    const job = workflow.jobs[job_name]
-    const gates = job.steps.filter({ step -> step?.run == "bash scripts/ci/require_full_suite.sh" })
-      .to_list()
-    assert_eq(len(gates), 1)
-    const gate = gates[0]
-    assert_eq(
-      gate.env.SOURCE_SHA,
-      expression(
-        job_name == "plan" ? "needs.resolve.outputs.source_sha" : "needs.plan.outputs.source_sha",
-      ),
-    )
-    assert_eq(gate.env.GH_REPO, expression("github.repository"))
-    assert_eq(gate.env.WAIT_FOR_FULL_SUITE, "true")
-    assert_eq(gate["continue-on-error"], nil)
-    assert_eq(gate["timeout-minutes"], 90)
-  }
+  const gates = workflow.jobs.plan.steps.filter(
+    { step -> step?.run == "bash scripts/ci/require_full_suite.sh" },
+  )
+    .to_list()
+  assert_eq(len(gates), 1)
+  const gate = gates[0]
+  assert_eq(gate["if"], nil)
+  assert_eq(gate.env.SOURCE_SHA, expression("needs.resolve.outputs.source_sha"))
+  assert_eq(gate.env.GH_REPO, expression("github.repository"))
+  assert_eq(gate.env.WAIT_FOR_FULL_SUITE, "true")
+  assert_eq(gate["continue-on-error"], nil)
+  assert_eq(gate["timeout-minutes"], 90)
 }
 
-pipeline test_publication_receives_only_the_authenticated_recovery_outputs(harness: Harness) {
+pipeline test_promotion_has_one_path(harness: Harness) {
   const workflow = read_yaml(harness.fs, "../../.github/workflows/promote-release.yml", nil)
-  const job = workflow.jobs.authorize
-  const readers = job.steps.filter({ step -> step?.id == "consumer-repair" }).to_list()
-  assert_eq(len(readers), 1)
-  const reader = readers[0]
-  assert(reader.run.contains("node scripts/ci/consumer-observer-read-decision.mjs --repair"))
-  assert_eq(
-    reader.env.ISSUED_CONTEXT,
-    expression("needs.consumer-rehearsal.outputs.observer_context"),
-  )
-  assert_eq(reader.env.PRODUCER_RUN, expression("needs.plan.outputs.run_id"))
-  assert_eq(reader.env.PRODUCER_ATTEMPT, expression("needs.plan.outputs.producer_attempt"))
-  assert_eq(reader.env.CONSUMER_PULL, expression("inputs.consumer_pull_request"))
-  assert_eq(reader.env.REQUIRE_CURRENT_DEFAULT, "false")
-  assert_eq(job.outputs.consumer_repair, expression("steps.consumer-repair.outputs.repair_request"))
+  assert_eq(workflow.on.workflow_dispatch.inputs.keys(), ["candidate_run_id", "candidate_sha"])
   const call = workflow.jobs.promote
-  assert_eq(call.with["consumer-repair"], expression("needs.authorize.outputs.consumer_repair"))
   assert_eq(
-    call.with["original-consumer-context"],
-    expression("needs.authorize.outputs.original_context"),
+    call.with.keys(),
+    [
+      "expected-attempt",
+      "expected-manifest-digest",
+      "expected-manifest-id",
+      "run-id",
+      "sha",
+      "tag",
+    ],
   )
-  assert_eq(call.with["authorization-run-id"], nil)
-  assert_eq(call.with["authorization-attempt"], nil)
-  assert_eq(
-    call.secrets.CONSUMER_CANARY_REPOSITORY,
-    expression("secrets.CONSUMER_CANARY_REPOSITORY"),
-  )
-  const authority = job.steps.filter({ step -> step?.id == "completed-consumer-token" }).to_list()
-  assert_eq(len(authority), 1)
-  assert_eq(authority[0].with["permission-actions"], "read")
-  assert_eq(authority[0].with["permission-contents"], "read")
-  assert_eq(authority[0].with["permission-pull-requests"], "read")
+  assert_eq(call.secrets.keys(), ["RELEASE_APP_CLIENT_ID", "RELEASE_APP_PRIVATE_KEY"])
 }
 
-pipeline test_publication_receives_the_qualified_manifest_identity(harness: Harness) {
+pipeline test_publication_receives_the_settled_candidate_identity(harness: Harness) {
   const workflow = read_yaml(harness.fs, "../../.github/workflows/promote-release.yml", nil)
-  const job = workflow.jobs.authorize
-  const bindings = job.steps.filter({ step -> step?.id == "producer-binding" }).to_list()
-  assert_eq(len(bindings), 1)
-  const binding = bindings[0]
-  assert(binding.run.contains("release_require_rehearsal_binding"))
-  assert(binding.run.contains("release_write_producer_identity"))
+  const plan = workflow.jobs.plan
+  // The identity is read after every wait in the job, never before one.
+  const producer = plan.steps[len(plan.steps) - 1]
+  assert_eq(producer.id, "producer")
+  assert(producer.run.contains("release_write_producer_identity"))
+  assert_eq(producer["if"], nil)
+  assert_eq(producer["continue-on-error"], nil)
   for name in ["expected_attempt", "expected_manifest_id", "expected_manifest_digest"] {
+    assert_eq(plan.outputs[name], expression("steps.producer.outputs." + name))
     assert_eq(
-      job.outputs[name],
-      expression("steps.producer-binding.outputs." + name + " || needs.plan.outputs." + name),
+      workflow.jobs.promote.with[name.replace("_", "-")],
+      expression("needs.plan.outputs." + name),
     )
-    assert_eq(workflow.jobs.plan.outputs[name], expression("steps.plan.outputs." + name))
   }
-  const call = workflow.jobs.promote
-  assert_eq(call.with["expected-attempt"], expression("needs.authorize.outputs.expected_attempt"))
-  assert_eq(
-    call.with["expected-manifest-id"],
-    expression("needs.authorize.outputs.expected_manifest_id"),
-  )
-  assert_eq(
-    call.with["expected-manifest-digest"],
-    expression("needs.authorize.outputs.expected_manifest_digest"),
-  )
 }

@@ -2,8 +2,7 @@ name: Green checkpoint
 
 # Keeps the protected `green` branch at the newest main commit whose full CI
 # suite passed, and tags each advance `green-*` with a JSON record of the run.
-# Releases cut from green and the consumer canary rehearses it, so a red main
-# commit never becomes a release or a consumer's update.
+# Releases cut from green, so a red main commit never becomes one.
 #
 # Every main push already gets its own never-cancelled full-suite CI run, so
 # this workflow starts no proof of its own: scripts/ci/green_checkpoint.sh reads

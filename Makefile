@@ -814,11 +814,7 @@ test-pr-gate-scripts:
 	./scripts/tests/candidate_manifest_test.sh
 	./scripts/tests/release_promotion_plan_test.sh
 	bash ./scripts/tests/release_promotion_source_test.sh
-	bash ./scripts/tests/release_rehearsal_authorization_test.sh
-	bash ./scripts/tests/completed_consumer_recovery_test.sh
-	bash ./scripts/tests/release_consumer_candidate_verdict_test.sh
-	bash ./scripts/tests/failed_rehearsal_observation_test.sh
-	bash ./scripts/tests/successful_rehearsal_reuse_test.sh
+	bash ./scripts/tests/release_candidate_verdict_test.sh
 	bash ./scripts/tests/unpublished_retirement_test.sh
 	./scripts/tests/check_linux_glibc_floor_test.sh
 	./scripts/tests/release_version_test.sh
@@ -948,6 +944,7 @@ test-pr-gate-post-warm-integrations: test-rust-lint-lane-cache
 	HARN_BIN="$(HARN_BIN)" ./scripts/tests/open_release_pr_test.sh
 	HARN_BIN="$(HARN_BIN)" ./scripts/tests/release_withdrawal_lineage_test.sh
 	HARN_BIN="$(HARN_BIN)" ./scripts/tests/release_candidate_trigger_test.sh
+	node --test scripts/tests/github_actions_records_test.mjs
 	node --test scripts/tests/release_candidate_state_test.mjs
 	node --test scripts/tests/release_on_demand_test.mjs
 	node --test scripts/tests/dependency_security_test.mjs
@@ -1825,9 +1822,6 @@ check-rust-test-lane-policy:
 	@node --test scripts/tests/dist_build_environment_test.mjs
 	@node --test scripts/tests/native_qualification_budget_test.mjs
 	@bash scripts/tests/host_telemetry_test.sh
-	@bash scripts/tests/consumer_canary_test.sh
-	@bash scripts/tests/consumer_verdict_test.sh
-	@node --test scripts/tests/consumer_failure_identity_test.mjs
 
 check-cargo-lock-contract:
 	@echo "=== Checking CI cargo lock contract ==="
