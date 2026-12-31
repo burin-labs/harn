@@ -30,6 +30,93 @@ fn read_only_store_distinguishes_first_initialization_from_an_old_schema() {
     drop(held);
 }
 
+/// Commit one more row and grow the database, as a second process would: the
+/// connection is not in `process_locks`, so the reader takes the copying path.
+fn commit_unregistered_row(path: &std::path::Path) {
+    let writer = Connection::open(path).unwrap();
+    writer
+        .execute_batch(
+            "CREATE TABLE IF NOT EXISTS filler (body BLOB);
+             INSERT INTO filler VALUES (zeroblob(65536));",
+        )
+        .unwrap();
+}
+
+fn filler_rows(store: &super::SqliteSessionStore) -> usize {
+    store
+        .lock()
+        .query_row("SELECT COUNT(*) FROM filler", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap() as usize
+}
+
+#[test]
+fn read_only_open_survives_a_writer_that_changes_every_copy() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("busy.sqlite");
+    drop(super::SqliteSessionStore::open(&path).unwrap());
+
+    let mut commits = 0;
+    let reader = super::SqliteSessionStore::open_read_only_observed(
+        path.clone(),
+        Default::default(),
+        || {
+            commit_unregistered_row(&path);
+            commits += 1;
+        },
+    )
+    .expect("a steady writer must not fail the read");
+    assert!(commits > 1, "the first copy must have been rejected");
+    assert_eq!(filler_rows(&reader), commits, "every commit is visible");
+
+    commit_unregistered_row(&path);
+    assert_eq!(filler_rows(&reader), commits, "the view stays frozen");
+}
+
+#[test]
+fn read_only_open_retries_when_a_sidecar_disappears_before_the_copy() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("closing.sqlite");
+    drop(super::SqliteSessionStore::open(&path).unwrap());
+    let sidecar = super::sqlite_sidecar_path(&path, "-wal");
+    std::fs::write(&sidecar, b"").unwrap();
+
+    let mut attempts = 0;
+    let (snapshot, copy) = super::copy_sqlite_snapshot(&path, || {
+        attempts += 1;
+        if attempts == 1 {
+            std::fs::remove_file(&sidecar).unwrap();
+        }
+    })
+    .expect("a vanished sidecar is a change, not an error")
+    .expect("the store is quiet after the first attempt");
+    assert_eq!(attempts, 2);
+    assert!(copy.is_file());
+    assert!(!super::sqlite_sidecar_path(&copy, "-wal").exists());
+    drop(snapshot);
+}
+
+#[test]
+fn read_only_open_fails_at_once_when_the_database_disappears() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("gone.sqlite");
+    drop(super::SqliteSessionStore::open(&path).unwrap());
+
+    let mut attempts = 0;
+    let result = super::SqliteSessionStore::open_read_only_observed(
+        path.clone(),
+        Default::default(),
+        || {
+            attempts += 1;
+            std::fs::remove_file(&path).unwrap();
+        },
+    );
+    assert!(matches!(result, Err(StoreError::Backend(_))));
+    assert_eq!(attempts, 1);
+    assert!(!path.exists(), "the reader must not recreate the database");
+}
+
 #[tokio::test]
 async fn directory_metadata_survives_reopen_without_a_schema_upgrade() {
     use crate::{CreateSession, SessionStore, SqliteSessionStore, UpdateSession};
