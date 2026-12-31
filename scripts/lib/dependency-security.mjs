@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {isDeepStrictEqual} from 'node:util';
-import {githubArtifactCensus, githubArtifactFile, githubRecord, githubRunJobs, githubWorkflowRuns} from './consumer-observer.mjs';
+import {githubArtifactCensus, githubArtifactFile, githubRecord, githubRunJobs, githubWorkflowRuns} from './github-actions-records.mjs';
 
 const repository = 'burin-labs/harn';
 const filename = 'dependency-security-proof.json';

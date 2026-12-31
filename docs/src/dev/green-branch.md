@@ -1,9 +1,8 @@
 # Green branch
 
 `green` is a protected branch that names the newest commit on `main` whose
-full CI suite passed. Release automation and the consumer canary read it, so
-a commit that is red on `main` never becomes a release or a consumer's
-update. Nobody pushes to it by hand.
+full CI suite passed. Release automation reads it, so a commit that is red on
+`main` never becomes a release. Nobody pushes to it by hand.
 
 ## How green advances
 
@@ -61,7 +60,6 @@ git cat-file -p green-20261017T120000Z-123 | tail -n 1 | jq .
 | --- | --- |
 | `bump-release.yml` and `scripts/open_release_pr.sh` | The release pull request is prepared from a checkout of `green`. The opener refuses a checkout that no `green-*` tag names. The pull request still targets `main`. |
 | `promote-release.yml` (`plan` job) | The commit a maintainer names must be contained in `green`. Its candidate run can finish before its own CI run, so `plan` waits up to 90 minutes for green to reach it. |
-| `consumer-canary.yml` | A scheduled or dispatched run without `source_revision` rehearses green's tip. The `decide` job resolves it once and later jobs read its output. |
 
 Promotion keeps its separate per-job full-suite check at the release commit
 (`scripts/ci/require_full_suite.sh`). Green adds the requirement that the
@@ -75,9 +73,9 @@ rewind or delete `green`.
 
 ## When green stops moving
 
-Green stays put while `main` is red, so releases and the canary wait for a
-passing commit. A pass that fails names each failed run in its log. To read
-the current checkpoint:
+Green stays put while `main` is red, so releases wait for a passing
+commit. A pass that fails names each failed run in its log. To read the current
+checkpoint:
 
 ```bash
 gh api repos/burin-labs/harn/git/ref/heads/green --jq .object.sha

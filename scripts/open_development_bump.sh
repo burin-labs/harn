@@ -20,7 +20,6 @@ if [[ -z "${GH_TOKEN:-}" ]]; then
   exit 1
 fi
 source "$script_root/scripts/lib/release_version.sh"
-source "$script_root/scripts/lib/release_consumer_verdict.sh"
 release_validate_retirement_request
 retired_version=""
 if [[ -n "${RETIRE_SOURCE_SHA:-}" ]]; then
@@ -102,14 +101,8 @@ if [[ -z "$pr_url" ]]; then
     {
       printf 'Retire failed, never-published v%s and declare %s. Its changelog fragments ship in the next release; %s stays the install and comparison base.\n\n' \
         "$retired_version" "$actual" "$RELEASE_PUBLISHED_VERSION"
-      if [[ -n "${RETIRE_SOURCE_CI_RUN:-}" ]]; then
-        printf 'Source %s can never promote: main CI %s at that exact source is not a green full-suite run, whatever producer %s concluded. A complete job census and fresh nonpublication checks authorize retirement.\n' \
-          "$RETIRE_SOURCE_SHA" "$RETIRE_SOURCE_CI_RUN" "$RETIRE_PRODUCER_RUN"
-      else
-        printf 'Retained producer %s certifies source %s. Promotion %s refused publication after consumer run %s reached failing required job %s.\n' \
-          "$RETIRE_PRODUCER_RUN" "$RETIRE_SOURCE_SHA" "$RETIRE_PROMOTION_RUN" \
-          "$RETIRE_CONSUMER_RUN" "$RETIRE_FAILED_JOB"
-      fi
+      printf 'Source %s can never promote: main CI %s at that exact source is not a green full-suite run, whatever producer %s concluded. A complete job census and fresh nonpublication checks authorize retirement.\n' \
+        "$RETIRE_SOURCE_SHA" "$RETIRE_SOURCE_CI_RUN" "$RETIRE_PRODUCER_RUN"
       printf 'This change does not publish the retired identity.\n'
     } > "$body_file"
   else

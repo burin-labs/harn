@@ -27,7 +27,6 @@ case "$2" in
   'repos/burin-labs/harn/actions/runs/4242/artifacts?per_page=100') cat "$FIXTURE/artifacts.json" ;;
   repos/burin-labs/harn/contents/Cargo.toml\?ref=*) cat "$FIXTURE/Cargo.toml" ;;
   repos/burin-labs/harn/compare/*...main) cat "$FIXTURE/compare.json" ;;
-  repos/burin-labs/harn/compare/*) cat "$FIXTURE/lineage.json" ;;
   *) exit 2 ;;
 esac
 EOF
@@ -93,7 +92,22 @@ refuse 'malformed manual artifacts'
 : > "$tmp/artifacts.json"
 refuse 'empty manual artifacts'
 cp "$tmp/good-artifacts.json" "$tmp/artifacts.json"
-for mutation in '.conclusion="failure"' '.status="in_progress"' '.event="pull_request"' \
+# Only a completed, successful run may publish: no other outcome, and no run
+# still going, whatever its files already are.
+for state in failure cancelled timed_out action_required neutral skipped stale startup_failure; do
+  jq --arg state "$state" '.conclusion=$state' "$tmp/good-run.json" > "$tmp/run.json"
+  refuse "producer that concluded $state"
+  grep -Fq 'not a completed, successful release candidate build' "$tmp/log" \
+    || fail "producer that concluded $state was refused for another reason: $(cat "$tmp/log")"
+done
+for state in queued requested waiting pending in_progress; do
+  for conclusion in null '"success"'; do
+    jq --arg state "$state" --argjson conclusion "$conclusion" \
+      '.status=$state | .conclusion=$conclusion' "$tmp/good-run.json" > "$tmp/run.json"
+    refuse "producer $state with conclusion $conclusion"
+  done
+done
+for mutation in 'del(.conclusion)' '.conclusion=null' '.event="pull_request"' \
   '.repository.full_name="foreign/repo"' '.head_repository.full_name="fork/harn"' \
   '.path=".github/workflows/ci.yml"' '.head_sha="abc"' '.id=9999' \
   'del(.status)' 'del(.head_sha)' '{}'; do
@@ -148,45 +162,4 @@ fi
 [[ ! -s "$tmp/output" ]] || fail 'mismatched publication key emitted output'
 if resolve 4242 abc; then fail 'invalid publication key accepted'; fi
 
-# The archive reader owns the producer census; this fixture checks that the
-# resolver actually calls it before admitting an otherwise failed producer.
-cat > "$tmp/bin/node" <<'EOF'
-#!/usr/bin/env bash
-set -euo pipefail
-[[ "$#" == 1 && "$1" == */ci/qualify-release-producer.mjs &&
-   "$GITHUB_REPOSITORY" == burin-labs/harn && "$CANDIDATE_RUN_ID" == 4242 &&
-   "$CANDIDATE_RUN_ATTEMPT" == 1 && -n "$EXPECTED_SOURCE_SHA" ]] || exit 71
-[[ "${FIXTURE_ARCHIVE_REFUSE:-false}" == false ]] || exit 72
-echo 'fixture archive reader measured'
-EOF
-chmod +x "$tmp/bin/node"
-jq '.event="push" | .head_branch="main" | .run_attempt=1 | .conclusion="failure"' \
-  "$tmp/good-run.json" > "$tmp/run.json"
-STANDALONE_HARN=true resolve || fail 'qualified standalone failed producer refused'
-grep -Fxq 'standalone_harn=true' "$tmp/output" || fail 'standalone scope was not preserved'
-for mode in consumer completed malformed; do
-  case "$mode" in
-    consumer) if STANDALONE_HARN=true CONSUMER_PULL_REQUEST=7 resolve; then fail 'mixed repair scope accepted'; fi ;;
-    completed) if STANDALONE_HARN=true COMPLETED_CONSUMER_RUN_ID=7 resolve; then fail 'mixed attached scope accepted'; fi ;;
-    malformed) if STANDALONE_HARN=unknown resolve; then fail 'unreported standalone choice accepted'; fi ;;
-  esac
-  [[ ! -s "$tmp/output" ]] || fail 'mixed or malformed scope emitted source'
-done
-if STANDALONE_HARN=true FIXTURE_ARCHIVE_REFUSE=true resolve; then
-  fail 'unqualified archives authorized standalone publication'
-fi
-[[ ! -s "$tmp/output" ]] || fail 'failed archive reader emitted source'
-policy=cccccccccccccccccccccccccccccccccccccccc
-jq --arg policy "$policy" '.event="workflow_dispatch" | .head_branch="main" |
-  .run_attempt=1 | .head_sha=$policy' "$tmp/good-run.json" > "$tmp/run.json"
-cp "$tmp/good-compare.json" "$tmp/lineage.json"
-jq --arg policy "$policy" '.artifacts[].workflow_run.head_sha=$policy' \
-  "$tmp/good-artifacts.json" > "$tmp/artifacts.json"
-CONSUMER_PULL_REQUEST=7 resolve || fail 'authenticated historical repair refused'
-grep -Fxq "source_sha=$sha" "$tmp/output" || fail 'historical repair exported policy as source'
-refuse 'historical producer without repair'
-STANDALONE_HARN=true refuse 'historical standalone producer'
-CONSUMER_PULL_REQUEST=7 FIXTURE_ARCHIVE_REFUSE=true refuse 'unqualified historical archives'
-printf '{"status":"diverged","merge_base_commit":{"sha":"%s"}}\n' "$sha" > "$tmp/lineage.json"
-CONSUMER_PULL_REQUEST=7 refuse 'unrelated historical policy'
 echo 'release_promotion_source_test: ok'

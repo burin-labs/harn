@@ -14,12 +14,6 @@ main and then promotes that exact candidate run. A main advance is accepted
 only after proving that it contains the requesting merge. The candidate and
 promotion workflows retain all existing qualification and publication gates.
 
-To select an explicit consumer pull, add `-f consumer_pull_request=PR_NUMBER` to
-the request workflow command. The request forwards that selection through the
-candidate to its consumer rehearsal; existing source-pairing and containment rules still apply.
-An empty input leaves selection to the candidate's source declarations.
-Promotion uses the candidate's qualified binding.
-
 The caller waits at most 210 minutes for the candidate and 120 minutes for
 promotion. It reports the exact run IDs, observed job count, pending names and
 failing names on the merged pull request. A failure, unreadable proof or deadline
@@ -128,7 +122,7 @@ gh workflow run open-development-bump.yml --repo burin-labs/harn --ref main \
 ```
 
 Replace the placeholders with the published predecessor and the source's records.
-Omit every consumer-retirement input: mixing the two evidence paths is refused.
+All four retirement inputs are required together.
 The planner decides from the source CI run's complete job census:
 
 | Source CI run | Candidate build | Decision |
@@ -171,9 +165,8 @@ Follow the runs for the commit you named in
    after this admission and runs beside the artifact builds; publication still
    requires it. The four-hour checkpoint in `scripts/ci/green_checkpoint.sh`
    requests these source candidates at main's tip, and a maintainer can request one
-   at any main commit. They qualify the consumer before promotion. Pushes to main
-   only warm caches, whatever version they declare, and pull requests and merge groups
-   build nothing. A successful candidate's archives stay available for 30 days.
+   at any main commit. Pushes to main only warm caches, whatever version they
+   declare, and pull requests and merge groups build nothing. A successful candidate's archives stay available for 30 days.
    Candidate admission also requires the canonical dependency advisory scan at
    that exact source before expensive builds start. It checks both enabled
    features and the whole lockfile; a failed or missing scan refuses admission.
@@ -183,53 +176,22 @@ Follow the runs for the commit you named in
    digests, and publication metadata. Keep its exact run ID with the release.
    The manifest carries the notes rendered from `changelog.d/`, or the existing
    `## vX.Y.Z` section when `CHANGELOG.md` has one.
-3. The candidate runs the consumer rehearsal against its exact archives after
-   native qualification and release smoke pass. A candidate cannot finish green
-   without that measured consumer pass. `promote-release.yml` runs when you
-   dispatch it and reauthenticates the candidate's rehearsal binding before
-   publication. Earlier retained archives without a rehearsal use the same
-   observer at promotion. That authenticated
-   rehearsal waits for its producer's run ID and attempt, verifies the
-   exact-source archive before installing it, and runs every required product
-   check. It reads `Pairs-with: consumer#N` trailers from every commit
-   between the previous stable tag and the release commit, so a feature
-   commit's pairing selects that consumer pull request without a manual
-   repair. Ordinary scheduled canaries and pull requests read only their own
-   commit or explicit pull request description, even when the workspace version
-   is stable. Two distinct pairings refuse and name both pulls. To release
-   them together, open one consumer pull request that contains every paired
-   pull's head and dispatch `promote-release.yml` with it as
-   `consumer_pull_request`. It supersedes the trailers only when the revision
-   it rehearses contains each trailer-named pull's head; otherwise it refuses
-   with `pairing_superset_missing` and names the missing pull. The canary
-   rechecks containment against the revision the consumer run tested and
-   records the superseded pulls in the rehearsal binding. Publication rechecks
-   every recorded component's current head against that rehearsed revision.
-   A component may be closed; its current head must still be contained.
-   If a component advances beyond that revision, publication refuses with
-   `pairing_superset_missing`; run another rehearsal.
-   A paired pull
-   already merged into the consumer's default branch rehearses that branch and
-   logs `decision=rehearse_default`; a pull closed without merging refuses.
-   A passing release rehearsal must retain `consumer-rehearsal-binding-<attempt>`;
-   an unavailable manifest or consumer revision fails its recorder. The binding
-   records the source SHA, producer run, candidate manifest digest, consumer
-   run, rehearsed pull, and a digest of the consumer revision it tested.
-   Promotion checks the version as [above](#publish-a-release), waits for
-   `green`, and verifies the manifest, digests, and attestations. Planning and
-   authorization each re-read the candidate's rehearsal
-   binding and refuse by name when it doesn't describe this source, run, and
-   manifest digest, when a paired pull's head moved or the pull closed, or when
-   the tested consumer revision is no longer in the default branch's history.
-   A default branch that advanced past the tested revision is logged, not
-   refused. It also requires successful full-suite main-push
-   CI at the release commit, including every deferred test family. It waits
-   for an active run; missing or failed proof blocks publication. It creates
-   the tag and GitHub release using those files. After qualification and before
-   publication, the same canonical advisory scanner checks the certified source
-   again against a freshly fetched database. A new advisory can therefore refuse
-   an older, previously green candidate. Promotion doesn't rebuild its files.
-4. The tag starts `publish-release.yml`, which checks the same full-suite proof
+3. The run's last job, `Release candidate verdict`, passes only when source
+   security, full-suite CI, every build, the candidate manifest, the release
+   audit, the smoke tests and native qualification all succeeded.
+4. `promote-release.yml` runs when you dispatch it. It accepts only a completed,
+   successful candidate run and checks the version as [above](#publish-a-release).
+   It waits for `green`, then requires successful full-suite main-push CI at the
+   release commit, including every deferred test family. After those waits it
+   records the candidate's run attempt, manifest artifact ID, and manifest digest.
+   A candidate that is being rerun, or whose rerun failed, is refused here.
+5. The canonical advisory scanner checks the certified source again against a
+   freshly fetched database. A new advisory can therefore refuse an older,
+   previously green candidate.
+6. Publication requires the recorded attempt and manifest, verifies every digest
+   and attestation, and creates the tag and GitHub release from those same files.
+   Promotion doesn't rebuild them.
+7. The tag starts `publish-release.yml`, which checks the same full-suite proof
    before publishing crates from the tag.
    Promotion also packages the published Linux archives into the container
    and opens the next patch's version pull request.
@@ -239,8 +201,7 @@ Before promotion, the candidate's exact source needs a successful
 it: `scripts/ci/dispatch_native_qualification.sh` dispatches the main revision of
 the workflow with the candidate's `source_sha`. The producer waits up to
 85 minutes for the native proof beside the archive builds. Failed, missing,
-or unreadable proof blocks the consumer rehearsal and candidate verdict,
-instead of waiting until promotion. The run preserves
+or unreadable proof fails the candidate verdict, so it never reaches promotion. The run preserves
 `harn.release.native_qualification.v1` JSON with the source SHA, verdict,
 pending and failing job names, and next action.
 Before executing candidate code,
@@ -288,20 +249,6 @@ publication.
 Read the failing job before choosing a retry. Keep the commit, run ID, and
 candidate manifest attached to the release record.
 
-Transient observer read failures retry against the same consumer run within
-its original budget. Credential renewal keeps the run, start time, deadline,
-and any server-requested backoff. The `consumer-observer-checkpoint-<attempt>-<source>`
-artifact records the last observation and next action. Unknown timing is
-`null`; a checkpoint never supplies a product verdict or publication permission.
-After an observer fails, cleanup preserves a live child unless the parent was
-explicitly cancelled or a fresh authenticated job census proves a timeout.
-An unreadable census refuses cancellation and reports pending or refused work.
-The same cleanup workflow revisits live children every fifteen minutes, so work
-preserved by a completion listener is checked again after its deadline. A
-scheduled run discovers live children first, then authenticates their original
-receipts and parent attempts through the same cancellation gate. Scheduling can
-be delayed by GitHub; it does not extend a release's observation budget.
-
 A failed candidate does not strand its version: the next checkpoint builds
 another, and you can promote any commit that has one. Each candidate still
 requires full-suite CI at its own source, so a red source never publishes.
@@ -315,60 +262,9 @@ requires full-suite CI at its own source, so a red source never publishes.
   can restore successful handoffs. Compiler caches are an acceleration aid and
   may be evicted independently.
 - Promotion failed: rerun the failed jobs in the exact promotion run. It
-  checks the existing tag's commit and refuses a conflicting tag.
-- Pull request pairing changed: on the same source head,
-  [rerun `Pin the consumer commit` and its dependent jobs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
-  in the original CI run. The pin reads
-  the current declaration and reuses that run's authenticated CLI artifact.
-  A run retains the selector from its source revision, so integrate current
-  main first for branches that still use the older event-body selector.
-- Promotion refused a stale rehearsal binding: for `consumer_pull_head_moved`,
-  dispatch the explicit repair below with `-f consumer_pull_request=N`; it
-  measures the pull's current head against the original archives. For
-  `consumer_pull_merged_since_rehearsal`, `consumer_default_diverged`, or a
-  mismatched source, producer, or manifest, name a newer candidate.
-- A candidate's rehearsal failed at promotion: its failure isn't replaced without
-  an explicit repair. Missing, failed, cancelled or mismatched results refuse
-  publication.
-  Recovery publishes the existing files without rebuilding them.
-  When the consumer needs a prepared repair before it can land against the
-  published tag, add `-f consumer_pull_request=PR_NUMBER`. Recovery selects
-  that open pull request in the registered consumer repository through the
-  existing pairing checks; a fork, closed pull, malformed number, or conflicting
-  source pairing refuses. Consumer observation and publication checks still
-  run. This selection cannot reuse an earlier default-branch rehearsal.
-  An explicit repair can recover a waiting or failed consumer stage when every
-  original build, smoke, audit and required archive handoff succeeded. Recovery
-  checks exact-source full-suite CI and native qualification before dispatching
-  the new rehearsal. Its custody and terminal receipts bind the original
-  manifest artifact ID and digest, and publication reauthenticates that same
-  evidence and current repair head. Missing, expired or failed archive proof
-  refuses. The original candidate run stays unchanged.
-  If that exact repair rehearsal passed but a later publication step failed,
-  add `-f rehearsal_promotion_run_id=PRIOR_PROMOTION` together with the same
-  `consumer_pull_request`. The reader authenticates the prior parent and its
-  successful child, then rechecks the original producer, artifact identities,
-  and current pull-request head. A changed, closed, failed, or unmeasured repair
-  refuses rather than borrowing the old result.
-  Reuse also derives every required consumer pull from the original producer's
-  source range. That source's workspace version fixes the previous stable tag
-  across retries. The authorizer and pinned publication reader require complete
-  source history and measured tag identities, and ignore local replacement or
-  graft views. Every required pull's current head must be contained in the exact
-  commit the child tested. An already-contained advance remains valid; missing,
-  unreadable or uncontained requirements refuse reuse.
-- The consumer observer reached its deadline, but its exact dispatched child
-  later succeeded: after the completed-child recovery policy is on main,
-  dispatch the normal promoter with the same producer and source plus
-  `-f completed_consumer_run_id=CHILD_RUN_ID`. The authorization job verifies
-  the original dispatch and deadline, every producer build/smoke/audit result,
-  the child's complete successful census and product receipts, then rechecks
-  both latest attempts. Only the observer deadline and its derived final
-  verdict may have failed. Cancelled, failed, partial, replaced or mismatched
-  children refuse. The shared publisher authenticates the original observer
-  context, deadline and reached product before applying all normal archive and publication
-  checks. The original deadline remains unmeasured; no result is rewritten
-  and no equal-tree source substitution is accepted.
+  checks the existing tag's commit and refuses a conflicting tag. If the
+  candidate was rerun since, dispatch a new promotion so that it records the
+  current attempt and manifest.
 - Crate publication failed after the tag exists: rerun the failed jobs in the
   tag's `publish-release.yml` run. Its publisher resumes remaining crates.
   If publication policy needed a repair on main, dispatch `publish-release.yml`
@@ -381,21 +277,6 @@ second release controller. Retired Fleet launchers and candidate-build input
 tuples aren't recovery entry points for these workflows.
 
 ## Check downstream convergence
-
-For standalone Harn publication, dispatch the promoter with `candidate_sha` and
-`standalone_harn=true`. This explicit
-manual mode requires the same exact-source full-suite CI, native qualification,
-successful build/smoke/audit stages, retained archives, signatures and
-attestations. It independently authenticates the original producing attempt
-and manifest ID/digest before verification and again before publication.
-Missing, failed, expired or mismatched Harn proof refuses publication.
-
-Standalone publication does not dispatch a consumer repair or consumer repins,
-and cannot combine with either consumer recovery selector. It creates the
-normal stable tag and latest GitHub release, which start crate publication;
-the existing container and version-commit jobs also follow publication.
-It does not claim consumer compatibility or adoption. Record and complete those
-separate obligations through the owning consumer workflows.
 
 Promotion's `repin` job dispatches the registered consumers' own update
 workflows. For the fleet-owned bump adapters that is one dispatch: the

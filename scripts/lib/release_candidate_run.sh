@@ -48,7 +48,7 @@ release_candidate_run_id() {
   node "$reader" successful "$repository" "$sha"
 }
 
-# Validate one measured artifact inventory before source reuse or recovery.
+# Validate one measured artifact inventory before publication.
 release_candidate_artifacts_complete() {
   local artifacts="${1:?artifact response required}"
   local expected="${2:?expected artifact names required}"
@@ -73,4 +73,19 @@ source_candidate_live_run_id() {
   local reader
   reader="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/release-candidate-state.mjs"
   node "$reader" source-reuse "$repository" "$sha" "$matrix"
+}
+
+# Record the exact settled producer a promotion must publish: its attempt and
+# its manifest artifact. A partial or unread identity writes nothing.
+release_write_producer_identity() {
+  local repository="${1:?repository required}" run_id="${2:?candidate run required}" sha="${3:?commit required}"
+  local reader identity
+  reader="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/release-candidate-state.mjs"
+  identity="$(node "$reader" producer-identity "$repository" "$run_id" "$sha")" || return 1
+  jq -er '
+    select((.producer_attempt | type == "number" and . > 0 and . == floor) and
+      (.manifest_id | type == "number" and . > 0 and . == floor) and
+      (.manifest_digest | type == "string" and test("^sha256:[0-9a-f]{64}$"))) |
+    "expected_attempt=\(.producer_attempt)\nexpected_manifest_id=\(.manifest_id)\nexpected_manifest_digest=\(.manifest_digest)"
+  ' <<< "$identity" >> "${GITHUB_OUTPUT:?output required}"
 }

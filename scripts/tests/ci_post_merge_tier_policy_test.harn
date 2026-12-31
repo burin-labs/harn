@@ -1,22 +1,6 @@
-import { command_run } from "std/command"
-import { read_yaml } from "std/fs"
 import { post_merge_tier_errors } from "../ci_cache_policy/post_merge_tier"
 
 const GUARD = "needs.changes.outputs.post_merge_tier != 'true'"
-
-pipeline test_manual_main_ci_preserves_private_consumer_admission(harness: Harness) {
-  const ci = read_yaml(harness.fs, "../../.github/workflows/ci.yml")
-  assert(ci.on.keys().contains("workflow_dispatch"))
-  const condition = ci.jobs["consumer-check"].if
-  const fixture = harness.fs.read_text("./fixtures/main-ci-consumer-condition.cjs")
-  const result = command_run(harness.tools, ["node", "-e", fixture, condition])
-  assert(result.success, result.stderr)
-  const widened = condition.replace("github.event_name == 'pull_request'", "true")
-  assert(widened != condition)
-  const negative = command_run(harness.tools, ["node", "-e", fixture, widened])
-  assert(!negative.success)
-  assert(negative.stderr.contains("manual CI dispatched a private consumer"))
-}
 
 fn gha(body: string) -> string {
   return "$" + "{{ " + body + " }}"

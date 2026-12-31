@@ -290,8 +290,7 @@ pipeline test_changes_admission_is_checked_before_expensive_ci(harness: Harness)
   const ci = read_yaml(harness.fs, "../../.github/workflows/ci.yml")
   const steps = ci.jobs.changes.steps
   assert_eq(steps[0].with["fetch-depth"], 0)
-  assert_eq(steps[1].id, "merged_base")
-  assert_eq(steps[2].id, "filter")
+  assert_eq(steps[1].id, "filter")
   // Every compile, artifact consumer, and product proof depends directly on
   // admission. Capacity measurement and inexpensive hygiene can stay parallel.
   for name in [

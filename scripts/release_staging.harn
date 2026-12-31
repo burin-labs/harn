@@ -79,7 +79,7 @@ pub fn release_rehearsal_ci_errors(workflow: dict) -> list<string> {
     "scripts/release*",
     "scripts/stage_release_tools.sh",
     "scripts/*development*",
-    "scripts/lib/release_version.sh",
+    "scripts/lib/release*",
     "scripts/tests/*release*",
     "scripts/tests/*development*",
   ] {

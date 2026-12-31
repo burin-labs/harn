@@ -1,7 +1,8 @@
-import {consumerPairing, githubRecord, githubRunJobs, observerConclusionIsKnown, observerRunIsLive} from './consumer-observer.mjs';
+import {conclusionIsKnown, githubRecord, githubRunJobs, runIsLive} from './github-actions-records.mjs';
 
 export const releaseWorkflows = Object.freeze({candidate:'build-release-binaries.yml', promotion:'promote-release.yml'});
 export const releaseWaitMinutes = Object.freeze({candidate:210, promotion:120});
+const candidateInputs = Object.freeze({source_candidate:true});
 const sha = /^[0-9a-f]{40}$/;
 const marker = number => `<!-- harn.release-on-demand.v1 pr=${number} -->`;
 const refuse = reason => { throw new Error(reason); };
@@ -21,19 +22,17 @@ export async function requestsForMainPush(api, repository, source) {
     && pull.labels.some(label=>label.name==='release-needed')).map(pull=>pull.number);
 }
 
-export async function releaseRequest(api, repository, number, dryRun=false, consumerPull='') {
+export async function releaseRequest(api, repository, number, dryRun=false) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository) || !Number.isSafeInteger(number) || number<1) refuse('request_identity_invalid');
   const pull = await api.read(`repos/${repository}/pulls/${number}`);
   if (pull.number!==number || pull.merged!==true || pull.state!=='closed' || pull.base?.ref!=='main'
     || pull.base?.repo?.full_name!==repository || !sha.test(pull.merge_commit_sha)
     || !Array.isArray(pull.labels)) refuse('merged_main_request_unmeasured');
   if (!dryRun && !pull.labels.some(label=>label.name==='release-needed')) refuse('release_needed_label_missing');
-  const consumer=consumerPairing('',consumerPull);
   const main = await api.read(`repos/${repository}/git/ref/heads/main`);
   if (!sha.test(main.object?.sha)) refuse('main_identity_unmeasured');
   await containsMerge(api,repository,pull.merge_commit_sha,main.object.sha);
-  return {repository,pr:number,merge_sha:pull.merge_commit_sha,source_sha:main.object.sha,
-    ...(consumer===null?{}:{consumer_pull_request:consumer})};
+  return {repository,pr:number,merge_sha:pull.merge_commit_sha,source_sha:main.object.sha};
 }
 
 async function containsMerge(api, repository, merge, source) {
@@ -44,7 +43,7 @@ async function containsMerge(api, repository, merge, source) {
 
 function runPurposePending(run, expected, placeholder, refusal) {
   if (run.display_title===expected) return false;
-  if (observerRunIsLive(run.status) && run.conclusion===null
+  if (runIsLive(run.status) && run.conclusion===null
     && [undefined,null,'',placeholder].includes(run.display_title)) return true;
   refuse(refusal);
 }
@@ -64,29 +63,24 @@ export async function releaseObservation(api, request, phase, id) {
   const jobs=await githubRunJobs(api.token,request.repository,String(id),1,api.fetch);
   if (jobs.some(job=>job.run_id!==id || job.run_attempt!==1 || job.head_sha!==run.head_sha
     || typeof job.name!=='string' || !job.name
-    || !(observerRunIsLive(job.status) && job.conclusion===null
-      || job.status==='completed' && observerConclusionIsKnown(job.conclusion)))) refuse(`${phase}_job_identity_or_state_unmeasured`);
-  const pending=jobs.filter(job=>observerRunIsLive(job.status)).map(job=>job.name);
+    || !(runIsLive(job.status) && job.conclusion===null
+      || job.status==='completed' && conclusionIsKnown(job.conclusion)))) refuse(`${phase}_job_identity_or_state_unmeasured`);
+  const pending=jobs.filter(job=>runIsLive(job.status)).map(job=>job.name);
   if (purposePending) pending.push(`${phase} purpose has not reported`);
   const failing=jobs.filter(job=>job.status==='completed' && !['success','skipped'].includes(job.conclusion)).map(job=>job.name);
   const result={phase,run_id:id,source_sha:phase==='candidate'?run.head_sha:request.source_sha,
     status:run.status,conclusion:run.conclusion,observed_jobs:jobs.length,pending_jobs:pending,failing_jobs:failing};
   if (run.status==='completed') {
-    if (!observerConclusionIsKnown(run.conclusion)) refuse(`${phase}_outcome_unmeasured`);
+    if (!conclusionIsKnown(run.conclusion)) refuse(`${phase}_outcome_unmeasured`);
     if (!jobs.length) result.pending_jobs.push(`${phase} job census has no reported jobs`);
     result.verdict=run.conclusion==='success' && jobs.length>0 && pending.length===0 && failing.length===0
       && jobs.some(job=>job.conclusion==='success')?'passed':'blocked';
   } else {
-    if (!observerRunIsLive(run.status) || run.conclusion!==null) refuse(`${phase}_outcome_unmeasured`);
+    if (!runIsLive(run.status) || run.conclusion!==null) refuse(`${phase}_outcome_unmeasured`);
     if (!jobs.length) result.pending_jobs.push(`${phase} jobs have not reported`);
     result.verdict=failing.length?'blocked':'pending';
   }
   return result;
-}
-
-function candidateInputs(request) {
-  return {source_candidate:true,...(request.consumer_pull_request===undefined?{}:
-    {consumer_pull_request:request.consumer_pull_request})};
 }
 
 /** This caller schedules owners; their existing gates alone authorize publication. */
@@ -97,7 +91,7 @@ export async function runRequestedRelease(api, request, {dryRun=false,now=Date.n
   await progress(state);
   if (dryRun) {
     state.verdict='dry-run';state.pending_jobs=['candidate and promotion are planned, not dispatched'];
-    state.dispatch_plan=[{workflow:releaseWorkflows.candidate,ref:'main',inputs:candidateInputs(request)},
+    state.dispatch_plan=[{workflow:releaseWorkflows.candidate,ref:'main',inputs:candidateInputs},
       {workflow:releaseWorkflows.promotion,ref:'main',inputs:{candidate_sha:request.source_sha,candidate_run_id:'<returned candidate run ID>'}}];
     await progress(state);return state;
   }
@@ -105,7 +99,7 @@ export async function runRequestedRelease(api, request, {dryRun=false,now=Date.n
     for (const phase of ['candidate','promotion']) {
       state.phase=phase;state.verdict='pending';state.pending_jobs=[`${phase} dispatch`];state.failing_jobs=[];
       state.observed_jobs=0;delete state.run_id;delete state.status;delete state.conclusion;
-      const inputs=phase==='candidate'?candidateInputs(request):
+      const inputs=phase==='candidate'?candidateInputs:
         {candidate_sha:state.source_sha,candidate_run_id:String(state.candidate_run_id)};
       const dispatched=await api.dispatch(releaseWorkflows[phase],inputs);
       const id=dispatched?.workflow_run_id;
@@ -124,7 +118,7 @@ export async function runRequestedRelease(api, request, {dryRun=false,now=Date.n
         await sleep(Math.min(60000,deadline-now()));
       }
       if (phase==='candidate') {
-        // The established producer owner rechecks the manifest and rehearsal's
+        // The established producer owner rechecks the manifest and the run's
         // exact attempt. A successful partial rerun never becomes a new producer.
         await api.qualify(String(id),state.source_sha);
       }
