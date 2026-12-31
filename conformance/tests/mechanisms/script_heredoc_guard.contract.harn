@@ -1,0 +1,45 @@
+// A script file or a write to a variable path must not turn a built-in Git
+// command into a refusal, and must not hide a stash write beside it.
+import {
+  NO_CONFIG_ALIASES,
+  UNMEASURED_MAKE_TARGETS,
+  decision,
+} from "../../../scripts/agent_shell_guard"
+import { contract_effect, contract_negative } from "./lib/mechanism_contract"
+
+pipeline default(harness: Harness) {
+  const allowed = { command ->
+    decision(
+      json_stringify({tool_name: "Bash", tool_input: {command: command}}),
+      UNMEASURED_MAKE_TARGETS,
+      NO_CONFIG_ALIASES,
+      { _program -> ["stash", "status"] },
+      { source, query -> harness.ast.search({source: source, language: "bash", query: query}) },
+    ).allow
+  }
+  contract_effect(
+    harness.stdio,
+    "trigger_stash_in_heredoc_script_is_denied",
+    !allowed("cat > x.sh <<'EOF'\ngit stash pop\nEOF\nbash x.sh"),
+  )
+  contract_effect(
+    harness.stdio,
+    "trigger_stash_beside_script_is_denied",
+    !allowed("cd /w; bash x.sh; git stash pop"),
+  )
+  contract_effect(
+    harness.stdio,
+    "effect_unknown_verb_beside_script_is_denied",
+    !allowed("cd /w; bash x.sh; git save"),
+  )
+  contract_negative(
+    harness.stdio,
+    "negative_builtin_beside_script_is_allowed",
+    !allowed("cd /w; bash x.sh > $S/log 2>&1; git status"),
+  )
+  contract_negative(
+    harness.stdio,
+    "negative_unrun_heredoc_text_is_allowed",
+    !allowed("cat > notes.md <<'EOF'\nnever run git stash pop\nEOF"),
+  )
+}

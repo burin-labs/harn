@@ -1,4 +1,5 @@
 // Tests for the shared Codex and Claude shell guard.
+import * as shell_guard from "../agent_shell_guard.harn"
 import {
   GIT_ALIASES_UNREADABLE,
   GitAliasContext,
@@ -748,6 +749,127 @@ pipeline test_git_stash_reads_and_lookalikes_are_allowed(harness: Harness, task:
     "git reset --soft HEAD~1",
   ] {
     const allowed = verdict(claude_payload(command))
+    assert(allowed.allow, command + " does not write the stash list: " + allowed.reason)
+  }
+}
+
+const SCRIPT_CASE_BUILTINS: fn(string) -> list<string> = { _program ->
+  [
+    "checkout",
+    "commit",
+    "config",
+    "diff",
+    "fetch",
+    "log",
+    "merge",
+    "merge-tree",
+    "push",
+    "reset",
+    "restore",
+    "rev-parse",
+    "stash",
+    "status",
+    "switch",
+    "worktree",
+  ]
+}
+
+const SAVE_ALIAS: fn(GitAliasContext) -> dict = { _context -> {save: "stash push"} }
+
+/** The decision with the syntax parser the hook supplies. */
+fn parsed_verdict(ast: HarnessAst, command: string) -> ShellGuardDecision {
+  return shell_guard.decision(
+    claude_payload(command),
+    NO_MAKE_TARGETS,
+    SAVE_ALIAS,
+    SCRIPT_CASE_BUILTINS,
+    { source, query -> ast.search({source: source, language: "bash", query: query}) },
+  )
+}
+
+/**
+ * Commands agents really sent, with paths and text shortened. Each was refused because running a
+ * script file, or writing to a path held in a variable, left the scanner's syntax unresolved.
+ */
+@test
+pipeline test_scripts_and_variable_paths_do_not_refuse_builtin_git_commands(
+  harness: Harness,
+  task: unknown,
+) {
+  for command in [
+    // A script written through a heredoc to a variable path, then sent to another machine.
+    "cd ~/w && git merge -q --ff-only origin/topic && git log --oneline -1\nS=/tmp/s\ncat > $S/b.sh <<'EOF'\n#!/bin/bash\nR=~/perf; cd $R/src || exit 1\ngit checkout -q -f --detach e92cd015 || exit 1\nnice ./build.sh 2>&1 | perl -ne '$|=1; print strftime(\"%H \",localtime), $_' >> $R/build.log\nrc=\${PIPESTATUS[0]}\nif [ $rc = 0 ]; then mkdir -p $R/out; fi\nEOF\nssh host 'git init -q src; mkdir -p rig'\ngit push -q -f ssh://host/~/src e92cd015:refs/x && scp -q $S/b.sh host:rig/",
+    // An append to a path computed by a substitution.
+    "cd ~/w; T=$(ls src/*.swift | head -1); echo $T; git worktree list | wc -l; B=$(git rev-parse HEAD); printf '\\nlet c = Color(red: 0.2)\\n' >> $T; git commit -qm \"Planted, never merge\" -- $T; git push -q origin HEAD:refs/heads/proof; git reset -q --hard $B; git status --short",
+    // An unrelated interpreter heredoc, then a script file.
+    "cd ~/w; git diff a.txt | head -20; git checkout a.txt\npython3 - <<'EOF'\ns=s.replace(\\'\\'\\'  let d = D(path)\n\\'\\'\\',\\'\\'\\'  defer { d(nil) }\n\\'\\'\\')\nb=b.replace(\"git checkout -- Tests\",\"git checkout -- Tests a.txt\")\nEOF\nbash bench.sh base2",
+    // A script written through a heredoc, then run.
+    "cd ~/w; git checkout a.txt; git switch -q -c fix/x origin/main; cat > /tmp/s/d.sh <<'EOF'\n#!/bin/bash\nmake swift-test ARGS=\"$2\" > out/$1.log 2>&1\necho \"exit=$?\" >> out/$1.log\nEOF\nbash /tmp/s/d.sh old \"--filter First\"",
+    // A script file before the working directory changes.
+    "bash /tmp/s/d.sh neg \"--filter First\"; cd ~/w; grep \"error:\\|exit=\" out/neg.log; git restore src a.txt; git status --short",
+    // Many git calls and a write to a variable path.
+    "cd ~/w && git fetch -q origin && S=/tmp/s; git log --format='%h %G? %s' HEAD..e92cd015; git merge-tree --write-tree HEAD e92cd015 | tail -8; git diff a b -- '*.swift' > $S/d.diff; wc $S/d.diff",
+    // A multi-byte character shifts the parser's byte offsets.
+    "cd ~/w; echo 'é你' > \"$S/log\" 2>&1; sh ./x.sh; git status",
+  ] {
+    const allowed = parsed_verdict(harness.ast, command)
+    assert(allowed.allow, command + " does not write the stash list: " + allowed.reason)
+  }
+}
+
+@test
+pipeline test_scripts_and_variable_paths_do_not_hide_a_stash_write(
+  harness: Harness,
+  task: unknown,
+) {
+  for command in [
+    // The write is one of the command's own stages.
+    "cd /w; bash x.sh; git stash pop",
+    "cd /w && echo hi > $S/log && git stash",
+    "cd /w; bash x.sh; git save",
+    "cd /w; echo hi > $S/log; git save",
+    "cd /w; bash x.sh; git -c alias.q=stash q",
+    "cd /w; bash x.sh; sh -c 'git stash pop'",
+    "cd /w; bash x.sh; bash -c 'git save'",
+    "cd /w; bash x.sh; xargs -a input git stash drop",
+    "cd /w; bash x.sh; xargs git save",
+    "cd /w; bash x.sh $(git stash pop)",
+    "cd /w; bash x.sh <(git save)",
+    "cat > $S/a <<'EOF'\nx\nEOF\necho \"$(git stash pop)\"",
+    "cat > $S/a <<EOF\n$(git save)\nEOF",
+    // The destination itself runs or assigns something.
+    "echo hi > $(git stash pop)",
+    "echo hi > \"$S/$(git save)\"",
+    "echo hi > \${X:-$(git stash pop)}",
+    // A heredoc feeds a shell or becomes the script it runs.
+    "bash <<'EOF'\ngit stash pop\nEOF",
+    "bash -s <<'EOF'\ngit stash pop\nEOF",
+    "bash /dev/stdin <<'EOF'\ngit stash pop\nEOF",
+    "nohup sh > $S/log <<EOF\ngit -C /w stash drop\nEOF",
+    "cat <<'EOF' | bash\ngit stash pop\nEOF",
+    "cat > x.sh <<'EOF'\ngit stash pop\nEOF\nbash x.sh",
+    "cat > x.sh <<'EOF'\ngit st''ash pop\nEOF\nbash x.sh",
+    "cat > x.sh <<'EOF'\nos.system('git stash pop')\nEOF\nsource x.sh",
+    "cd /w; cat > x.sh <<'EOF'\ngit save\nEOF\nbash x.sh; git status",
+    "cd /w; cat > x.sh <<'EOF'\nG=git; $G save\nEOF\nbash x.sh; git status",
+    "cd /w; echo 'git save' > x.sh; bash x.sh; git status",
+    // Anything else unresolved is still unresolved.
+    "cd /w; bash $X 'git save'; git status",
+    "cd /w; bash x.sh; . ./env; git status",
+    "cd /w; bash x.sh; PATH=/evil git status",
+    "cd /w; true() { git save; }; bash x.sh; git status",
+    "cd /w; alias bash='git save'; bash x.sh; git status",
+    "cd /w; echo hi >&$X; git save",
+  ] {
+    assert(!parsed_verdict(harness.ast, command).allow, command + " may write the stash list")
+  }
+  // THE OTHER SIDE of the heredoc rule: a body no shell runs, and a read-only verb, stay allowed.
+  for command in [
+    "cat > notes.md <<'EOF'\nnever run git stash pop\nEOF",
+    "bash <<'EOF'\ngit stash list\nEOF",
+    "cat <<'EOF'\ngit stash pop\nEOF\nbash -c 'echo done'",
+  ] {
+    const allowed = parsed_verdict(harness.ast, command)
     assert(allowed.allow, command + " does not write the stash list: " + allowed.reason)
   }
 }
