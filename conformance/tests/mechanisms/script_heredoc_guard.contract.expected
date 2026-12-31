@@ -1,0 +1,5 @@
+trigger_stash_in_heredoc_script_is_denied=true
+trigger_stash_beside_script_is_denied=true
+effect_unknown_verb_beside_script_is_denied=true
+negative_builtin_beside_script_is_allowed=true
+negative_unrun_heredoc_text_is_allowed=true

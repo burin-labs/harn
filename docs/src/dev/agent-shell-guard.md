@@ -68,6 +68,13 @@ a separate shell call so the guard can read its effective configuration.
 Within one decision, repeated scans reuse measured builtin facts for the same
 executable. A new decision queries again; different executables keep separate facts.
 
+Running a script file (`bash build.sh`) or writing to a path held in a variable
+(`> "$OUT/log"`) does not block built-in Git commands in the same call. Git
+aliases in such a call are refused unless they were already readable, because
+the script or the write could change the configuration. The guard does not read
+script files. It does refuse a heredoc that contains a stash write when the same
+call runs a shell on a script or on standard input.
+
 The verdict does not depend on the caller's working directory. The adapter grants
 the policy's Git queries read access to the repository of the caller's directory
 and of each absolute path in the command, including a linked worktree's Git

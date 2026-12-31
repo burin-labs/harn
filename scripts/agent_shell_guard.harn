@@ -1274,21 +1274,17 @@ fn git_stash_write_in(
 
 /** Tree-sitter reports UTF-8 byte offsets; Harn substring indexes characters. */
 fn character_offset_at_byte(text: string, target: int) -> int {
-  let bytes = 0
-  for index in range(0, len(text)) {
-    if bytes == target {
-      return index
-    }
-    bytes = bytes + len(bytes_from_string(text.substring(index, index + 1)))
-    if bytes > target {
-      return -1
+  let low = 0
+  let high = len(text)
+  while low < high {
+    const middle = to_int((low + high) / 2)
+    if len(bytes_from_string(text.substring(0, middle))) < target {
+      low = middle + 1
+    } else {
+      high = middle
     }
   }
-  return if bytes == target {
-    len(text)
-  } else {
-    -1
-  }
+  return len(bytes_from_string(text.substring(0, low))) == target ? low : -1
 }
 
 /** Validate a capture before removing any text from the command. */
@@ -1378,6 +1374,243 @@ fn heredoc_stash_write(
   return git_stash_write_in(sanitized, 0, alias_lookup, builtin_lookup)
 }
 
+/** Whether a non-empty word is made only of `allowed` characters. */
+fn only_characters(word: string, allowed: string) -> bool {
+  for index in range(0, len(word)) {
+    if !allowed.contains(word.substring(index, index + 1)) {
+      return false
+    }
+  }
+  return word != ""
+}
+
+/** A path that expands plain variables at most: no substitution, assignment, glob or `@P`. */
+const PLAIN_PATH_CHARACTERS: string = VARIABLE_NAME_CHARACTERS + "./~-$}{\""
+
+/** Operators that open a file for writing. `>&` can duplicate a descriptor instead. */
+const FILE_WRITE_OPERATORS: list<string> = [">", ">>", ">|", "&>", "&>>"]
+
+/** Shells whose `<shell> FILE` form the scanner reports as unresolved syntax. */
+const SCRIPT_SHELLS: list<string> = ["bash", "sh", "zsh"]
+
+type OpaqueEffect = {begin: int, end: int, text: string, runs_script: bool}
+
+/** The character range of a capture, or nil when it does not match the command text. */
+fn capture_span(command: string, capture: dict?) -> dict? {
+  if type_of(capture?.text) != "string" || type_of(capture?.range) != "dict" {
+    return nil
+  }
+  const begin = character_offset_at_byte(command, capture.range.start_byte)
+  const end = character_offset_at_byte(command, capture.range.end_byte)
+  if begin < 0 || end < begin || command.substring(begin, end) != capture.text {
+    return nil
+  }
+  return {begin: begin, end: end, text: capture.text}
+}
+
+/** Every match of a query, or nil when the parse is not complete and clean. */
+fn syntax_matches(
+  command: string,
+  query: string,
+  parse: fn(string, string) -> dict,
+) -> list<dict>? {
+  const found = parse(command, query)
+  if found.result != "ok" || found.had_errors != false || found.truncated != false
+    || len(found.matches) != found.match_count {
+    return nil
+  }
+  return found.matches
+}
+
+/**
+ * The parts of a command that the scanner reports as unresolved although they cannot change this
+ * shell's environment, each with an inert replacement: a write to a path named by a variable
+ * (`> $OUT/log`), and a script file run by a child shell (`bash build.sh`). Everything else,
+ * including substitutions in the script's arguments, stays in place to be analyzed.
+ */
+fn opaque_effects(command: string, parse: fn(string, string) -> dict) -> list<OpaqueEffect> {
+  const redirects = syntax_matches(
+    command,
+    "(file_redirect destination: (_) @destination) @redirect",
+    parse,
+  )
+  const scripts = syntax_matches(
+    command,
+    "(command name: (command_name) @name . argument: (_) @file)",
+    parse,
+  )
+  if redirects == nil || scripts == nil {
+    return []
+  }
+  let effects: list<OpaqueEffect> = []
+  for found in redirects {
+    const redirect = capture_span(command, found.captures?.redirect)
+    const destination = capture_span(command, found.captures?.destination)
+    if redirect == nil || destination == nil {
+      return []
+    }
+    let operator = command.substring(redirect.begin, destination.begin).trim()
+    while operator != "" && "0123456789".contains(operator.substring(0, 1)) {
+      operator = operator.substring(1, len(operator))
+    }
+    // `{name}>file` assigns the descriptor number to `name`.
+    const names_descriptor = redirect.begin > 0
+      && command.substring(redirect.begin - 1, redirect.begin) == "}"
+    if FILE_WRITE_OPERATORS.contains(operator) && !names_descriptor
+      && destination.text.contains("$")
+      && only_characters(destination.text, PLAIN_PATH_CHARACTERS) {
+      effects = effects
+        + [{begin: destination.begin, end: destination.end, text: "/dev/null", runs_script: false}]
+    }
+  }
+  for found in scripts {
+    const name = capture_span(command, found.captures?.name)
+    const file = capture_span(command, found.captures?.file)
+    if name == nil || file == nil {
+      return []
+    }
+    // The first character must be literal: `bash $X` could expand to `bash -c ...`.
+    if SCRIPT_SHELLS.contains(argv_program([name.text]))
+      && only_characters(name.text, VARIABLE_NAME_CHARACTERS + "./-")
+      && command.substring(name.end, file.begin).trim() == ""
+      && (VARIABLE_NAME_CHARACTERS + "./~").contains(file.text.substring(0, 1)) {
+      effects = effects + [{begin: name.begin, end: name.end, text: "true", runs_script: true}]
+    }
+  }
+  return effects.sorted_by({ effect -> effect.begin })
+}
+
+/**
+ * The words after each `git` in text a shell or interpreter could run, one list per occurrence.
+ * Quoting is removed instead of parsed, so `git st''ash` and `["git", "stash"]` read alike. A git
+ * program held in a variable can be run with any verb, so it reads as the unknown verb `$`.
+ */
+fn git_calls_in_text(text: string) -> list<list<string>> {
+  let folded = text
+  for quote in ["\\\n", "\\", "\"", "'"] {
+    folded = folded.replace(quote, "")
+  }
+  for separator in ["\t", "`", "(", ")", "{", "}", "[", "]", "<", ">", ","] {
+    folded = folded.replace(separator, " ")
+  }
+  // A verb never crosses a command boundary.
+  for boundary in [";", "|", "&"] {
+    folded = folded.replace(boundary, "\n")
+  }
+  let calls: list<list<string>> = []
+  for line in folded.split("\n") {
+    const words = line.split(" ").filter({ word -> word != "" })
+    for index in range(0, len(words)) {
+      const word = words[index] ?? ""
+      if word.contains("=") && (word.ends_with("=git") || word.ends_with("/git")) {
+        calls = calls + [["$"]]
+      } else if argv_program([word]) == "git" {
+        calls = calls + [git_args_after_options(words.slice(index + 1, len(words)))]
+      }
+    }
+  }
+  return calls
+}
+
+/**
+ * Whether the command's own text could give a child script a stash write or a git alias to run.
+ * This same command may write the script, through a heredoc, `echo` or any interpreter, so the
+ * whole command is read instead of deciding which text runs.
+ */
+fn script_text_may_write_stash(
+  command: string,
+  builtin_lookup: fn(string) -> list<string>,
+) -> bool {
+  if command.contains("stash") {
+    return true
+  }
+  const builtins = builtin_lookup("git")
+  return git_calls_in_text(command).any(
+    { args -> len(args) > 0 && (args[0] == "stash" || !builtins.contains(args[0])) },
+  )
+}
+
+/** Whether the command runs a shell on a script file or on its standard input. */
+fn runs_shell_script(command: string) -> bool {
+  const scan = command_risk_scan({request: {mode: "shell", command: command}})
+  for stage in scan.execution_stages ?? [] {
+    const argv = launched_argv(stage.argv, 0)
+    if ["bash", "dash", "sh", "zsh", "source", "."].contains(argv_program(argv))
+      && nested_shell_payload(argv) == "" {
+      return true
+    }
+  }
+  return false
+}
+
+/**
+ * Whether a heredoc carries a stash write in a command that also runs a shell script. The body can
+ * be that shell's input (`bash <<EOF`) or the file it runs, and neither is one of the command's own
+ * stages.
+ */
+fn heredoc_script_writes_stash(command: string, parse: fn(string, string) -> dict) -> bool {
+  if !command.contains("<<") || !runs_shell_script(command) {
+    return false
+  }
+  for found in syntax_matches(command, "(heredoc_body) @body", parse) ?? [] {
+    const body = capture_span(command, found.captures?.body)
+    if body != nil
+      && git_calls_in_text(body.text).any(
+        { args -> args[0] == "stash" && !GIT_STASH_READ_ONLY.contains(args[1] ?? "") },
+      ) {
+      return true
+    }
+  }
+  return false
+}
+
+/** Whether the command writes the stash list, after the syntax-owned heredoc retry. */
+fn command_writes_stash(
+  command: string,
+  alias_lookup: fn(GitAliasContext) -> dict,
+  builtin_lookup: fn(string) -> list<string>,
+  parse: fn(string, string) -> dict,
+) -> bool {
+  if !git_stash_write_in(command, 0, alias_lookup, builtin_lookup) {
+    return false
+  }
+  // A resolved executed stage is authoritative, including a substitution whose shell comments
+  // make the fallback delimiter scanner ambiguous. Only retry a denial the scanner did not prove.
+  return !command.contains("<<")
+    || executed_stages_write_stash(command, 0, alias_lookup, builtin_lookup, false)
+    || heredoc_stash_write(command, alias_lookup, builtin_lookup, parse)
+}
+
+/**
+ * Retry a denial with its opaque effects replaced by inert text. A script or a write to an unknown
+ * path can change git's configuration, so the retry reads no alias: only the installed git's
+ * builtin verbs, which cannot be aliased, pass it. Any other doubt keeps the denial.
+ */
+fn stash_write_survives_opaque_effects(
+  command: string,
+  builtin_lookup: fn(string) -> list<string>,
+  parse: fn(string, string) -> dict,
+) -> bool {
+  const effects = opaque_effects(command, parse)
+  if len(effects) == 0
+    || (effects.any({ effect -> effect.runs_script })
+      && script_text_may_write_stash(command, builtin_lookup)) {
+    return true
+  }
+  let inert = ""
+  let previous = 0
+  for effect in effects {
+    if effect.begin < previous {
+      return true
+    }
+    inert = inert + command.substring(previous, effect.begin) + effect.text
+    previous = effect.end
+  }
+  inert = inert + command.substring(previous, len(command))
+  const unreadable = { _context -> {"<unreadable>": ""} }
+  return command_writes_stash(inert, unreadable, builtin_lookup, parse)
+}
+
 /**
  * Refuse `git stash` forms that write the stash list.
  *
@@ -1402,20 +1635,16 @@ pub fn git_stash_violation(
     }
     return configured
   }
-  if !git_stash_write_in(command, 0, recording, builtins) {
-    return ""
-  }
-  // A resolved executed stage is authoritative, including a substitution whose shell comments
-  // make the fallback delimiter scanner ambiguous. Only retry a denial the scanner did not prove.
-  if command.contains("<<")
-    && !executed_stages_write_stash(command, 0, alias_lookup, builtins, false)
-    && !heredoc_stash_write(command, alias_lookup, builtins, parse) {
+  const scripted = heredoc_script_writes_stash(command, parse)
+  if !scripted
+    && (!command_writes_stash(command, recording, builtins, parse)
+      || !stash_write_survives_opaque_effects(command, builtins, parse)) {
     return ""
   }
   // A denial that survives with every alias assumed absent is a stash write in the command's own
   // words. Otherwise the guard could not read the git configuration it needed, and that is a
   // fault of the guard, not a stash refusal.
-  if !git_stash_write_in(command, 0, ALIASES_ASSUMED_ABSENT, builtins) {
+  if !scripted && !git_stash_write_in(command, 0, ALIASES_ASSUMED_ABSENT, builtins) {
     return "Refused without a verdict: the policy could not establish whether this command writes the "
       + "git stash list, because it could not read the git alias configuration "
       + if unreadable_reason != "" {
