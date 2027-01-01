@@ -162,15 +162,15 @@ impl AcpServer {
             }
         };
 
-        let prompt = match normalize_acp_prompt(params) {
+        let mut prompt = match normalize_acp_prompt(params) {
             Ok(prompt) => prompt,
             Err(message) => {
                 self.send_prompt_protocol_error(id, &message);
                 return;
             }
         };
-        let prompt_text = prompt.text.clone();
-        let save_on_arrival = match save_on_arrival(params, &prompt) {
+        let continued_id = save_prompt::continued_message_id(params);
+        let save_on_arrival = match save_prompt::save_on_arrival(params, &prompt) {
             Ok(save) => save,
             Err(message) => {
                 self.send_prompt_protocol_error(id, &message);
@@ -182,6 +182,8 @@ impl AcpServer {
                 if session.workspace_checkpoint {
                     match session.checkpoint_tracking.contains(boundary_id) {
                         Ok(false) => {}
+                        // The boundary before the message's first turn stays.
+                        Ok(true) if continued_id.is_some() => {}
                         Ok(true) => {
                             self.send_prompt_protocol_error(
                                 id,
@@ -275,6 +277,19 @@ impl AcpServer {
                     return;
                 }
             };
+        if let Some(message_id) = &continued_id {
+            let saved = store_scope
+                .run(harn_vm::continue_saved_prompt(&session_id, message_id))
+                .await;
+            match saved {
+                Ok(content) => save_prompt::take_content(&mut prompt, content),
+                Err(error) => {
+                    self.send_prompt_error(id, &error.to_string());
+                    return;
+                }
+            }
+        }
+        let prompt_text = prompt.text.clone();
         if let Some((message_id, content)) = save_on_arrival {
             let saved = store_scope
                 .run(harn_vm::save_prompt_on_arrival(
@@ -419,7 +434,6 @@ impl AcpServer {
             None => (prompt_text.clone(), None),
         };
         let prompt_text = effective_prompt;
-        let mut prompt = prompt;
         if prompt_text != prompt.text {
             retarget_prompt_text(&mut prompt, prompt_text.clone());
         }
@@ -520,6 +534,7 @@ impl AcpServer {
                     .checkpoint_tracking;
                 match tracking.reserve(boundary_id) {
                     Ok(true) => checkpoint_reserved = true,
+                    Ok(false) if continued_id.is_some() => {}
                     Ok(false) => tracking.fail(
                         boundary_id,
                         "messageId was already used by this checkpoint lineage".to_string(),
@@ -850,34 +865,6 @@ impl AcpServer {
             }
         }
     }
-}
-
-/// The message id and content to save before the turn, when the prompt asks for
-/// it. Plain text is saved as text, the way an agent loop adds it.
-fn save_on_arrival(
-    params: &serde_json::Value,
-    prompt: &schema::NormalizedAcpPrompt,
-) -> Result<Option<(String, serde_json::Value)>, String> {
-    match params.get("saveOnArrival") {
-        None | Some(serde_json::Value::Null | serde_json::Value::Bool(false)) => return Ok(None),
-        Some(serde_json::Value::Bool(true)) => {}
-        Some(_) => return Err("session/prompt: saveOnArrival must be a boolean".to_string()),
-    }
-    let message_id = prompt
-        .correlation
-        .message_id
-        .clone()
-        .ok_or("session/prompt: saveOnArrival requires a messageId")?;
-    let only_text = prompt.content.iter().all(|block| block["type"] == "text");
-    let content = if only_text {
-        if prompt.text.trim().is_empty() {
-            return Ok(None);
-        }
-        serde_json::Value::String(prompt.text.clone())
-    } else {
-        serde_json::Value::Array(prompt.content.clone())
-    };
-    Ok(Some((message_id, content)))
 }
 
 /// The prompt result for a turn the user stopped (harn#7581).

@@ -691,6 +691,7 @@ The ACP server supports these JSON-RPC methods:
 | `session/fork` | Fork an existing session into an independent branch |
 | `session/list` | List active sessions known to the ACP adapter |
 | `session/prompt` | Send a prompt to the agent for execution; with `delivery`, steer or queue it into a busy session |
+| `session/save_prompt` | Save a prompt to the history without starting its turn |
 | `$/cancel_request` | Cancel the matching admitted prompt request or withdraw an uninserted delivery prompt |
 | `session/remind` | Queue a typed system reminder for the active agent loop |
 | `session/pending_prompts` | List pending delivery prompts and reminders |
@@ -777,8 +778,31 @@ its text stays in the store's event log. Harn doesn't save on arrival:
 
 - while a `user_prompt_submit` hook is registered. The hook decides first, and a
   process that ends during the hook loses the prompt;
-- into a session whose stored history was deleted;
+- into a session whose stored history was deleted. Known gap: if another process
+  deletes the history after the prompt was saved, saving the same prompt again
+  still reports it as saved;
 - for a prompt with `delivery`, which waits for the running turn.
+
+A client that still has work to do before the turn can save the prompt first.
+`session/save_prompt` takes `sessionId`, `messageId` and `prompt`, like
+`session/prompt`, writes the prompt to the history and starts nothing. The
+`session/prompt` that follows with the same `messageId` continues it, also after
+Harn restarted in between. If that turn never comes, the prompt stays in the
+history without a reply.
+
+To answer a saved prompt later, send `session/prompt` with its `messageId` and an
+empty `prompt`. Harn continues the message with the content it was saved with,
+attachments included. It is an error when no unanswered message has that id.
+
+The response has `saved: true` and the prompt's `messageIndex`, the number of
+messages before it. `session/truncate` with that number as `keepFirst` takes the
+prompt back before its turn: it leaves the history, and its text stays in the
+store's event log.
+
+For the cases above, the response has `saved: false` with a `reason`, and the
+turn saves the prompt. Saving the same prompt again changes nothing. The same
+`messageId` with other content is an error. The request never adds to a turn:
+behind a running one it waits for that turn to end.
 
 ### Closing and resuming sessions
 

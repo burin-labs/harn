@@ -56,6 +56,7 @@ var ACPAgentMethods = []ACPAgentMethod{
 	"session/load",
 	"session/resume",
 	"session/prompt",
+	"session/save_prompt",
 	"session/pending_prompts",
 	"session/truncate",
 	"session/rollback",

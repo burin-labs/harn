@@ -30,7 +30,8 @@ impl Project {
     /// Start a run's journal and open it with `text`, as an agent loop does.
     async fn open_run(&self, id: &str, text: &str) {
         self.start_journal().await;
-        inject_opening(id, text);
+        let message = json!({"role": "user", "content": text, "messageId": id});
+        open_run(SESSION, message).await.expect("open run");
         flush(SESSION).await.expect("flush run");
     }
 
@@ -48,20 +49,12 @@ impl Project {
         crate::agent_sessions::install_journal(SESSION, prepared.state).expect("install journal");
     }
 
-    /// Drop the live session and load it from the store, as a new process does.
+    /// Drop the live session and load it from the store, as `session/load` does.
     async fn restart(&self) {
         crate::agent_sessions::reset_session_store();
+        crate::agent_sessions::open_or_create_for_test(Some(SESSION.to_string()));
         let history = hydrate_events(self.rows().await);
-        crate::agent_sessions::seed_from_messages(
-            Some(SESSION.to_string()),
-            &history.messages,
-            json!({}),
-            None,
-            None,
-        )
-        .expect("reload session");
-        crate::agent_sessions::restore_message_event_ids(SESSION, &history.source_event_ids)
-            .expect("restore identities");
+        history.restore(SESSION).expect("reload session");
     }
 
     fn store(&self) -> crate::stdlib::canonical_store::CanonicalStore {
@@ -71,6 +64,21 @@ impl Project {
 
     async fn rows(&self) -> Vec<harn_session_store::StoredEvent> {
         self.store().read_all(SESSION).await.expect("read events")
+    }
+
+    async fn truncate(&self, keep: usize) {
+        let dir = {
+            let _scope = self.scope.enter();
+            session_store::canonical_store_state_dir(None).unwrap()
+        };
+        crate::agent_sessions::truncate_canonical(&self.store(), dir.as_path(), SESSION, keep)
+            .await
+            .unwrap();
+    }
+
+    async fn save_only(&self, id: &str, text: &str) -> Result<PromptSave, VmError> {
+        let content = json!(text);
+        self.scope.run(save_prompt(SESSION, id, &content)).await
     }
 
     async fn message_rows(&self) -> usize {
@@ -320,17 +328,159 @@ async fn a_stored_history_truncated_before_the_run_opens_keeps_the_prompt_once()
     for keep in [0, 1] {
         let project = Project::new();
         project.save("m1", "hello").await.unwrap();
-        let dir = {
-            let _scope = project.scope.enter();
-            session_store::canonical_store_state_dir(None).unwrap()
-        };
-        crate::agent_sessions::truncate_canonical(&project.store(), dir.as_path(), SESSION, keep)
-            .await
-            .unwrap();
+        project.truncate(keep).await;
 
         project.open_run("m1", "hello").await;
 
         assert_eq!(live_texts(), ["hello"], "keep {keep}");
         assert_eq!(project.texts().await, ["hello"], "keep {keep}");
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn truncating_only_what_follows_a_saved_prompt_keeps_it_once() {
+    let project = Project::new();
+    project.save("m1", "hello").await.unwrap();
+    project.start_journal().await;
+    inject(json!({"role": "user", "content": "a follower"}));
+    flush(SESSION).await.unwrap();
+    crate::agent_sessions::clear_journal(SESSION);
+    assert_eq!(project.texts().await, ["hello", "a follower"]);
+
+    project.truncate(1).await;
+    project.open_run("m1", "hello").await;
+
+    assert_eq!(live_texts(), ["hello"]);
+    assert_eq!(project.texts().await, ["hello"]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn saving_alone_twice_changes_nothing_and_other_content_is_refused() {
+    let project = Project::new();
+    for restart in [false, true] {
+        if restart {
+            project.restart().await;
+        }
+        let first = project.save_only("m1", "hello").await.unwrap();
+        let expected = if restart {
+            PromptSave::AlreadySaved
+        } else {
+            PromptSave::Saved
+        };
+        assert_eq!(first, expected);
+        let error = project.save_only("m1", "other").await.unwrap_err();
+        assert!(error.to_string().contains("other content"), "{error}");
+        let again = project.save_only("m1", "hello").await.unwrap();
+        assert_eq!(again, PromptSave::AlreadySaved);
+        assert_eq!(project.texts().await, ["hello"], "restart {restart}");
+    }
+    project.open_run("m1", "hello").await;
+    assert_eq!(project.texts().await, ["hello"]);
+    assert_eq!(live_texts(), ["hello"]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_prompt_with_a_masked_secret_can_be_saved_again_after_a_restart() {
+    let project = Project::new();
+    let text = format!("use {}{}", "ghp_", "a1B2".repeat(9));
+    project.save_only("m1", &text).await.unwrap();
+    project.restart().await;
+    assert_ne!(project.texts().await, [text.as_str()], "the store masks it");
+
+    let again = project.save_only("m1", &text).await.unwrap();
+
+    assert_eq!(again, PromptSave::AlreadySaved);
+    assert_eq!(project.message_rows().await, 1);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn nothing_is_saved_alone_while_a_turn_runs() {
+    let project = Project::new();
+    project.open_run("m1", "hello").await;
+
+    let saved = project.save_only("m2", "slipped in").await.unwrap();
+
+    assert_eq!(saved, PromptSave::Left("a turn is running"));
+    assert_eq!(project.texts().await, ["hello"]);
+    assert_eq!(live_texts(), ["hello"]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_prompt_whose_turn_never_came_stays_ahead_of_the_next() {
+    let project = Project::new();
+    project.save_only("m1", "never answered").await.unwrap();
+    project.save_only("m2", "next").await.unwrap();
+    project.open_run("m2", "next").await;
+    assert_eq!(project.texts().await, ["never answered", "next"]);
+    assert_eq!(live_texts(), ["never answered", "next"]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn other_content_under_the_id_of_an_unanswered_prompt_is_its_own_message() {
+    let project = Project::new();
+    project.open_run("m1", "hello").await;
+    project.restart().await;
+    project.open_run("m1", "something else").await;
+    assert_eq!(project.texts().await, ["hello", "something else"]);
+    assert_eq!(live_texts(), ["hello", "something else"]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_prompt_followed_only_by_the_runs_own_hints_is_still_unanswered() {
+    #[derive(Debug)]
+    enum Again {
+        Saved,
+        Continued,
+        Sent,
+    }
+    for again in [Again::Saved, Again::Continued, Again::Sent] {
+        let project = Project::new();
+        project.save("m1", "hello").await.unwrap();
+        project.open_run("m1", "hello").await;
+        // As the run adds it, so a change of its role shows here.
+        inject(crate::llm::helpers::tracked_directive_envelope_message(
+            "r1", "a hint",
+        ));
+        flush(SESSION).await.unwrap();
+        let before = project.texts().await;
+        assert_eq!(before.len(), 2);
+        project.restart().await;
+
+        match again {
+            Again::Saved => {
+                let saved = project.save_only("m1", "hello").await.unwrap();
+                assert_eq!(saved, PromptSave::AlreadySaved);
+            }
+            Again::Continued => {
+                let continued = continue_saved_prompt(SESSION, "m1");
+                let content = project.scope.run(continued).await.unwrap();
+                assert_eq!(content, json!("hello"));
+            }
+            Again::Sent => {}
+        }
+        project.open_run("m1", "hello").await;
+
+        assert_eq!(project.texts().await, before, "{again:?}");
+        assert_eq!(live_texts(), before, "{again:?}");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn truncating_to_the_index_of_a_saved_prompt_takes_it_back() {
+    let project = Project::new();
+    project.open_run("m1", "hello").await;
+    inject(json!({"role": "assistant", "content": "the reply"}));
+    flush(SESSION).await.unwrap();
+    crate::agent_sessions::clear_journal(SESSION);
+    project.save_only("m2", "taken back").await.unwrap();
+    assert_eq!(project.texts().await, ["hello", "the reply", "taken back"]);
+
+    let index = crate::agent_sessions::saved_prompt_index(SESSION).expect("held prompt");
+    project.truncate(index).await;
+    assert_eq!(project.texts().await, ["hello", "the reply"]);
+
+    project.open_run("m3", "the changed version").await;
+    let expected = ["hello", "the reply", "the changed version"];
+    assert_eq!(project.texts().await, expected);
+    assert_eq!(live_texts(), expected);
 }

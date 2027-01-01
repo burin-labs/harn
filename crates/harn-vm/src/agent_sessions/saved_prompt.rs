@@ -79,6 +79,79 @@ pub(crate) fn hold_saved_prompt(
     })
 }
 
+/// Whether the prompt held under `message_id` says `content`, or `None` when no
+/// such prompt is held. The store may have masked a secret in its copy.
+pub(crate) fn held_prompt_says(
+    id: &str,
+    message_id: &str,
+    content: &serde_json::Value,
+) -> Option<bool> {
+    let held = held_prompt(id).filter(|held| held.message_id == message_id)?;
+    Some(prompt_says(held.message, content))
+}
+
+/// The stored content of the prompt held under `message_id`.
+pub(crate) fn held_prompt_content(id: &str, message_id: &str) -> Option<serde_json::Value> {
+    let held = held_prompt(id).filter(|held| held.message_id == message_id)?;
+    Some(held.message["content"].clone())
+}
+
+/// Whether a stored prompt says `content`, as sent or as the store masks it.
+pub(crate) fn prompt_says(stored: serde_json::Value, content: &serde_json::Value) -> bool {
+    let stored = plain_text(stored);
+    let masked = crate::redact::current_policy().redact_json(content);
+    let says = |content: &serde_json::Value| {
+        plain_text(serde_json::json!({"content": content}))["content"] == stored["content"]
+    };
+    says(content) || says(&masked)
+}
+
+/// Whether the live transcript shows the prompt `message_id` without a reply
+/// and no prompt is held, as after a restart between saving and its turn.
+pub(crate) fn shows_waiting_prompt(id: &str, message_id: &str) -> bool {
+    SESSIONS.with(|sessions| {
+        let sessions = sessions.borrow();
+        let Some(state) = sessions.get(id) else {
+            return false;
+        };
+        let messages = list_of(state, "messages").unwrap_or_default();
+        let newest_first = messages
+            .iter()
+            .rev()
+            .map(|message| (text_field(message, "role"), message_id_of(message)));
+        state.saved_prompt.is_none() && waiting_prompt(newest_first, message_id).is_some()
+    })
+}
+
+/// How many messages follow the prompt `message_id` while it waits for its
+/// reply. Messages a run adds on its own behalf carry no id and answer nothing.
+pub(crate) fn waiting_prompt(
+    newest_first: impl Iterator<Item = (Option<String>, Option<String>)>,
+    message_id: &str,
+) -> Option<usize> {
+    for (followers, (role, id)) in newest_first.enumerate() {
+        if role.as_deref() != Some("user") {
+            return None;
+        }
+        if let Some(id) = id {
+            return (id == message_id).then_some(followers);
+        }
+    }
+    None
+}
+
+/// How many messages stand before the held prompt. Truncating the session to
+/// that many takes the prompt back.
+pub fn saved_prompt_index(id: &str) -> Option<usize> {
+    SESSIONS.with(|sessions| {
+        let sessions = sessions.borrow();
+        let state = sessions.get(id)?;
+        let followers = state.saved_prompt.as_ref()?.followers;
+        let messages = list_of(state, "messages").map_or(0, |messages| messages.len());
+        Some(messages.saturating_sub(followers))
+    })
+}
+
 pub(super) fn held_prompt(id: &str) -> Option<SavedPrompt> {
     SESSIONS.with(|sessions| sessions.borrow().get(id)?.saved_prompt.clone())
 }

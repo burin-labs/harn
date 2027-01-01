@@ -203,8 +203,7 @@ async fn host_agent_session_init(
             if let Some(message_id) = opt_str(&opts_map, "initial_user_message_id") {
                 user_msg["messageId"] = serde_json::json!(message_id);
             }
-            crate::agent_sessions::inject_opening_message(&resolved, json_to_vm(&user_msg))
-                .map_err(VmError::Runtime)?;
+            crate::agent_session_journal::open_run(&resolved, user_msg).await?;
         } else {
             let omitted = crate::llm::helpers::transcript_event(
                 "agent_user_turn_omitted",

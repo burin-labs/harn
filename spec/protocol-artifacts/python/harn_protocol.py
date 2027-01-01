@@ -263,6 +263,7 @@ ACP_AGENT_METHODS: tuple = (
     "session/load",
     "session/resume",
     "session/prompt",
+    "session/save_prompt",
     "session/pending_prompts",
     "session/truncate",
     "session/rollback",
@@ -659,6 +660,7 @@ class ACPAgentMethod(str, Enum):
     SESSION_LOAD = "session/load"
     SESSION_RESUME = "session/resume"
     SESSION_PROMPT = "session/prompt"
+    SESSION_SAVE_PROMPT = "session/save_prompt"
     SESSION_PENDING_PROMPTS = "session/pending_prompts"
     SESSION_TRUNCATE = "session/truncate"
     SESSION_ROLLBACK = "session/rollback"

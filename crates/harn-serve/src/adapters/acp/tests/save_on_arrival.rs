@@ -13,7 +13,10 @@ pipeline default(harness: Harness) {
   if prompt == "refuse" {
     harness.agent.register_session_hook("user_prompt_submit", { _ -> {block: true, reason: "refused"} })
   }
-  agent_loop(harness, prompt, nil, {provider: "mock", model: "served-proof"})
+  const options = {provider: "mock", model: "served-proof"}
+  const content = harness.runtime.prompt_content()
+  const attached = if len(content) > 1 { {initial_user_content: content} } else { {} }
+  agent_loop(harness, prompt, nil, options + attached)
 }
 "#;
 
@@ -27,12 +30,36 @@ struct Served {
 
 impl Served {
     async fn start() -> Self {
-        let dir = tempfile::tempdir().expect("project");
+        Self::start_in(tempfile::tempdir().expect("project"), false).await
+    }
+
+    /// End this server and everything it holds in memory, and open the same
+    /// session in a new one.
+    async fn restart(self) -> Self {
+        let Self {
+            dir, session_id, ..
+        } = self;
+        harn_vm::agent_sessions::reset_session_store();
+        let mut next = Self::start_in(dir, false).await;
+        let params = serde_json::json!({
+            "sessionId": session_id, "cwd": next.dir.path(),
+            "environmentPolicy": {"kind": "isolated", "grants": []},
+        });
+        let loaded = next.send("session/load", params).await;
+        assert!(loaded["result"].is_object(), "{loaded}");
+        next.session_id = session_id;
+        next
+    }
+
+    async fn start_in(dir: tempfile::TempDir, checkpoints: bool) -> Self {
         let pipeline = dir.path().join("prompt.harn");
         std::fs::write(&pipeline, PIPELINE).expect("write pipeline");
-        let (request_tx, response_rx, _server, session_id) = start_acp_channel_session_with_config(
+        let (request_tx, response_rx, _server, session_id) = start_acp_channel_session_with_params(
             AcpServerConfig::for_pipeline(pipeline.to_string_lossy().to_string()),
-            serde_json::json!(dir.path()),
+            serde_json::json!({
+                "cwd": dir.path(), "workspaceCheckpoint": checkpoints,
+                "environmentPolicy": {"kind": "isolated", "grants": []},
+            }),
         )
         .await;
         Self {
@@ -45,19 +72,32 @@ impl Served {
     }
 
     async fn prompt(&mut self, text: &str, extra: serde_json::Value) -> serde_json::Value {
-        self.next_id += 1;
-        let id = self.next_id;
+        self.request("session/prompt", text, extra).await
+    }
+
+    async fn request(
+        &mut self,
+        method: &str,
+        text: &str,
+        extra: serde_json::Value,
+    ) -> serde_json::Value {
         let mut params = serde_json::json!({
             "sessionId": self.session_id, "prompt": [{"type": "text", "text": text}],
         });
         for (key, value) in extra.as_object().expect("prompt fields") {
             params[key] = value.clone();
         }
+        self.send(method, params).await
+    }
+
+    async fn send(&mut self, method: &str, params: serde_json::Value) -> serde_json::Value {
+        self.next_id += 1;
+        let id = self.next_id;
         self.request_tx
             .send(serde_json::json!({
-                "jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": params,
+                "jsonrpc": "2.0", "id": id, "method": method, "params": params,
             }))
-            .expect("send session/prompt");
+            .expect("send request");
         loop {
             let message = recv_json(&mut self.response_rx).await;
             if message["method"] == "host/capabilities" {
@@ -68,25 +108,37 @@ impl Served {
         }
     }
 
-    /// The text of every stored prompt, oldest first. Messages the harness adds
-    /// itself carry no message id.
+    /// How many replies of the model are stored.
+    async fn replies(&self) -> usize {
+        let store = harn_vm::open_canonical_store(self.dir.path()).expect("store");
+        let events = store.read_all(&self.session_id).await.expect("events");
+        let is_reply = |event: &&harn_session_store::StoredEvent| {
+            event.kind == SessionEventKind::Message
+                && event.payload["raw_message"]["role"] == "assistant"
+        };
+        events.iter().filter(is_reply).count()
+    }
+
+    /// The text of every stored prompt, oldest first.
     async fn stored(&self) -> Vec<String> {
+        let contents = self.stored_contents().await;
+        let text = |content: &serde_json::Value| content.as_str().unwrap_or_default().to_string();
+        contents.iter().map(text).collect()
+    }
+
+    /// The content of every stored prompt. Messages the harness adds itself
+    /// carry no message id.
+    async fn stored_contents(&self) -> Vec<serde_json::Value> {
         let store = harn_vm::open_canonical_store(self.dir.path()).expect("store");
         let Ok(events) = store.read_all(&self.session_id).await else {
             return Vec::new();
         };
         events
             .iter()
-            .filter(|event| {
-                event.kind == SessionEventKind::Message
-                    && event.payload["raw_message"]["messageId"].is_string()
-            })
-            .map(|event| {
-                event.payload["raw_message"]["content"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string()
-            })
+            .filter(|event| event.kind == SessionEventKind::Message)
+            .map(|event| &event.payload["raw_message"])
+            .filter(|message| message["messageId"].is_string())
+            .map(|message| message["content"].clone())
             .collect()
     }
 }
@@ -179,6 +231,170 @@ async fn save_on_arrival_needs_a_message_id() {
             .await;
         let message = refused["error"]["message"].as_str().unwrap_or_default();
         assert!(message.contains("requires a messageId"), "{refused}");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_prompt_saved_alone_waits_for_its_turn() {
+    let _reset = isolate();
+    harn_clock::test_support::with_local_tasks(async {
+        let mut served = Served::start().await;
+        let params = serde_json::json!({"messageId": "m1"});
+
+        let saved = served
+            .request("session/save_prompt", "answer me", params.clone())
+            .await;
+        assert_eq!(saved["result"]["saved"], true, "{saved}");
+        assert_eq!(saved["result"]["messageIndex"], 0, "{saved}");
+        assert_eq!(served.stored().await, ["answer me"]);
+        assert_eq!(served.replies().await, 0, "saving starts nothing");
+
+        let answered = served.prompt("answer me", params).await;
+        assert_eq!(answered["result"]["stopReason"], "end_turn", "{answered}");
+        assert_eq!(served.stored().await, ["answer me"]);
+        assert_eq!(served.replies().await, 1);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn saving_alone_lets_a_registered_hook_decide_first() {
+    let _reset = isolate();
+    harn_clock::test_support::with_local_tasks(async {
+        let mut served = Served::start().await;
+        served
+            .prompt("refuse", serde_json::json!({"messageId": "m1"}))
+            .await;
+        let left = served
+            .request(
+                "session/save_prompt",
+                "secret words",
+                serde_json::json!({"messageId": "m2"}),
+            )
+            .await;
+        assert_eq!(left["result"]["saved"], false, "{left}");
+        assert!(served.stored().await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_turn_after_a_restart_continues_the_saved_prompt_without_the_field() {
+    let _reset = isolate();
+    harn_clock::test_support::with_local_tasks(async {
+        let mut served = Served::start().await;
+        let params = serde_json::json!({"messageId": "m1"});
+        let saved = served
+            .request("session/save_prompt", "answer me", params.clone())
+            .await;
+        assert_eq!(saved["result"]["saved"], true, "{saved}");
+
+        let mut served = served.restart().await;
+        assert_eq!(served.stored().await, ["answer me"]);
+        let answered = served.prompt("answer me", params).await;
+
+        assert_eq!(answered["result"]["stopReason"], "end_turn", "{answered}");
+        assert_eq!(served.stored().await, ["answer me"]);
+        assert_eq!(served.replies().await, 1);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_recording_replays_a_saved_prompt_that_never_got_its_turn() {
+    use harn_vm::run_tape::{start_recording, RecordingLevel, TAPE_FILE_NAME};
+    let _reset = isolate();
+    let tapes = tempfile::tempdir().expect("recordings");
+    let recording = start_recording(tapes.path(), RecordingLevel::Full, None)
+        .expect("start recording")
+        .expect("recording");
+    harn_clock::test_support::with_local_tasks(async {
+        let mut served = Served::start().await;
+        let saved = served
+            .request(
+                "session/save_prompt",
+                "never answered",
+                serde_json::json!({"messageId": "m1"}),
+            )
+            .await;
+        assert_eq!(saved["result"]["saved"], true, "{saved}");
+        let answered = served
+            .prompt("next", serde_json::json!({"messageId": "m2"}))
+            .await;
+        assert_eq!(answered["result"]["stopReason"], "end_turn", "{answered}");
+        let recorded = served.stored().await;
+        assert_eq!(recorded, ["never answered", "next"]);
+        drop(recording);
+
+        let tape = harn_vm::testbench::tape::EventTape::load(&tapes.path().join(TAPE_FILE_NAME))
+            .expect("tape");
+        let inputs = super::super::replay_inputs::replay_requests(&tape).expect("reproducible");
+        let mut replay = Served::start().await;
+        let sessions = [(served.session_id.clone(), replay.session_id.clone())].into();
+        // The new server has already done `initialize` and `session/new`.
+        for input in &inputs[2..] {
+            let params = input.params("", &sessions).expect("replay parameters");
+            replay.send(input.method(), params).await;
+        }
+        assert_eq!(replay.stored().await, recorded);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_empty_prompt_continues_the_saved_message_with_its_attachment() {
+    let _reset = isolate();
+    harn_clock::test_support::with_local_tasks(async {
+        let mut served = Served::start().await;
+        let blocks = serde_json::json!([
+            {"type": "text", "text": "what is this?"},
+            {"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo="},
+        ]);
+        let params = serde_json::json!({
+            "sessionId": served.session_id, "messageId": "m1", "prompt": blocks,
+        });
+        let saved = served.send("session/save_prompt", params).await;
+        assert_eq!(saved["result"]["saved"], true, "{saved}");
+        let before = served.stored_contents().await;
+        assert_eq!(before[0][1]["type"], "image", "{before:?}");
+
+        let mut served = served.restart().await;
+        let retry = serde_json::json!({
+            "sessionId": served.session_id, "messageId": "m1", "prompt": [],
+        });
+        let answered = served.send("session/prompt", retry.clone()).await;
+        assert_eq!(answered["result"]["stopReason"], "end_turn", "{answered}");
+        assert_eq!(served.stored_contents().await, before);
+        assert_eq!(served.replies().await, 1);
+
+        // It has its reply now, so there is nothing left to continue.
+        let refused = served.send("session/prompt", retry).await;
+        let message = refused["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains("no unanswered message"), "{refused}");
+        assert_eq!(served.replies().await, 1);
+    })
+    .await;
+}
+
+/// File checkpoints refuse a message id they have seen. A retry carries one.
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_turn_is_tried_again_under_its_message_id() {
+    let _reset = isolate();
+    harn_clock::test_support::with_local_tasks(async {
+        let dir = tempfile::tempdir().expect("project");
+        let mut served = Served::start_in(dir, cfg!(feature = "hostlib")).await;
+        let params = serde_json::json!({"messageId": "m1", "saveOnArrival": true});
+        let failed = served.prompt("fail early", params).await;
+        assert!(failed["error"].is_object(), "{failed}");
+
+        let retry = serde_json::json!({
+            "sessionId": served.session_id, "messageId": "m1", "prompt": [],
+        });
+        let again = served.send("session/prompt", retry).await;
+        let message = again["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains("preparation failed"), "{again}");
+        assert_eq!(served.stored().await, ["fail early"]);
     })
     .await;
 }

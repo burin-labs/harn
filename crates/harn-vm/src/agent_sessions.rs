@@ -68,19 +68,20 @@ mod subscribers;
 #[cfg(test)]
 pub(crate) use journal::next_journal_event;
 pub(crate) use journal::{
-    active_run_id, has_journal, journal_audit_writer, journal_first_event_id, journal_store,
-    with_journal_in_state_dir,
+    active_run_id, has_journal, journal_audit_writer, journal_first_event_id, journal_state_dir,
+    journal_store, with_journal_in_state_dir,
 };
 pub(crate) use journal::{
     claim_journal_task, clear_journal, install_journal, journal_flush_lock, journal_owns_session,
     journal_sessions_for_task, pending_journal_events, pending_workspace_directories,
     record_persisted_journal_events, record_persisted_workspace_directories, with_live_journal,
 };
-pub use saved_prompt::settle_saved_prompt;
 pub(crate) use saved_prompt::{
-    adopt_saved_prompt, hold_saved_prompt, inject_opening_message, prompt_save_facts,
+    adopt_saved_prompt, held_prompt_content, held_prompt_says, hold_saved_prompt,
+    inject_opening_message, prompt_save_facts, prompt_says, shows_waiting_prompt, waiting_prompt,
     withdraw_saved_prompt,
 };
+pub use saved_prompt::{saved_prompt_index, settle_saved_prompt};
 pub use subscribers::{append_subscriber, subscriber_count, subscribers_for, SessionSubscriber};
 const LIVE_CLIENT_EVENT_KIND: &str = "live_session_client";
 const LIVE_CLIENT_PERMISSION_EVENT_KIND: &str = "live_session_permission_route";
