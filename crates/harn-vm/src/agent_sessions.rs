@@ -62,6 +62,7 @@ pub use changed_paths::{
 pub(crate) use health::observe_event;
 mod journal;
 pub mod reclaim_hooks;
+mod saved_prompt;
 mod state;
 mod subscribers;
 #[cfg(test)]
@@ -74,6 +75,11 @@ pub(crate) use journal::{
     claim_journal_task, clear_journal, install_journal, journal_flush_lock, journal_owns_session,
     journal_sessions_for_task, pending_journal_events, pending_workspace_directories,
     record_persisted_journal_events, record_persisted_workspace_directories, with_live_journal,
+};
+pub use saved_prompt::settle_saved_prompt;
+pub(crate) use saved_prompt::{
+    adopt_saved_prompt, hold_saved_prompt, inject_opening_message, prompt_save_facts,
+    withdraw_saved_prompt,
 };
 pub use subscribers::{append_subscriber, subscriber_count, subscribers_for, SessionSubscriber};
 const LIVE_CLIENT_EVENT_KIND: &str = "live_session_client";
@@ -281,6 +287,8 @@ pub struct SessionState {
     pub(crate) canonical_store_dir: Option<crate::agent_session_journal::CanonicalStoreDir>,
     /// A reset's canonical write is in flight; mutations wait for it.
     pub(crate) reset_in_flight: bool,
+    /// The stored prompt the next agent loop opens with.
+    pub(crate) saved_prompt: Option<crate::agent_session_journal::SavedPrompt>,
     pub(crate) revoked_reminder_ids: HashSet<String>,
     pub(crate) expired_reminder_ids: HashSet<String>,
     pub(crate) health: Box<crate::agent_events::session_health::SessionHealth>,
@@ -1295,6 +1303,15 @@ pub(crate) fn inject_message_with_source(
     id: &str,
     message: VmValue,
 ) -> Result<InjectedMessage, String> {
+    inject_message_over(id, message, None)
+}
+
+/// Inject `message`, continuing the stored row of `saved` when there is one.
+fn inject_message_over(
+    id: &str,
+    message: VmValue,
+    saved: Option<crate::agent_session_journal::SavedPrompt>,
+) -> Result<InjectedMessage, String> {
     let Some(msg_dict) = message.as_dict().cloned() else {
         return Err("agent_session_inject: message must be a dict".into());
     };
@@ -1324,8 +1341,17 @@ pub(crate) fn inject_message_with_source(
             _ => crate::llm::helpers::transcript_events_from_messages(&messages),
         };
         let new_message = VmValue::dict(msg_dict);
+        let stored = saved.map(|saved| {
+            saved_prompt::continue_row(saved, &new_message, &mut messages, &mut events)
+        });
         let message_index = messages.len();
-        let transcript_event = crate::llm::helpers::transcript_event_from_message(&new_message);
+        let mut transcript_event = crate::llm::helpers::transcript_event_from_message(&new_message);
+        if let Some(saved_prompt::StoredRow::Kept {
+            source_event_id, ..
+        }) = &stored
+        {
+            transcript_event = saved_prompt::with_event_id(transcript_event, source_event_id);
+        }
         let source_event_id = transcript_event
             .as_dict()
             .and_then(|event| event.get("id"))
@@ -1344,11 +1370,16 @@ pub(crate) fn inject_message_with_source(
             })
             .unwrap_or(VmValue::Nil);
         apply_transcript_with_budget(state, VmValue::dict(next), "inject_message")?;
-        crate::agent_session_journal::enqueue_message(
-            &mut state.transcript_journal,
-            crate::llm::helpers::vm_value_to_json(&transcript_event),
-            crate::llm::helpers::vm_value_to_json(&persisted_message),
-        );
+        if let Some(stored) = &stored {
+            stored.record(&mut state.transcript_journal);
+        }
+        if !matches!(stored, Some(saved_prompt::StoredRow::Kept { .. })) {
+            crate::agent_session_journal::enqueue_message(
+                &mut state.transcript_journal,
+                crate::llm::helpers::vm_value_to_json(&transcript_event),
+                crate::llm::helpers::vm_value_to_json(&persisted_message),
+            );
+        }
         emit_identified_user_message_event(id, &persisted_message, &source_event_id);
         emit_llm_message_event(id, message_index, &persisted_message);
         Ok(InjectedMessage {
@@ -1479,6 +1510,9 @@ pub fn replace_messages_with_summary(
             next.remove("summary");
         }
         apply_transcript_with_budget(state, VmValue::dict(next), "replace_messages")?;
+        // The replaced history no longer holds the stored prompt, so the
+        // agent loop appends it again.
+        state.saved_prompt = None;
         crate::agent_session_journal::enqueue_messages_replaced(
             &mut state.transcript_journal,
             messages.to_vec(),

@@ -631,6 +631,16 @@ pub fn clear_session_hooks() {
     });
 }
 
+/// Whether a registered hook may still refuse a user prompt.
+pub(crate) fn has_user_prompt_hook() -> bool {
+    RUNTIME_HOOKS.with(|hooks| {
+        hooks
+            .borrow()
+            .iter()
+            .any(|hook| hook.event == HookEvent::UserPromptSubmit)
+    })
+}
+
 fn value_at_path<'a>(value: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
     let mut current = value;
     for segment in path.split('.') {

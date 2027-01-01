@@ -40,6 +40,7 @@ impl SessionState {
             transcript_journal: None,
             canonical_store_dir: None,
             reset_in_flight: false,
+            saved_prompt: None,
             revoked_reminder_ids: HashSet::new(),
             expired_reminder_ids: HashSet::new(),
             health: Box::default(),
@@ -61,7 +62,9 @@ impl SessionState {
     }
 
     pub(super) fn is_evictable(&self) -> bool {
-        self.transcript_journal.is_none() && Arc::strong_count(&self.retention) == 1
+        self.transcript_journal.is_none()
+            && self.saved_prompt.is_none()
+            && Arc::strong_count(&self.retention) == 1
     }
 
     pub(crate) fn replace_transcript(&mut self, transcript: VmValue) -> Result<(), String> {

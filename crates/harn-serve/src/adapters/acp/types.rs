@@ -680,6 +680,15 @@ pub struct AcpSessionPromptParams {
     /// How a prompt sent while the agent is working reaches the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery: Option<AcpPromptDelivery>,
+    /// Write the prompt to the session's history when it arrives, before its
+    /// turn is prepared. Needs a `messageId`. The sender states that its own
+    /// checks have already accepted the prompt.
+    #[serde(
+        rename = "saveOnArrival",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub save_on_arrival: bool,
     #[serde(flatten)]
     pub correlation: AcpPromptCorrelation,
     #[serde(flatten, skip_serializing_if = "BTreeMap::is_empty")]
@@ -692,6 +701,7 @@ impl AcpSessionPromptParams {
             session_id: session_id.into(),
             prompt,
             delivery: None,
+            save_on_arrival: false,
             correlation: AcpPromptCorrelation::default(),
             extra: BTreeMap::new(),
         }
@@ -703,6 +713,13 @@ impl AcpSessionPromptParams {
 
     pub fn with_delivery(mut self, delivery: AcpPromptDelivery) -> Self {
         self.delivery = Some(delivery);
+        self
+    }
+
+    /// Save the prompt under `message_id` when it arrives.
+    pub fn saved_on_arrival(mut self, message_id: impl Into<String>) -> Self {
+        self.correlation.message_id = Some(message_id.into());
+        self.save_on_arrival = true;
         self
     }
 }

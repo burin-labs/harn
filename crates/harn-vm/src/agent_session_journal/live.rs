@@ -81,18 +81,24 @@ pub(crate) async fn initialize(
         use crate::value::VmDictExt;
         preparation_options.put_str("parent_session_id", parent);
     }
+    let saved_prompt = crate::agent_sessions::adopt_saved_prompt(session_id);
+    let (saved_run, saved_turn) = saved_prompt
+        .as_ref()
+        .and_then(|saved| saved.run.clone())
+        .unzip();
     let run_id = options
         .get("run_id")
         .and_then(|value| match value {
             VmValue::String(value) if !value.trim().is_empty() => Some(value.to_string()),
             _ => None,
         })
+        .or(saved_run)
         .unwrap_or_else(|| format!("agent_run_{}", uuid::Uuid::now_v7()));
     let prepared = crate::agent_session_journal::prepare(
         session_id,
         &preparation_options,
         run_id.clone(),
-        format!("agent_loop_{}", uuid::Uuid::now_v7()),
+        saved_turn.unwrap_or_else(|| format!("agent_loop_{}", uuid::Uuid::now_v7())),
     )
     .await?;
     prepared
@@ -114,10 +120,21 @@ pub(crate) async fn initialize(
             ));
         }
     }
-    let has_canonical_history = prepared.cached_transcript.as_ref().map_or_else(
-        || !prepared.transcript.messages.is_empty(),
-        crate::agent_sessions::ClosedTranscript::has_messages,
-    );
+    // The prompt this run is about to answer is not history yet.
+    let has_canonical_history = match &saved_prompt {
+        Some(saved) => prepared.cached_transcript.as_ref().map_or_else(
+            || {
+                let source = Some(&saved.source_event_id);
+                let stored = &prepared.transcript.source_event_ids;
+                stored.iter().any(|event| event.as_ref() != source)
+            },
+            |_| saved.position > 0,
+        ),
+        None => prepared.cached_transcript.as_ref().map_or_else(
+            || !prepared.transcript.messages.is_empty(),
+            crate::agent_sessions::ClosedTranscript::has_messages,
+        ),
+    };
     let session_id = if has_canonical_history && !has_live_session {
         let seeded_session_id = crate::agent_sessions::seed_from_messages(
             Some(session_id.to_string()),

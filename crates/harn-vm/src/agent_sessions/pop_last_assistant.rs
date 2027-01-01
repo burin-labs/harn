@@ -56,7 +56,7 @@ pub fn pop_last_if_assistant(id: &str) -> Result<bool, String> {
         crate::agent_session_journal::enqueue_message_removed(
             &mut state.transcript_journal,
             source_event_id.unwrap_or_else(|| uuid::Uuid::now_v7().to_string()),
-            crate::llm::helpers::vm_value_to_json(trailing),
+            Some(crate::llm::helpers::vm_value_to_json(trailing)),
         );
         Ok(true)
     })

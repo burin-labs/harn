@@ -1128,6 +1128,7 @@ fn apply_reset(state: &mut SessionState, plan: goal::ResetPlan) -> Result<(), St
     state.completed_turn_checkpoints.clear();
     state.redo_stack.clear();
     state.text_tool_call_seq = 0;
+    state.saved_prompt = None;
     *state.health = Default::default();
     state.touch();
     Ok(())
