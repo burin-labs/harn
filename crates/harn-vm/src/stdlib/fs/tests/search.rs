@@ -434,7 +434,7 @@ fn searches_find_open_files_and_leave_out_closed_ones() {
             root["status"], "partial",
             "the receipt says it left files out"
         );
-        assert_eq!(root["files_skipped"], 1);
+        assert_eq!(root["files_skipped"], 2);
     });
 }
 

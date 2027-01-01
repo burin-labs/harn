@@ -103,6 +103,7 @@ fn run(policy: &CapabilityPolicy, cwd: &Path, script: &str, args: &[&Path]) -> S
         !errors.contains("sandbox-exec:"),
         "the profile was refused: {errors}"
     );
+    eprint!("{errors}");
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
@@ -160,6 +161,10 @@ fn a_pattern_gives_one_answer_in_harn_and_in_the_sandbox() {
         write(&file);
         write(&kept);
         assert_eq!(denied_pattern_limit(pattern), None, "{pattern:?}");
+        assert!(
+            denials(&fixture, &policy).compares_once(),
+            "{pattern:?} has no expression"
+        );
         assert_eq!(
             denials(&fixture, &policy).deny_read(&file).is_some(),
             *denied,

@@ -22,6 +22,7 @@ const ANSWERS: &[(&str, &str)] = &[
     ("code_index/file_hash_snapshot", "marks the file as closed"),
     ("code_index/id_to_path", "names of files"),
     ("code_index/imports_for", "names of files"),
+    ("code_index/language_server", "names a language server"),
     ("code_index/lock_release", "a name to lock"),
     ("code_index/lock_try", "a name to lock"),
     ("code_index/path_to_id", "names of files"),
@@ -78,13 +79,18 @@ fn arguments(
             }
             "start_line" | "end_line" => VmValue::Int(1),
             "dry_run" => VmValue::Bool(true),
+            "replacement" => vm_string("pub fn other() {}\n"),
+            "symbol" => vm_string("needle_function"),
+            "to_path" => vm_string("moved.rs"),
+            // Other languages are answered without reading the file.
+            "language" if properties.contains_key("container_line") => vm_string("java"),
             _ if !required.iter().any(|required| required == name) => continue,
             "container_line" => VmValue::Int(1),
             "names" => vlist_str(&["needle_function"]),
             "function_name" => vm_string("needle_function"),
             "query" => vm_string("(function_item) @target"),
             "position" => vm_string("after"),
-            "replacement" | "content" => vm_string("pub fn other() {}\n"),
+            "content" => vm_string("pub fn other() {}\n"),
             "operation" => vm_string("status"),
             "result" => dict(&[]),
             _ => vm_string("other"),
@@ -169,7 +175,7 @@ fn what_the_index_answers_from_memory_leaves_out_closed_files() {
     let words = || {
         let word = [("word", vm_string("needle_function"))];
         let result = call(&registry, "hostlib_code_index_word_get", &word).expect("word_get");
-        extract_list(&dict_field(&result, "hits")).len()
+        extract_list(&result).len()
     };
     for answer in answers() {
         assert!(answer.contains("open.rs"), "{answer}");

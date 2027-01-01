@@ -33,6 +33,7 @@ async fn cold_loaded_session_captures_its_next_prompt() {
         let (request_tx, request_rx) = mpsc::unbounded_channel();
         let (response_tx, mut response_rx) = mpsc::unbounded_channel();
         let mut config = AcpServerConfig::for_pipeline(pipeline.to_string_lossy().into_owned());
+        config.sandbox.requested_profile = Some(harn_vm::orchestration::SandboxProfile::Worktree);
         config.sandbox.process.read_deny_patterns = vec![harn_vm::orchestration::DeniedPattern {
             root: root.display().to_string(),
             pattern: "*.pem".to_string(),

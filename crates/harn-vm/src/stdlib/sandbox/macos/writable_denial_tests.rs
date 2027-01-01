@@ -64,6 +64,7 @@ fn run(profile: &str, workspace: &Path, script: &str) -> String {
         .current_dir(workspace)
         .output()
         .expect("run sandbox-exec");
+    eprint!("{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 

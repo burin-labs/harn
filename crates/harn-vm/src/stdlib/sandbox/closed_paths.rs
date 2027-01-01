@@ -1,7 +1,8 @@
 //! The denials of the active policy, applied to everything a walk meets.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use super::{denials::Denials, normalize_for_policy, scope_memo, FsAccess, SandboxViolation};
 
@@ -16,6 +17,9 @@ pub struct ClosedPaths {
     real_root: PathBuf,
     follow_links: bool,
     denials: Arc<Denials>,
+    /// The folder resolved last and where it really is: a walk asks for the
+    /// files of one folder after another.
+    resolved: Arc<Mutex<(PathBuf, PathBuf)>>,
 }
 
 impl ClosedPaths {
@@ -38,6 +42,7 @@ impl ClosedPaths {
             real_root,
             follow_links,
             denials: Arc::new(denials),
+            resolved: Arc::default(),
         }
     }
 
@@ -55,6 +60,9 @@ impl ClosedPaths {
     /// Keep `walker` out of closed folders and away from closed files. A
     /// walker holds one filter, so a walk with its own asks the two above.
     pub fn leave_out_of(&self, walker: &mut ignore::WalkBuilder) {
+        if self.is_empty() {
+            return;
+        }
         let closed = self.clone();
         walker.filter_entry(move |entry| {
             if entry.file_type().is_some_and(|kind| kind.is_dir()) {
@@ -69,11 +77,27 @@ impl ClosedPaths {
         self.denials.folders.is_empty() && self.denials.patterns.is_empty()
     }
 
-    fn real(&self, path: &Path) -> PathBuf {
+    fn real<'path>(&self, path: &'path Path) -> Cow<'path, Path> {
         match path.strip_prefix(&self.root) {
-            Ok(rest) if !self.follow_links => self.real_root.join(rest),
-            _ => normalize_for_policy(path),
+            Ok(_) if !self.follow_links && self.root == self.real_root => Cow::Borrowed(path),
+            Ok(rest) if !self.follow_links => Cow::Owned(self.real_root.join(rest)),
+            _ => Cow::Owned(self.resolve(path)),
         }
+    }
+
+    /// [`normalize_for_policy`], with one lookup for the files of a folder.
+    fn resolve(&self, path: &Path) -> PathBuf {
+        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+            return normalize_for_policy(path);
+        };
+        if path.is_symlink() {
+            return normalize_for_policy(path);
+        }
+        let mut last = self.resolved.lock().unwrap_or_else(PoisonError::into_inner);
+        if last.0 != folder {
+            *last = (folder.to_path_buf(), normalize_for_policy(folder));
+        }
+        last.1.join(name)
     }
 }
 

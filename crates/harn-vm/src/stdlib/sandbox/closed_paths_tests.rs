@@ -96,3 +96,25 @@ fn the_built_in_read_file_opens_open_files_only() {
         }
     });
 }
+
+/// Files of one folder share a lookup, which must not hide where a link leads.
+#[cfg(unix)]
+#[test]
+fn a_walk_that_follows_links_checks_where_they_lead() {
+    use std::os::unix::fs::symlink;
+    in_partly_closed_folder("text", |root| {
+        symlink(root.join("denied/file.txt"), root.join("keys/link.txt")).expect("link");
+        symlink(root.join("denied"), root.join("keys/linked")).expect("link");
+        symlink(root.join("open.txt"), root.join("keys/link.ok")).expect("link");
+        let closed = ClosedPaths::below(root, true);
+        for (file, is_closed) in [
+            ("keys/open.txt", false),
+            ("keys/link.txt", true),
+            ("keys/link.ok", false),
+            ("keys/linked/file.txt", true),
+            ("keys/open.txt", false),
+        ] {
+            assert_eq!(closed.contains(&root.join(file)), is_closed, "{file}");
+        }
+    });
+}

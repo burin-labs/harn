@@ -9,6 +9,8 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use regex::bytes::{Regex, RegexBuilder};
+
 use super::{normalize_for_policy, paths::path_is_within, process_sandbox_read_deny_roots};
 use crate::orchestration::CapabilityPolicy;
 
@@ -206,6 +208,29 @@ impl ScopedPattern {
     }
 }
 
+/// One expression for all `patterns`, so a path that none of them closes costs
+/// one comparison. It may match too much, never too little: a match is asked of
+/// each pattern again. `None` when a pattern has no expression.
+fn any_pattern(patterns: &[ScopedPattern]) -> Option<Regex> {
+    let one = |denied: &ScopedPattern| {
+        let source = harn_glob::name_regex(&denied.wanted)?;
+        let body = source.strip_prefix("(?-u)^")?.strip_suffix('$')?;
+        let literal = regex::escape(&denied.wanted);
+        let root = regex::escape(&denied.wanted_root);
+        Some(format!("(?u:{root}[/\\\\])?(?:{body}|(?u:{literal}))"))
+    };
+    let all: Vec<_> = patterns.iter().map(one).collect::<Option<_>>()?;
+    RegexBuilder::new(&format!("(?-u)^(?:{})$", all.join("|")))
+        .dot_matches_new_line(true)
+        .build()
+        .ok()
+}
+
+/// Every spelling of `path`, as [`comparable`] names.
+fn comparable_names(path: &Path) -> Vec<String> {
+    spellings(&comparable(&path.to_string_lossy()))
+}
+
 /// A path as the patterns see it.
 struct Asked {
     names: Vec<String>,
@@ -217,6 +242,8 @@ struct Asked {
 pub(crate) struct Denials {
     pub(super) folders: Vec<ClosedFolder>,
     pub(super) patterns: Vec<ScopedPattern>,
+    /// [`any_pattern`] of `patterns`.
+    any: Option<Regex>,
     /// Where a relative pattern also matches the whole path, so a file moved
     /// out of the project stays denied. Nothing outside is affected: a rule for
     /// `*.pem` must not take the system's certificates from every command.
@@ -252,13 +279,15 @@ impl Denials {
                 except,
             }
         });
-        let patterns = process
+        let patterns: Vec<_> = process
             .read_deny_patterns
             .iter()
-            .map(|denied| ScopedPattern::new(normalize(&denied.root), &denied.pattern));
+            .map(|denied| ScopedPattern::new(normalize(&denied.root), &denied.pattern))
+            .collect();
         Self {
             folders: whole.chain(folders).collect(),
-            patterns: patterns.collect(),
+            any: any_pattern(&patterns),
+            patterns,
             reach: workspaces.iter().chain(writable).cloned().collect(),
         }
     }
@@ -266,6 +295,11 @@ impl Denials {
     /// The rule that closes `path` for reading, as a person would name it.
     pub(crate) fn deny_read(&self, path: &Path) -> Option<String> {
         self.rule(path, |folder| &folder.except)
+    }
+
+    #[cfg(test)]
+    pub(super) fn compares_once(&self) -> bool {
+        self.any.is_some()
     }
 
     /// Drop closed folders that hold nothing below `root`, a folder that may
@@ -304,16 +338,20 @@ impl Denials {
         if self.patterns.is_empty() {
             return None;
         }
-        let asked = self.asked(path);
+        let names = comparable_names(path);
+        if let Some(any) = &self.any {
+            if !names.iter().any(|name| any.is_match(name.as_bytes())) {
+                return None;
+            }
+        }
+        let asked = self.asked(path, names);
         let denied = (self.patterns.iter()).find(|denied| asked.matches(denied, &denied.wanted))?;
         Some(denied.pattern.clone())
     }
 
-    fn asked(&self, path: &Path) -> Asked {
+    fn asked(&self, path: &Path, names: Vec<String>) -> Asked {
         Asked {
-            names: (spellings(&path.to_string_lossy()).iter())
-                .map(|name| comparable(name))
-                .collect(),
+            names,
             in_reach: self.reach.iter().any(|root| is_within(path, root)),
         }
     }
@@ -328,7 +366,7 @@ impl Denials {
         if found.is_some() || self.patterns.is_empty() || !path.is_dir() || path.is_symlink() {
             return found;
         }
-        let asked = self.asked(path);
+        let asked = self.asked(path, comparable_names(path));
         let named = self.patterns.iter().find(|denied| {
             above(&denied.root)
                 || named_folders(&denied.wanted)
