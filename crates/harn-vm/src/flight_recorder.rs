@@ -1,5 +1,6 @@
 //! Native persistence of interpreter flight recordings.
 
+use crate::observability::execution_scope::EXECUTION_ID_PREFIX;
 pub use crate::vm::flight_recorder::*;
 use std::path::{Path, PathBuf};
 
@@ -155,7 +156,12 @@ pub fn persist_recording_with_context(
         crate::atomic_io::atomic_write(path, &bytes)
             .map_err(|error| format!("failed to persist flight recording: {error}"))?;
         crate::bounded_files::retain_newest_files(parent, path, retain_files, |candidate| {
-            candidate.extension().and_then(|ext| ext.to_str()) == Some("json")
+            candidate
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name.starts_with(EXECUTION_ID_PREFIX) && name.ends_with(".json")
+                })
         })
     };
     if retain_files == usize::MAX {
@@ -215,7 +221,10 @@ mod tests {
     fn persistence_prunes_old_files_but_keeps_the_file_just_written() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("keep-me.txt"), "unrelated").unwrap();
-        for id in ["one", "two", "three"] {
+        for name in ["package.json", "broken.json"] {
+            std::fs::write(dir.path().join(name), "{").unwrap();
+        }
+        for id in ["hxe-one", "hxe-two", "hxe-three"] {
             let recording = FlightRecording {
                 schema_version: FLIGHT_RECORDING_SCHEMA_VERSION,
                 execution_id: id.to_string(),
@@ -243,13 +252,14 @@ mod tests {
         assert_eq!(
             files
                 .iter()
-                .filter(
-                    |entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("json")
-                )
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with("hxe-"))
                 .count(),
             2
         );
         assert!(dir.path().join("keep-me.txt").is_file());
-        assert!(dir.path().join("three.json").is_file());
+        assert!(dir.path().join("hxe-three.json").is_file());
+        for name in ["package.json", "broken.json"] {
+            assert!(dir.path().join(name).is_file(), "{name}");
+        }
     }
 }

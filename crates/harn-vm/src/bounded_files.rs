@@ -31,7 +31,7 @@ pub(crate) fn retain_newest_files(
     retain_files: usize,
     matches: impl Fn(&Path) -> bool,
 ) -> Result<(), String> {
-    if retain_files == usize::MAX {
+    if retain_files == usize::MAX || crate::runtime_paths::linked_state_folder(parent).is_some() {
         return Ok(());
     }
     let mut files = std::fs::read_dir(parent)
@@ -69,6 +69,34 @@ pub(crate) fn retain_newest_files(
 mod tests {
     use super::*;
     use std::sync::{Arc, Barrier};
+
+    #[cfg(unix)]
+    #[test]
+    fn records_behind_a_link_are_not_pruned() {
+        for linked in [".harn-runs", ".harn-runs/flight-recordings"] {
+            let dir = tempfile::tempdir().unwrap();
+            let (project, other) = (dir.path().join("project"), dir.path().join("other"));
+            let link = project.join(linked);
+            std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+            let parent = project.join(".harn-runs/flight-recordings");
+            std::os::unix::fs::symlink(&other, &link).unwrap();
+            let target = if link == parent {
+                other.clone()
+            } else {
+                other.join("flight-recordings")
+            };
+            std::fs::create_dir_all(&target).unwrap();
+            for index in 0..3 {
+                std::fs::write(target.join(format!("hxe-{index}.json")), "{}").unwrap();
+            }
+            let inside = std::fs::canonicalize(dir.path()).unwrap();
+            assert!(std::fs::canonicalize(&parent).unwrap().starts_with(inside));
+
+            retain_newest_files(&parent, &parent.join("hxe-2.json"), 1, |_| true).unwrap();
+
+            assert_eq!(std::fs::read_dir(&target).unwrap().count(), 3, "{linked}");
+        }
+    }
 
     #[test]
     fn concurrent_write_and_prune_transactions_keep_the_exact_bound() {

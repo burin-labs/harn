@@ -580,7 +580,9 @@ impl EncodedSnapshot {
         #[cfg(test)]
         super::persistence_tests::after_replace(workspace_root);
         // A superseded JSON snapshot is hundreds of megabytes nothing reads.
-        let _ = std::fs::remove_file(parent.join(LEGACY_JSON_SNAPSHOT));
+        if harn_vm::runtime_paths::linked_state_folder(parent).is_none() {
+            let _ = std::fs::remove_file(parent.join(LEGACY_JSON_SNAPSHOT));
+        }
         Ok(())
     }
 }

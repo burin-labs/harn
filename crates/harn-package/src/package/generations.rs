@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::{
-    materialized_hash_matches, validate_package_alias, verify_and_record_content_hash, LockFile,
+    kept_legacy_packages_notice, materialized_hash_matches, refuse_linked_package_state,
+    remove_legacy_packages, validate_package_alias, verify_and_record_content_hash, LockFile,
     ManifestContext, PackageError,
 };
 
@@ -50,6 +51,7 @@ pub(crate) fn publish_package_generation_locked<F>(
 where
     F: FnOnce(&Path) -> Result<usize, PackageError>,
 {
+    refuse_linked_package_state(ctx)?;
     let generations_dir = package_generations_dir(&ctx.dir);
     fs::create_dir_all(&generations_dir)
         .map_err(|error| format!("failed to create {}: {error}", generations_dir.display()))?;
@@ -356,10 +358,12 @@ fn publish_pointer_and_collect(
     harn_vm::atomic_io::atomic_write(&pointer_path, pointer_bytes.as_bytes())
         .map_err(|error| format!("failed to write {}: {error}", pointer_path.display()))?;
 
-    if let Err(error) = remove_legacy_packages_dir(ctx) {
-        eprintln!(
+    match remove_legacy_packages(ctx) {
+        Ok(None) => {}
+        Ok(Some(folder)) => eprintln!("note: {}", kept_legacy_packages_notice(&folder)),
+        Err(error) => eprintln!(
             "warning: published package generation but could not remove legacy state: {error}"
-        );
+        ),
     }
     if let Err(error) = collect_old_generations(ctx, generation) {
         eprintln!(
@@ -367,24 +371,6 @@ fn publish_pointer_and_collect(
         );
     }
     Ok(())
-}
-
-fn remove_legacy_packages_dir(ctx: &ManifestContext) -> Result<(), PackageError> {
-    let path = ctx
-        .dir
-        .join(harn_modules::package_snapshot::PACKAGE_STATE_DIR)
-        .join(harn_modules::package_snapshot::LEGACY_PACKAGES_DIR);
-    match fs::symlink_metadata(&path) {
-        Ok(metadata) if metadata.file_type().is_symlink() || metadata.is_file() => {
-            fs::remove_file(&path)
-                .map_err(|error| format!("failed to remove {}: {error}", path.display()).into())
-        }
-        Ok(metadata) if metadata.is_dir() => fs::remove_dir_all(&path)
-            .map_err(|error| format!("failed to remove {}: {error}", path.display()).into()),
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("failed to stat {}: {error}", path.display()).into()),
-    }
 }
 
 fn collect_old_generations(ctx: &ManifestContext, current: &str) -> Result<(), PackageError> {

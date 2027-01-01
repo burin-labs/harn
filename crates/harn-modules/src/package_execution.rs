@@ -10,13 +10,11 @@ use crate::package_snapshot::{package_lock_digest, PackageSnapshot};
 
 mod content_hash;
 pub use content_hash::{
-    compute_archive_content_hash, compute_package_content_hash, is_canonical_package_content_hash,
-    is_package_cache_metadata_name, normalized_package_relative_path, verify_package_content_hash,
-    CANONICAL_CONTENT_HASH_PREFIX,
+    compute_archive_content_hash, compute_package_content_hash, excluded_package_name,
+    is_canonical_package_content_hash, is_package_cache_metadata_name,
+    normalized_package_relative_path, verify_package_content_hash, CANONICAL_CONTENT_HASH_PREFIX,
 };
-use content_hash::{
-    compute_package_content_hash_capturing, excluded_package_name, validate_content_hash,
-};
+use content_hash::{compute_package_content_hash_capturing, validate_content_hash};
 
 pub const CONTENT_HASH_FILE: &str = ".harn-content-hash";
 pub const CACHE_METADATA_FILE: &str = ".harn-package-cache.toml";
