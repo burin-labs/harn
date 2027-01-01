@@ -28,7 +28,8 @@ pub(crate) struct SavedPrompt {
     /// from an earlier process keeps the identity of the run it belonged to.
     pub run: Option<(String, String)>,
     pub state_dir: CanonicalStoreDir,
-    /// Messages the live transcript held ahead of this prompt.
+    /// Messages the live transcript held ahead of this prompt, set when the
+    /// session takes it.
     pub position: usize,
     /// Transcript events the live transcript held ahead of it.
     pub event_position: usize,
@@ -96,7 +97,6 @@ pub async fn save_prompt_on_arrival(
     if let Some(meta) = &existing {
         match find_waiting(&store, session_id, message_id, meta).await? {
             Waiting::Newest(saved) => {
-                let loaded = usize::from(facts.newest_message_id.as_deref() == Some(message_id));
                 crate::agent_sessions::hold_saved_prompt(
                     session_id,
                     SavedPrompt {
@@ -106,8 +106,8 @@ pub async fn save_prompt_on_arrival(
                         message: saved.message,
                         run: None,
                         state_dir,
-                        position: facts.messages - loaded,
-                        event_position: facts.events,
+                        position: 0,
+                        event_position: 0,
                     },
                     None,
                 );
@@ -162,8 +162,8 @@ pub async fn save_prompt_on_arrival(
             message,
             run: Some((config.run_id, config.turn_id)),
             state_dir,
-            position: facts.messages,
-            event_position: facts.events,
+            position: 0,
+            event_position: 0,
         },
         Some(&meta),
     );

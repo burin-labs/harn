@@ -10,8 +10,6 @@ pub(crate) struct PromptSaveFacts {
     /// The store that holds this session's history, once anything was written.
     pub known_store: Option<CanonicalStoreDir>,
     pub messages: usize,
-    pub events: usize,
-    pub newest_message_id: Option<String>,
     pub parent_id: Option<String>,
 }
 
@@ -28,23 +26,19 @@ pub(crate) fn prompt_save_facts(id: &str) -> Option<PromptSaveFacts> {
         {
             return None;
         }
-        let messages = list_of(state, "messages").unwrap_or_default();
-        let events = list_of(state, "events");
         Some(PromptSaveFacts {
             known_store: state.canonical_store_dir.clone(),
-            messages: messages.len(),
-            events: events.map_or(messages.len(), |events| events.len()),
-            newest_message_id: messages.last().and_then(message_id_of),
+            messages: list_of(state, "messages").map_or(0, |messages| messages.len()),
             parent_id: state.parent_id.clone(),
         })
     })
 }
 
-/// Remember a stored prompt for the next agent loop. `written` is the store's
-/// state after this process appended it.
+/// Remember a stored prompt, the newest message of its session, for the next
+/// agent loop. `written` is the store's state after this process appended it.
 pub(crate) fn hold_saved_prompt(
     id: &str,
-    saved: SavedPrompt,
+    mut saved: SavedPrompt,
     written: Option<&harn_session_store::SessionMeta>,
 ) {
     SESSIONS.with(|sessions| {
@@ -52,6 +46,15 @@ pub(crate) fn hold_saved_prompt(
             if let (Some(checkpoint), Some(meta)) = (&mut state.continuation_checkpoint, written) {
                 *checkpoint = meta.into();
             }
+            let messages = list_of(state, "messages").map_or(0, |messages| messages.len());
+            let events = list_of(state, "events");
+            // A history reloaded from the store already ends with the prompt.
+            let loaded = events
+                .as_ref()
+                .and_then(|events| event_index(events, &saved.source_event_id));
+            saved.position = messages - usize::from(loaded.is_some());
+            saved.event_position =
+                loaded.unwrap_or_else(|| events.map_or(messages, |events| events.len()));
             state.canonical_store_dir = Some(saved.state_dir.clone());
             state.saved_prompt = Some(saved);
         }
@@ -86,7 +89,7 @@ pub(crate) fn inject_opening_message(id: &str, message: VmValue) -> Result<(), S
         journal.begin_at(saved.event_id);
         state.saved_prompt.take()
     });
-    super::inject_message_over(id, message, saved).map(|_| ())
+    super::inject::inject_message_over(id, message, saved).map(|_| ())
 }
 
 /// Close out a prompt whose turn ended before any agent loop opened with it.
@@ -97,7 +100,7 @@ pub fn settle_saved_prompt(id: &str) -> Result<(), String> {
         return Ok(());
     };
     let message = crate::stdlib::json_to_vm_value(&saved.message);
-    super::inject_message_over(id, message, Some(saved)).map(|_| ())
+    super::inject::inject_message_over(id, message, Some(saved)).map(|_| ())
 }
 
 /// Take a refused prompt back out of the session's history.
@@ -137,17 +140,9 @@ pub(super) fn continue_row(
     events: &mut Vec<VmValue>,
 ) -> StoredRow {
     let source_event_id = saved.source_event_id;
-    let mut event_index = saved.event_position;
-    let row = events
-        .iter()
-        .position(|event| text_field(event, "id").as_ref() == Some(&source_event_id));
-    let copy = messages
-        .iter()
-        .rposition(|message| message_id_of(message).as_ref() == Some(&saved.message_id));
-    if let (Some(row), Some(copy)) = (row, copy) {
-        events.remove(row);
-        messages.remove(copy);
-        event_index = row;
+    if let Some(copy) = event_index(events, &source_event_id) {
+        events.remove(copy);
+        messages.remove(saved.position);
     }
     let unchanged = vm_value_to_json(message) == saved.message;
     let followed = messages.len() != saved.position;
@@ -173,7 +168,7 @@ pub(super) fn continue_row(
         source_event_id,
         replaced: false,
         message_index: saved.position.min(messages.len()),
-        event_index: event_index.min(events.len()),
+        event_index: saved.event_position.min(events.len()),
     }
 }
 
@@ -188,6 +183,12 @@ fn list_of(state: &SessionState, key: &str) -> Option<Vec<VmValue>> {
         VmValue::List(items) => Some(items.iter().cloned().collect()),
         _ => None,
     }
+}
+
+fn event_index(events: &[VmValue], id: &str) -> Option<usize> {
+    events
+        .iter()
+        .position(|event| text_field(event, "id").as_deref() == Some(id))
 }
 
 fn message_id_of(message: &VmValue) -> Option<String> {
