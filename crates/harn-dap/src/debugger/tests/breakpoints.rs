@@ -3,21 +3,26 @@ use super::*;
 #[test]
 fn test_set_breakpoints() {
     let mut dbg = Debugger::new();
+    let (_dir, file) = write_temp_program(
+        "set_breakpoints.harn",
+        "pipeline test(harness: Harness, task: unknown) {\n  const x = 1\n  harness.stdio.log(x)\n}\n",
+    );
     let responses = dbg.handle_message(make_request(
         1,
         "setBreakpoints",
         Some(json!({
-            "source": {"path": "test.harn"},
-            "breakpoints": [{"line": 5}, {"line": 10}]
+            "source": {"path": file.to_string_lossy()},
+            "breakpoints": [{"line": 2}, {"line": 10}]
         })),
     ));
     assert_eq!(responses.len(), 1);
     let body = responses[0].body.as_ref().unwrap();
     let bps = body["breakpoints"].as_array().unwrap();
     assert_eq!(bps.len(), 2);
-    assert_eq!(bps[0]["line"], 5);
+    assert_eq!(bps[0]["line"], 2);
     assert_eq!(bps[1]["line"], 10);
     assert_eq!(bps[0]["verified"], true);
+    assert_eq!(bps[1]["verified"], false);
 }
 
 #[test]
@@ -207,7 +212,8 @@ fn test_set_function_breakpoints_stores_list_and_echoes_response() {
     let body = responses[0].body.as_ref().unwrap();
     let verified = body["breakpoints"].as_array().unwrap();
     assert_eq!(verified.len(), 3);
-    assert_eq!(verified[0]["verified"], true);
+    // No program is loaded, so none of them is known to exist.
+    assert_eq!(verified[0]["verified"], false);
 }
 
 #[test]

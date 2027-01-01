@@ -111,6 +111,13 @@ pub struct Debugger {
     /// the full list here; it's mirrored onto the VM on each launch /
     /// edit so `Vm::function_breakpoints` stays in lockstep.
     pub(crate) function_breakpoints: Vec<crate::protocol::FunctionBreakpoint>,
+    /// Every function of the launched program file, once it is loaded.
+    pub(crate) program_functions: Option<BTreeSet<String>>,
+    /// The launch asked to stop at the start, and that stop is still to come.
+    pub(crate) stop_on_entry: bool,
+    /// The function the program starts in, when it is a `fn main` program. The
+    /// declarations before the call are not where a person expects to start.
+    pub(crate) entry_function: Option<String>,
     /// Function names declared with `@step` in the launched source.
     pub(crate) step_functions: BTreeSet<String>,
     /// Temporary function names used by "step over to next @step".
@@ -214,6 +221,9 @@ impl Debugger {
             bp_conditions: Vec::new(),
             bp_hit_counts: BTreeMap::new(),
             function_breakpoints: Vec::new(),
+            program_functions: None,
+            stop_on_entry: false,
+            entry_function: None,
             step_functions: BTreeSet::new(),
             pending_step_boundary_functions: BTreeSet::new(),
             armed_breakpoints: BTreeMap::new(),

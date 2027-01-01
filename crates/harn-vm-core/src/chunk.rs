@@ -198,6 +198,32 @@ pub struct Chunk {
 pub type ChunkRef = Arc<Chunk>;
 pub type CompiledFunctionRef = Arc<CompiledFunction>;
 
+impl Chunk {
+    /// Record the file this chunk and every function in it came from.
+    pub fn bind_source_file(&mut self, source_file: &str) {
+        self.source_file = Some(source_file.to_string());
+        for function in &mut self.functions {
+            let function = Arc::make_mut(function);
+            Arc::make_mut(&mut function.chunk).bind_source_file(source_file);
+        }
+    }
+
+    /// Every source line that has an instruction, in this chunk or in a
+    /// function in it. A breakpoint on another line is never reached.
+    pub fn executable_lines(&self) -> std::collections::BTreeSet<u32> {
+        let mut lines: std::collections::BTreeSet<u32> = self
+            .lines
+            .iter()
+            .copied()
+            .filter(|line| *line > 0)
+            .collect();
+        for function in &self.functions {
+            lines.extend(function.chunk.executable_lines());
+        }
+        lines
+    }
+}
+
 impl Clone for Chunk {
     fn clone(&self) -> Self {
         Self {

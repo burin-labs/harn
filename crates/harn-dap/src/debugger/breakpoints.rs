@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
 
@@ -27,6 +27,7 @@ impl Debugger {
             self.breakpoints.clear();
         }
 
+        let runnable = self.runnable_lines(request_path.as_deref());
         if let Some(args) = &msg.arguments {
             if let Some(bps) = args.get("breakpoints").and_then(|b| b.as_array()) {
                 for bp in bps {
@@ -53,9 +54,16 @@ impl Debugger {
                             .and_then(|t| t.as_array())
                             .map(|arr| arr.iter().filter_map(|v| v.as_i64()).collect::<Vec<_>>())
                             .filter(|v: &Vec<i64>| !v.is_empty());
+                        let message = match &runnable {
+                            Ok(lines) => (!u32::try_from(line)
+                                .is_ok_and(|line| lines.contains(&line)))
+                            .then(|| "No code runs on this line.".to_string()),
+                            Err(reason) => Some(reason.clone()),
+                        };
                         self.breakpoints.push(Breakpoint {
                             id,
-                            verified: true,
+                            verified: message.is_none(),
+                            message,
                             line,
                             source: request_path.clone().map(|p| Source {
                                 name: None,
@@ -115,8 +123,8 @@ impl Debugger {
 
     /// Replace the full function-breakpoint list. The DAP spec sends
     /// the complete set on every edit, so we drop the existing list
-    /// wholesale, allocate fresh ids, mirror onto the VM, and echo back
-    /// verified=true per registered name.
+    /// wholesale, allocate fresh ids, mirror onto the VM, and answer
+    /// verified=true for each function the program has.
     pub(crate) fn handle_set_function_breakpoints(&mut self, msg: &DapMessage) -> Vec<DapResponse> {
         self.function_breakpoints.clear();
         if let Some(args) = &msg.arguments {
@@ -157,13 +165,7 @@ impl Debugger {
         let verified: Vec<_> = self
             .function_breakpoints
             .iter()
-            .map(|fb| {
-                json!({
-                    "id": fb.id,
-                    "verified": true,
-                    "line": 0,
-                })
-            })
+            .map(|fb| self.function_breakpoint_status(fb))
             .collect();
         vec![DapResponse::success(
             seq,
@@ -171,6 +173,55 @@ impl Debugger {
             "setFunctionBreakpoints",
             Some(json!({ "breakpoints": verified })),
         )]
+    }
+
+    /// The lines of a file a program can stop on. Without a path the request
+    /// means the launched program.
+    fn runnable_lines(&self, path: Option<&str>) -> Result<BTreeSet<u32>, String> {
+        let source = match path {
+            Some(path) => std::fs::read_to_string(path)
+                .map_err(|error| format!("Cannot read {path}: {error}"))?,
+            None => self
+                .source_content
+                .clone()
+                .ok_or("No program is loaded yet.")?,
+        };
+        harn_vm::compile_source(&source)
+            .map(|chunk| chunk.executable_lines())
+            .map_err(|error| format!("The file does not compile: {error}"))
+    }
+
+    fn function_breakpoint_status(&self, breakpoint: &FunctionBreakpoint) -> serde_json::Value {
+        let message = match &self.program_functions {
+            None => "Checked when the program is loaded.",
+            Some(names) if names.contains(&breakpoint.name) => {
+                return json!({ "id": breakpoint.id, "verified": true, "line": 0 });
+            }
+            Some(_) => {
+                "The program file has no such function. An imported file may, and then it stops there."
+            }
+        };
+        json!({ "id": breakpoint.id, "verified": false, "message": message, "line": 0 })
+    }
+
+    /// Tell the client which function breakpoints a freshly loaded program has.
+    pub(crate) fn report_function_breakpoints(&mut self) -> Vec<DapResponse> {
+        let statuses: Vec<_> = self
+            .function_breakpoints
+            .iter()
+            .map(|breakpoint| self.function_breakpoint_status(breakpoint))
+            .collect();
+        statuses
+            .into_iter()
+            .map(|breakpoint| {
+                let seq = self.next_seq();
+                DapResponse::event(
+                    seq,
+                    "breakpoint",
+                    Some(json!({ "reason": "changed", "breakpoint": breakpoint })),
+                )
+            })
+            .collect()
     }
 
     pub(crate) fn handle_set_exception_breakpoints(
@@ -281,6 +332,9 @@ impl Debugger {
             if !names.iter().any(|existing| existing == name) {
                 names.push(name.clone());
             }
+        }
+        if self.stop_on_entry {
+            names.extend(self.entry_function.clone());
         }
         names
     }

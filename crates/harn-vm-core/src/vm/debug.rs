@@ -26,6 +26,21 @@ pub struct DebugState {
 
 pub(super) type DebugHook = dyn FnMut(&DebugState) -> DebugAction + Send;
 
+/// Whether the path a file runs under and the one a caller named mean the same
+/// file. An import gives its file a path such as `/abs/./helper.harn`, callers
+/// may send a relative or differently prefixed one, so foo.harn matches
+/// /abs/path/foo.harn and vice versa, and either may go through a link.
+fn is_same_source(running: &str, named: &str) -> bool {
+    use crate::workspace_path::normalize_lexical;
+    let (plain, other) = (normalize_lexical(running), normalize_lexical(named));
+    plain.ends_with(&other)
+        || other.ends_with(&plain)
+        || matches!(
+            (std::fs::canonicalize(running), std::fs::canonicalize(named)),
+            (Ok(running), Ok(named)) if running == named
+        )
+}
+
 impl Vm {
     /// Replace breakpoints for a single source file. Pass an empty string
     /// (or call `set_breakpoints` for the wildcard equivalent) to install
@@ -86,25 +101,16 @@ impl Vm {
                 return true;
             }
         }
-        if let Some(file) = self.current_source_file() {
-            if let Some(set) = self.breakpoints.get(file) {
-                if set.contains(&line) {
-                    return true;
-                }
-            }
-            // Some callers send a relative or differently-prefixed path
-            // than the chunk records; fall back to suffix comparison so
-            // foo.harn matches /abs/path/foo.harn and vice-versa.
-            for (key, set) in &self.breakpoints {
-                if key.is_empty() {
-                    continue;
-                }
-                if (file.ends_with(key.as_str()) || key.ends_with(file)) && set.contains(&line) {
-                    return true;
-                }
-            }
+        if !self.breakpoints.values().any(|set| set.contains(&line)) {
+            return false;
         }
-        false
+        let Some(file) = self.current_source_file() else {
+            return false;
+        };
+        self.breakpoints
+            .iter()
+            .filter(|(key, set)| !key.is_empty() && set.contains(&line))
+            .any(|(key, _)| is_same_source(file, key))
     }
 
     /// Enable step mode (stop at the next source line regardless of
@@ -154,7 +160,10 @@ impl Vm {
 
     /// Get the current debug state (variables, line, etc.).
     pub fn debug_state(&self) -> DebugState {
-        let line = self.current_line();
+        self.debug_state_at(self.current_line())
+    }
+
+    fn debug_state_at(&self, line: usize) -> DebugState {
         let variables = self.visible_variables();
         let frame_name = if self.frames.len() > 1 {
             format!("frame_{}", self.frames.len() - 1)
@@ -301,7 +310,11 @@ impl Vm {
     pub fn debug_stack_frames_with_sources(&self) -> Vec<(String, usize, Option<String>)> {
         let mut frames = Vec::new();
         for (i, frame) in self.frames.iter().enumerate() {
-            let line = if frame.ip > 0 && frame.ip - 1 < frame.chunk.lines.len() {
+            // A stopped program is about to run the innermost frame's next
+            // instruction. An outer frame is still in the call before its `ip`.
+            let line = if self.stopped && i + 1 == self.frames.len() {
+                self.upcoming_line()
+            } else if frame.ip > 0 && frame.ip - 1 < frame.chunk.lines.len() {
                 frame.chunk.lines[frame.ip - 1] as usize
             } else {
                 0
@@ -404,11 +417,22 @@ impl Vm {
         }
         let current_line = self.upcoming_line();
         let line_changed = current_line != self.last_line && current_line > 0;
+        let (last_depth, last_ip) = self.last_step;
+        let (depth, ip) = (
+            self.frames.len(),
+            self.frames.last().map_or(0, |frame| frame.ip),
+        );
+        if current_line > 0 {
+            self.last_step = (depth, ip);
+        }
 
         if line_changed {
+            // Back from a call, in the middle of the line that made it. The
+            // line already had its breakpoint stop when it began.
+            let resumed = depth < last_depth && self.current_line() == current_line;
             self.last_line = current_line;
 
-            let state = self.debug_state();
+            let state = self.debug_state_at(current_line);
             if let Some(hook) = &self.debug_hook {
                 let mut hook = hook.lock();
                 if matches!((*hook)(&state), DebugAction::Stop) {
@@ -417,7 +441,7 @@ impl Vm {
                 }
             }
 
-            if self.breakpoint_matches(current_line) {
+            if !resumed && self.breakpoint_matches(current_line) {
                 self.stopped = true;
                 return Ok(Some((VmValue::Nil, true)));
             }
@@ -441,6 +465,13 @@ impl Vm {
                 self.stopped = true;
                 return Ok(Some((VmValue::Nil, true)));
             }
+        } else if current_line > 0
+            && (depth > last_depth || (depth == last_depth && ip < last_ip))
+            && self.breakpoint_matches(current_line)
+        {
+            // Another call, or another round of a loop, written on one line.
+            self.stopped = true;
+            return Ok(Some((VmValue::Nil, true)));
         }
 
         self.stopped = false;
@@ -617,6 +648,7 @@ impl Vm {
         let saved_iter_depth = self.iterators.len();
         let saved_scope_depth = self.env.scope_depth();
         let saved_last_line = self.last_line;
+        let saved_last_step = self.last_step;
         let saved_step_mode = self.step_mode;
         let saved_step_frame_depth = self.step_frame_depth;
         let saved_stopped = self.stopped;
@@ -691,6 +723,7 @@ impl Vm {
         self.iterators.truncate(saved_iter_depth);
         self.env.truncate_scopes(saved_scope_depth);
         self.last_line = saved_last_line;
+        self.last_step = saved_last_step;
         self.step_mode = saved_step_mode;
         self.step_frame_depth = saved_step_frame_depth;
         self.stopped = saved_stopped;
