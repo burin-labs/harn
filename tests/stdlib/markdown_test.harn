@@ -67,12 +67,12 @@ pipeline test_reading_level_measures_english_prose_and_document_extraction_share
   const simple = reading_level("One cat sat.")!
   assert_eq(simple.words, 3)
   assert_eq(simple.sentences, 1)
-  assert_approx(simple.grade, -2.62, 0.000000001)
-  assert_approx(simple.ease, 119.19, 0.000000001)
+  assert_approx(simple.grade, -2.62, 1e-9)
+  assert_approx(simple.ease, 119.19, 1e-9)
   const syllables = reading_level("# Read\n\nA banana.")!
   assert_eq(syllables.words, 3)
   assert_eq(syllables.sentences, 2)
-  assert_approx(syllables.syllables_per_word, 5.0 / 3.0, 0.000000001)
+  assert_approx(syllables.syllables_per_word, 5.0 / 3.0, 1e-9)
   assert_eq(reading_level("```js\nconst code = 42\n```"), nil)
   assert_eq(reading_level("# 中文"), nil)
   assert_eq(
