@@ -755,6 +755,7 @@ pipeline test_git_stash_reads_and_lookalikes_are_allowed(harness: Harness, task:
 
 const SCRIPT_CASE_BUILTINS: fn(string) -> list<string> = { _program ->
   [
+    "branch",
     "checkout",
     "commit",
     "config",
@@ -871,5 +872,100 @@ pipeline test_scripts_and_variable_paths_do_not_hide_a_stash_write(
   ] {
     const allowed = parsed_verdict(harness.ast, command)
     assert(allowed.allow, command + " does not write the stash list: " + allowed.reason)
+  }
+}
+
+/** Commands agents really sent, shortened, that the guard refused although none names a stash. */
+@test
+pipeline test_directories_readers_and_heredoc_lookalikes_do_not_refuse_git_commands(
+  harness: Harness,
+  task: unknown,
+) {
+  for command in [
+    // A directory held in a variable, then a restore and a write beside it.
+    "S=/tmp/s; R=/w; cd $R && git checkout HEAD -- a.swift b.swift && cat > $S/plan.txt <<'EOF'\npub fn short_id(\nEOF\npython3 -I $S/cut.py $R | awk '{n+=$1} END {print n}'; git status",
+    "cd \"$R/src\" && git diff --stat",
+    "pushd ~/w/$NAME; git status",
+    // `xargs` hands the file names to a program that only reads.
+    "cd /w; git diff HEAD --name-only | xargs wc -l | sort -n | head -30; for f in a b; do cat $P/$f; done",
+    "cd /w; git diff --name-only | xargs grep stash",
+    "cd /w; git branch | while read b; do f=$(git diff --name-only main...$b | xargs -n1 basename); done",
+    // Body lines that begin with the heredoc's end word, as text and as its first line.
+    "cd /w && cat > a.py <<'E'\nimport re\nEXN=re.compile(r'one|^two')\nE\npython3 a.py; git status",
+    "cat > a.awk <<'E'\nEND { print n }\nE\ngit status",
+    "cat > a.awk <<\"E\"\nEND { print n }\nE\ngit status",
+    "cd /w; cat > a <<-'EOF'\n\tEOFX\n\tEOF\ngit status",
+    "cat > a <<A\nAB=1\nA\ncat > b <<'B'\nBA=1\nB\ngit status",
+    // The same lines as plain script text that nothing runs.
+    "cat > notes <<'E'\nEXIT=1\ngit stash pop\nE\ngit status",
+  ] {
+    const allowed = parsed_verdict(harness.ast, command)
+    assert(allowed.allow, command + " does not write the stash list: " + allowed.reason)
+  }
+}
+
+@test
+pipeline test_directories_readers_and_heredoc_lookalikes_do_not_hide_a_stash_write(
+  harness: Harness,
+  task: unknown,
+) {
+  for command in [
+    // Git after a directory held in a variable, directly and through an alias.
+    "cd $R && git stash",
+    "cd \"$R\"; git stash pop",
+    "cd $R && git save",
+    "cd $R && git -c alias.q=stash q",
+    "pushd $R; git stash drop",
+    "cd $R && sh -c 'git stash pop'",
+    // `xargs` runs the write, directly, through a launcher or a shell, or beside a reader.
+    "cd $R; ls | xargs git stash drop",
+    "cd /w; ls | xargs git save",
+    "cd /w; ls | xargs -0 git stash push",
+    "cd /w; ls | xargs -n1 git stash push",
+    "cd /w; ls | xargs -n1 git save",
+    "cd /w; ls | xargs env git stash pop",
+    "cd /w; ls | xargs sh -c 'git stash pop'",
+    "cd /w; ls | xargs wc -l; git stash",
+    "cd /w; ls | xargs wc -l; git save",
+    "cd /w; ls | xargs wc $(git stash pop)",
+    "cd /w; ls | xargs grep x | xargs git stash drop",
+    // A heredoc that ends properly, and the write after it.
+    "cat > a <<'E'\nplain\nE\ngit stash",
+    "cat > a <<'E'\nEXIT=1\nE\ngit stash",
+    "cat > a <<'E'\nEXIT=1\nE\ncd $R && git save",
+    "cat > a <<'E'\nE\ngit stash\nE",
+    "cat > a <<-'E'\n\tEXIT=1\n\tE\ngit stash pop",
+    "cat > a <<-E\n\tplain\n\tE\ngit stash pop",
+    // End words with quotes inside them, above a body line that begins like the word.
+    "cat > a <<E\"OF\"\nEXIT=1\nEOF\ngit stash pop",
+    "cat > a <<\"E F\"\nEXIT=1\nE F\ngit stash pop",
+    // A body that runs, or that a shell receives.
+    "cat > a <<E\nEXIT=$(git stash pop)\nE",
+    "bash <<'E'\nEXIT=1\ngit stash pop\nE",
+    "cat > x.sh <<'E'\nEXIT=1\ngit stash pop\nE\nbash x.sh",
+    // `<<WORD` inside quotes starts no heredoc.
+    "echo '<<E'\nEXIT=1\ngit stash\nE",
+    "echo '<<git'\ngitk\ngit stash",
+    "echo '<<stash'\nstashed\ngit \\\nstash",
+  ] {
+    const refused = parsed_verdict(harness.ast, command)
+    assert(!refused.allow, command + " writes the stash list")
+  }
+  // What the guard cannot read stays refused, and is reported as its own fault.
+  for command in [
+    "cd \${PATH:=/evil} && git status",
+    "cd \"$(./where)\" && git status",
+    "cd $R && ./git status",
+    "cd $R; export PATH=$R/bin; git status",
+    "cd /w; ls | xargs $X; git status",
+    "cd /w; ls | xargs ./tool; git status",
+    "cd /w; ls | xargs -a f ./tool; git status",
+    "cd /w; ls | xargs -n1 ./tool; git status",
+    "cd /w; ls | xargs -n1 $X; git status",
+    "cd $R && git unknown-verb",
+  ] {
+    const refused = parsed_verdict(harness.ast, command)
+    assert(!refused.allow, command + " cannot be read")
+    assert(refused.reason.contains("guard fault"), command + ": " + refused.reason)
   }
 }

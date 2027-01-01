@@ -68,8 +68,10 @@ a separate shell call so the guard can read its effective configuration.
 Within one decision, repeated scans reuse measured builtin facts for the same
 executable. A new decision queries again; different executables keep separate facts.
 
-Running a script file (`bash build.sh`) or writing to a path held in a variable
-(`> "$OUT/log"`) does not block built-in Git commands in the same call. Git
+Three things do not block built-in Git commands in the same call: running a
+script file (`bash build.sh`), writing to a path held in a variable
+(`> "$OUT/log"`) or changing to one (`cd "$REPO"`), and `xargs` directly in
+front of a program that only reads, such as `wc` or `grep`. Git
 aliases in such a call are refused unless they were already readable, because
 the script or the write could change the configuration. The guard does not read
 script files. It does refuse a heredoc that contains a stash write when the same
