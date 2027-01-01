@@ -27,3 +27,19 @@
   `json_stringify` already did.
 - Source with more than 2048 chained operators or postfix calls in one
   expression is a parse error. About 10,000 used to abort the process.
+
+  Migration: delete filters that drop the empty strings `split` used to add, and
+  give `min` and `max` a default where a value may be `nil`. Spell out the other
+  falsy values in `jq`. Fix or drop schema keywords that now reject a value.
+
+  ```harn
+  // Before
+  const chars = text.split("").filter({ ch -> ch != "" })
+  const limit = min(to_int(raw), 80) ?? 80
+  const named = jq(rows, ".[] | select(.name)")
+
+  // After
+  const chars = text.split("")
+  const limit = min(to_int(raw) ?? 80, 80)
+  const named = jq(rows, ".[] | select(.name and .name != \"\")")
+  ```

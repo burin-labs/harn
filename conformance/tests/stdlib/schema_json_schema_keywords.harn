@@ -1,7 +1,7 @@
-fn check(harness: Harness, name: string, schema: dict, good: unknown, bad: unknown) {
+fn check(stdio: HarnessStdio, name: string, schema: dict, good: unknown, bad: unknown) {
   const accepted = is_ok(schema_check(good, schema))
   const rejected = is_err(schema_check(bad, schema))
-  harness.stdio.println("${name}: accepts=${accepted} rejects=${rejected}")
+  stdio.println("${name}: accepts=${accepted} rejects=${rejected}")
 }
 
 /**
@@ -18,36 +18,78 @@ pipeline test(harness: Harness) {
     patternProperties: {"^x_": {type: "integer"}},
     additionalProperties: false,
   }
-  check(harness, "exclusiveMinimum", {type: "integer", exclusiveMinimum: 5}, 6, 5)
-  check(harness, "exclusiveMaximum", {type: "number", exclusiveMaximum: 1.5}, 1.4, 1.5)
-  check(harness, "openapi exclusiveMinimum", {type: "integer", minimum: 5, exclusiveMinimum: true}, 6, 5)
-  check(harness, "minProperties", {minProperties: 1}, {a: 1}, {})
-  check(harness, "maxProperties", {maxProperties: 1}, {a: 1}, {a: 1, b: 2})
-  check(harness, "not", {not: {type: "string"}}, 1, "x")
-  check(harness, "not multipleOf", {not: {multipleOf: 2}}, 3, 4)
-  check(harness, "patternProperties", closed_pattern, {x_a: 1}, {x_a: "s"})
-  check(harness, "patternProperties closed", closed_pattern, {x_a: 1}, {y: 1})
-  check(harness, "propertyNames", {propertyNames: {pattern: "^[a-z]+$"}}, {ok: 1}, {Bad: 1})
-  check(harness, "dependentRequired", {dependentRequired: {a: ["b"]}}, {a: 1, b: 1}, {a: 1})
-  check(harness, "dependentSchemas", {dependentSchemas: {a: {required: ["b"]}}}, {b: 1}, {a: 1})
-  check(harness, "if/then", pairs, {k: "a", v: 1}, {k: "a", w: 1})
-  check(harness, "if/else", pairs, {k: "b", w: 1}, {k: "b", v: 1})
-  check(harness, "contains", {contains: {type: "string"}}, [1, "a"], [1, 2])
-  check(harness, "minContains", {contains: {type: "integer"}, minContains: 2}, [1, 2], [1, "a"])
-  check(harness, "maxContains", {contains: {type: "integer"}, maxContains: 1}, [1, "a"], [1, 2])
-  check(harness, "prefixItems", {prefixItems: [{type: "string"}], items: {type: "integer"}}, ["a", 1], [1, 1])
-  check(harness, "prefixItems closed", {prefixItems: [{type: "string"}], items: false}, ["a"], ["a", 1])
-  check(harness, "unevaluatedProperties",
-      {allOf: [{properties: {a: {type: "integer"}}}], unevaluatedProperties: false},
-      {a: 1},
-      {a: 1, b: 2})
-  check(harness, "type list with anyOf",
-      {type: ["string", "integer"], anyOf: [{maximum: 1}, {minimum: 9}]},
-      9,
-      5)
-  check(harness, "const keeps literal data", {const: {type: "custom"}}, {type: "custom"}, {})
-  check(harness, "boolean union branch", {anyOf: [false, {type: "string"}]}, "a", 1)
-  check(harness, "boolean property", {properties: {gone: false}}, {a: 1}, {gone: 1})
+  check(harness.stdio, "exclusiveMinimum", {type: "integer", exclusiveMinimum: 5}, 6, 5)
+  check(harness.stdio, "exclusiveMaximum", {type: "number", exclusiveMaximum: 1.5}, 1.4, 1.5)
+  check(
+    harness.stdio,
+    "openapi exclusiveMinimum",
+    {type: "integer", minimum: 5, exclusiveMinimum: true},
+    6,
+    5,
+  )
+  check(harness.stdio, "minProperties", {minProperties: 1}, {a: 1}, {})
+  check(harness.stdio, "maxProperties", {maxProperties: 1}, {a: 1}, {a: 1, b: 2})
+  check(harness.stdio, "not", {not: {type: "string"}}, 1, "x")
+  check(harness.stdio, "not multipleOf", {not: {multipleOf: 2}}, 3, 4)
+  check(harness.stdio, "patternProperties", closed_pattern, {x_a: 1}, {x_a: "s"})
+  check(harness.stdio, "patternProperties closed", closed_pattern, {x_a: 1}, {y: 1})
+  check(harness.stdio, "propertyNames", {propertyNames: {pattern: "^[a-z]+$"}}, {ok: 1}, {Bad: 1})
+  check(harness.stdio, "dependentRequired", {dependentRequired: {a: ["b"]}}, {a: 1, b: 1}, {a: 1})
+  check(
+    harness.stdio,
+    "dependentSchemas",
+    {dependentSchemas: {a: {required: ["b"]}}},
+    {b: 1},
+    {a: 1},
+  )
+  check(harness.stdio, "if/then", pairs, {k: "a", v: 1}, {k: "a", w: 1})
+  check(harness.stdio, "if/else", pairs, {k: "b", w: 1}, {k: "b", v: 1})
+  check(harness.stdio, "contains", {contains: {type: "string"}}, [1, "a"], [1, 2])
+  check(
+    harness.stdio,
+    "minContains",
+    {contains: {type: "integer"}, minContains: 2},
+    [1, 2],
+    [1, "a"],
+  )
+  check(
+    harness.stdio,
+    "maxContains",
+    {contains: {type: "integer"}, maxContains: 1},
+    [1, "a"],
+    [1, 2],
+  )
+  check(
+    harness.stdio,
+    "prefixItems",
+    {prefixItems: [{type: "string"}], items: {type: "integer"}},
+    ["a", 1],
+    [1, 1],
+  )
+  check(
+    harness.stdio,
+    "prefixItems closed",
+    {prefixItems: [{type: "string"}], items: false},
+    ["a"],
+    ["a", 1],
+  )
+  check(
+    harness.stdio,
+    "unevaluatedProperties",
+    {allOf: [{properties: {a: {type: "integer"}}}], unevaluatedProperties: false},
+    {a: 1},
+    {a: 1, b: 2},
+  )
+  check(
+    harness.stdio,
+    "type list with anyOf",
+    {type: ["string", "integer"], anyOf: [{maximum: 1}, {minimum: 9}]},
+    9,
+    5,
+  )
+  check(harness.stdio, "const keeps literal data", {const: {type: "custom"}}, {type: "custom"}, {})
+  check(harness.stdio, "boolean union branch", {anyOf: [false, {type: "string"}]}, "a", 1)
+  check(harness.stdio, "boolean property", {properties: {gone: false}}, {a: 1}, {gone: 1})
   const bounds = {type: "integer", exclusiveMinimum: 3, maximum: 9}
   harness.stdio.println(json_stringify(schema_to_json_schema(bounds)))
   harness.stdio.println(json_stringify(schema_to_openapi_schema(bounds)))
@@ -56,7 +98,6 @@ pipeline test(harness: Harness) {
       schema_to_openapi_schema({type: ["string", "null"], minLength: 3, description: "d"}),
     ),
   )
-
   // The JSON form of a value cannot show a Harn-only type, so say so.
   for schema in [
     {not: {type: "decimal"}},

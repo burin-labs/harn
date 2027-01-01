@@ -981,7 +981,7 @@ fn write_vm_value_to_json(val: &VmValue, out: &mut String) {
             out.push('}');
         }
         VmValue::Range(_) | VmValue::Duration(_) | VmValue::EnumVariant(_) => {
-            out.push_str(&escape_json_string_vm(&val.display()))
+            out.push_str(&escape_json_string_vm(&val.display()));
         }
         _ => out.push_str("null"),
     }

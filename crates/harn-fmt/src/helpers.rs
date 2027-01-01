@@ -621,8 +621,9 @@ pub(crate) fn format_duration(ms: u64) -> String {
 }
 
 pub(crate) fn format_float(f: f64) -> String {
+    // Switch to an exponent where JavaScript does.
     let magnitude = f.abs();
-    if magnitude >= 1e17 || (magnitude > 0.0 && magnitude < 1e-6) {
+    if magnitude >= 1e21 || (magnitude > 0.0 && magnitude < 1e-6) {
         return format!("{f:e}");
     }
     let s = f.to_string();
@@ -721,6 +722,7 @@ mod tests {
         for (value, expected) in [
             (1000.0, "1000.0"),
             (0.0015, "0.0015"),
+            (9223372036854776000.0, "9223372036854776000.0"),
             (1e21, "1e21"),
             (1.5e-9, "1.5e-9"),
             (f64::MAX, "1.7976931348623157e308"),

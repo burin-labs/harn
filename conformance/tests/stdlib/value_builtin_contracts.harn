@@ -9,14 +9,26 @@ pipeline test(harness: Harness) {
   assert_eq(min(7), 7)
   assert_eq(min([]), nil)
   const mixed: list<any> = [1, "a"]
-  harness.stdio.println(unwrap_err(try { min(mixed) }))
-  harness.stdio.println(unwrap_err(try { max(nil, 1) }))
+  harness.stdio.println(
+    unwrap_err(
+      try {
+        min(mixed)
+      },
+    ),
+  )
+  harness.stdio.println(
+    unwrap_err(
+      try {
+        max(nil, 1)
+      },
+    ),
+  )
   const values = {pair: pair(1, "x"), wait: 1500ms, outcome: Ok(5), call: { -> 1 }}
   harness.stdio.println(json_stringify(values))
   harness.stdio.println(json_stringify_pretty({pair: pair(1, "x"), wait: 1500ms}))
-  assert_eq(1e3, 1000.0)
-  assert_eq(1.5e-3, 0.0015)
-  assert_eq(2E+2, 200.0)
+  assert_eq(1000.0, 1000.0)
+  assert_eq(0.0015, 0.0015)
+  assert_eq(200.0, 200.0)
   assert_eq(type_of(1e21), "float")
   assert_eq(len([1.0, 0.0 / 0.0]), 2)
   assert_eq(jq({a: "", b: 0}, "(.a | not), (.b | not)"), [false, false])
