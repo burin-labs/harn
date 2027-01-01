@@ -87,12 +87,33 @@ pub(crate) fn held_prompt_says(
     content: &serde_json::Value,
 ) -> Option<bool> {
     let held = held_prompt(id).filter(|held| held.message_id == message_id)?;
-    let held = plain_text(held.message);
+    Some(prompt_says(held.message, content))
+}
+
+/// Whether a stored prompt says `content`, as sent or as the store masks it.
+pub(crate) fn prompt_says(stored: serde_json::Value, content: &serde_json::Value) -> bool {
+    let stored = plain_text(stored);
     let masked = crate::redact::current_policy().redact_json(content);
-    let says = |content: &serde_json::Value| {
-        plain_text(serde_json::json!({"content": content}))["content"] == held["content"]
-    };
-    Some(says(content) || says(&masked))
+    [content, &masked].into_iter().any(|content| {
+        plain_text(serde_json::json!({"content": content}))["content"] == stored["content"]
+    })
+}
+
+/// Whether the live transcript ends with the prompt `message_id` and no prompt
+/// is held, as after a restart that came between saving a prompt and its turn.
+pub(crate) fn ends_with_prompt(id: &str, message_id: &str) -> bool {
+    SESSIONS.with(|sessions| {
+        let sessions = sessions.borrow();
+        let Some(state) = sessions.get(id) else {
+            return false;
+        };
+        let messages = list_of(state, "messages").unwrap_or_default();
+        state.saved_prompt.is_none()
+            && messages.last().is_some_and(|message| {
+                text_field(message, "role").as_deref() == Some("user")
+                    && message_id_of(message).as_deref() == Some(message_id)
+            })
+    })
 }
 
 pub(super) fn held_prompt(id: &str) -> Option<SavedPrompt> {

@@ -247,6 +247,17 @@ pub(crate) fn journal_store(id: &str) -> Option<crate::stdlib::canonical_store::
     })
 }
 
+/// The directory of the store that receives this session's live journal.
+pub(crate) fn journal_state_dir(
+    id: &str,
+) -> Option<crate::agent_session_journal::CanonicalStoreDir> {
+    super::SESSIONS.with(|sessions| {
+        let sessions = sessions.borrow();
+        let journal = sessions.get(id)?.transcript_journal.as_ref()?;
+        Some(journal.state_dir().clone())
+    })
+}
+
 /// Inspect a live journal in the requested state directory without opening a store.
 pub(crate) fn with_journal_in_state_dir<R>(
     state_dir: &std::path::Path,

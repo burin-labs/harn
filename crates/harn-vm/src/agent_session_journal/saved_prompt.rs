@@ -101,21 +101,7 @@ pub async fn save_prompt_on_arrival(
     if let Some(meta) = &existing {
         match find_waiting(&store, session_id, message_id, meta).await? {
             Waiting::Newest(saved) => {
-                crate::agent_sessions::hold_saved_prompt(
-                    session_id,
-                    SavedPrompt {
-                        message_id: message_id.to_string(),
-                        source_event_id: saved.source_event_id,
-                        event_id: saved.event_id,
-                        message: saved.message,
-                        run: None,
-                        state_dir,
-                        has_history: false,
-                        followers: 0,
-                    },
-                    None,
-                )
-                .map_err(VmError::Runtime)?;
+                hold_again(session_id, message_id, saved, state_dir)?;
                 return Ok(PromptSave::AlreadySaved);
             }
             Waiting::Answered => {
@@ -198,6 +184,50 @@ pub async fn save_prompt(
         )));
     }
     Ok(saved)
+}
+
+/// Open a run with its first message. A prompt saved by an earlier process is
+/// known only to the store, so the run looks for its id there and continues the
+/// row. Other content under the same id is a message of its own.
+pub(crate) async fn open_run(session_id: &str, message: serde_json::Value) -> Result<(), VmError> {
+    if let Some(message_id) = message["messageId"].as_str() {
+        if let (true, Some(store), Some(state_dir)) = (
+            crate::agent_sessions::ends_with_prompt(session_id, message_id),
+            crate::agent_sessions::journal_store(session_id),
+            crate::agent_sessions::journal_state_dir(session_id),
+        ) {
+            let meta = store.describe(session_id).await.map_err(save_error)?;
+            if let Waiting::Newest(saved) =
+                find_waiting(&store, session_id, message_id, &meta).await?
+            {
+                if crate::agent_sessions::prompt_says(saved.message.clone(), &message["content"]) {
+                    hold_again(session_id, message_id, saved, state_dir)?;
+                }
+            }
+        }
+    }
+    crate::agent_sessions::inject_opening_message(session_id, json_to_vm_value(&message))
+        .map_err(VmError::Runtime)
+}
+
+/// Hold a prompt that an earlier process stored.
+fn hold_again(
+    session_id: &str,
+    message_id: &str,
+    stored: StoredPrompt,
+    state_dir: CanonicalStoreDir,
+) -> Result<(), VmError> {
+    let saved = SavedPrompt {
+        message_id: message_id.to_string(),
+        source_event_id: stored.source_event_id,
+        event_id: stored.event_id,
+        message: stored.message,
+        run: None,
+        state_dir,
+        has_history: false,
+        followers: 0,
+    };
+    crate::agent_sessions::hold_saved_prompt(session_id, saved, None).map_err(VmError::Runtime)
 }
 
 /// Take a prompt that a hook refused after it was saved back out of the

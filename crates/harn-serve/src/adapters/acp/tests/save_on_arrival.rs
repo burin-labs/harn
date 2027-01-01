@@ -27,7 +27,28 @@ struct Served {
 
 impl Served {
     async fn start() -> Self {
-        let dir = tempfile::tempdir().expect("project");
+        Self::start_in(tempfile::tempdir().expect("project")).await
+    }
+
+    /// End this server and everything it holds in memory, and open the same
+    /// session in a new one.
+    async fn restart(self) -> Self {
+        let Self {
+            dir, session_id, ..
+        } = self;
+        harn_vm::agent_sessions::reset_session_store();
+        let mut next = Self::start_in(dir).await;
+        let params = serde_json::json!({
+            "sessionId": session_id, "cwd": next.dir.path(),
+            "environmentPolicy": {"kind": "isolated", "grants": []},
+        });
+        let loaded = next.send("session/load", params).await;
+        assert!(loaded["result"].is_object(), "{loaded}");
+        next.session_id = session_id;
+        next
+    }
+
+    async fn start_in(dir: tempfile::TempDir) -> Self {
         let pipeline = dir.path().join("prompt.harn");
         std::fs::write(&pipeline, PIPELINE).expect("write pipeline");
         let (request_tx, response_rx, _server, session_id) = start_acp_channel_session_with_config(
@@ -54,14 +75,18 @@ impl Served {
         text: &str,
         extra: serde_json::Value,
     ) -> serde_json::Value {
-        self.next_id += 1;
-        let id = self.next_id;
         let mut params = serde_json::json!({
             "sessionId": self.session_id, "prompt": [{"type": "text", "text": text}],
         });
         for (key, value) in extra.as_object().expect("prompt fields") {
             params[key] = value.clone();
         }
+        self.send(method, params).await
+    }
+
+    async fn send(&mut self, method: &str, params: serde_json::Value) -> serde_json::Value {
+        self.next_id += 1;
+        let id = self.next_id;
         self.request_tx
             .send(serde_json::json!({
                 "jsonrpc": "2.0", "id": id, "method": method, "params": params,
@@ -242,6 +267,69 @@ async fn saving_alone_lets_a_registered_hook_decide_first() {
             .await;
         assert_eq!(left["result"]["saved"], false, "{left}");
         assert!(served.stored().await.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_turn_after_a_restart_continues_the_saved_prompt_without_the_field() {
+    let _reset = isolate();
+    harn_clock::test_support::with_local_tasks(async {
+        let mut served = Served::start().await;
+        let params = serde_json::json!({"messageId": "m1"});
+        let saved = served
+            .request("session/save_prompt", "answer me", params.clone())
+            .await;
+        assert_eq!(saved["result"]["saved"], true, "{saved}");
+
+        let mut served = served.restart().await;
+        assert_eq!(served.stored().await, ["answer me"]);
+        let answered = served.prompt("answer me", params).await;
+
+        assert_eq!(answered["result"]["stopReason"], "end_turn", "{answered}");
+        assert_eq!(served.stored().await, ["answer me"]);
+        assert_eq!(served.replies().await, 1);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_recording_replays_a_saved_prompt_that_never_got_its_turn() {
+    use harn_vm::run_tape::{start_recording, RecordingLevel, TAPE_FILE_NAME};
+    let _reset = isolate();
+    let tapes = tempfile::tempdir().expect("recordings");
+    let recording = start_recording(tapes.path(), RecordingLevel::Full, None)
+        .expect("start recording")
+        .expect("recording");
+    harn_clock::test_support::with_local_tasks(async {
+        let mut served = Served::start().await;
+        let saved = served
+            .request(
+                "session/save_prompt",
+                "never answered",
+                serde_json::json!({"messageId": "m1"}),
+            )
+            .await;
+        assert_eq!(saved["result"]["saved"], true, "{saved}");
+        let answered = served
+            .prompt("next", serde_json::json!({"messageId": "m2"}))
+            .await;
+        assert_eq!(answered["result"]["stopReason"], "end_turn", "{answered}");
+        let recorded = served.stored().await;
+        assert_eq!(recorded, ["never answered", "next"]);
+        drop(recording);
+
+        let tape = harn_vm::testbench::tape::EventTape::load(&tapes.path().join(TAPE_FILE_NAME))
+            .expect("tape");
+        let inputs = super::super::replay_inputs::replay_requests(&tape).expect("reproducible");
+        let mut replay = Served::start().await;
+        let sessions = [(served.session_id.clone(), replay.session_id.clone())].into();
+        // The new server has already done `initialize` and `session/new`.
+        for input in &inputs[2..] {
+            let params = input.params("", &sessions).expect("replay parameters");
+            replay.send(input.method(), params).await;
+        }
+        assert_eq!(replay.stored().await, recorded);
     })
     .await;
 }

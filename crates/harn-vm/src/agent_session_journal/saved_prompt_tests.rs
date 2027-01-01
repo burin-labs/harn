@@ -30,7 +30,8 @@ impl Project {
     /// Start a run's journal and open it with `text`, as an agent loop does.
     async fn open_run(&self, id: &str, text: &str) {
         self.start_journal().await;
-        inject_opening(id, text);
+        let message = json!({"role": "user", "content": text, "messageId": id});
+        open_run(SESSION, message).await.expect("open run");
         flush(SESSION).await.expect("flush run");
     }
 
@@ -420,4 +421,14 @@ async fn a_prompt_whose_turn_never_came_stays_ahead_of_the_next() {
     project.open_run("m2", "next").await;
     assert_eq!(project.texts().await, ["never answered", "next"]);
     assert_eq!(live_texts(), ["never answered", "next"]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn other_content_under_the_id_of_an_unanswered_prompt_is_its_own_message() {
+    let project = Project::new();
+    project.open_run("m1", "hello").await;
+    project.restart().await;
+    project.open_run("m1", "something else").await;
+    assert_eq!(project.texts().await, ["hello", "something else"]);
+    assert_eq!(live_texts(), ["hello", "something else"]);
 }

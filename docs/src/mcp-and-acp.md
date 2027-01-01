@@ -777,14 +777,16 @@ its text stays in the store's event log. Harn doesn't save on arrival:
 
 - while a `user_prompt_submit` hook is registered. The hook decides first, and a
   process that ends during the hook loses the prompt;
-- into a session whose stored history was deleted;
+- into a session whose stored history was deleted. Known gap: if another process
+  deletes the history after the prompt was saved, saving the same prompt again
+  still reports it as saved;
 - for a prompt with `delivery`, which waits for the running turn.
 
 A client that still has work to do before the turn can save the prompt first.
 `session/save_prompt` takes `sessionId`, `messageId` and `prompt`, like
 `session/prompt`, writes the prompt to the history and starts nothing. The
-`session/prompt` that follows with the same `messageId` continues it. If that
-turn never comes, the prompt stays in the history without a reply.
+`session/prompt` that follows with the same `messageId` continues it, also after
+Harn restarted in between. If that turn never comes, the prompt stays in the history without a reply.
 
 The response has `saved: true`, or `saved: false` with a `reason` for the cases
 above; the turn then saves the prompt. Saving the same prompt again changes

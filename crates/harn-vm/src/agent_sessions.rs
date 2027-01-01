@@ -68,8 +68,8 @@ mod subscribers;
 #[cfg(test)]
 pub(crate) use journal::next_journal_event;
 pub(crate) use journal::{
-    active_run_id, has_journal, journal_audit_writer, journal_first_event_id, journal_store,
-    with_journal_in_state_dir,
+    active_run_id, has_journal, journal_audit_writer, journal_first_event_id, journal_state_dir,
+    journal_store, with_journal_in_state_dir,
 };
 pub(crate) use journal::{
     claim_journal_task, clear_journal, install_journal, journal_flush_lock, journal_owns_session,
@@ -78,8 +78,8 @@ pub(crate) use journal::{
 };
 pub use saved_prompt::settle_saved_prompt;
 pub(crate) use saved_prompt::{
-    adopt_saved_prompt, held_prompt_says, hold_saved_prompt, inject_opening_message,
-    prompt_save_facts, withdraw_saved_prompt,
+    adopt_saved_prompt, ends_with_prompt, held_prompt_says, hold_saved_prompt,
+    inject_opening_message, prompt_save_facts, prompt_says, withdraw_saved_prompt,
 };
 pub use subscribers::{append_subscriber, subscriber_count, subscribers_for, SessionSubscriber};
 const LIVE_CLIENT_EVENT_KIND: &str = "live_session_client";

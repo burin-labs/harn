@@ -124,6 +124,7 @@ pub fn replay_requests(tape: &EventTape) -> Result<Vec<ReplayRequest>, String> {
                         workspace = Some(cwd.to_owned());
                     }
                     "session/prompt"
+                    | "session/save_prompt"
                     | "session/set_mode"
                     | "session/set_config_option"
                     | "session/set_budget"
@@ -241,8 +242,6 @@ impl InputRecorder {
         if matches!(
             method,
             super::HARN_PROVIDER_CATALOG_METHOD
-                // The prompt that follows carries the same message.
-                | "session/save_prompt"
                 | harn_vm::session_timeline::SESSION_TIMELINE_QUERY_METHOD
                 | harn_vm::session_recap::SESSION_RECAP_QUERY_METHOD
                 | harn_vm::orchestration::SESSION_VIEW_QUERY_METHOD
@@ -309,6 +308,7 @@ fn normalize(method: &str, params: &Value) -> Result<Value, String> {
             "mcpServers",
         ],
         "session/prompt" => &["sessionId", "prompt", "messageId", "saveOnArrival"],
+        "session/save_prompt" => &["sessionId", "prompt", "messageId"],
         "session/close" => &["sessionId"],
         "session/set_mode" => &["sessionId", "modeId"],
         "session/set_config_option" => &["sessionId", "configId", "value"],
@@ -359,7 +359,7 @@ fn normalize(method: &str, params: &Value) -> Result<Value, String> {
             }
             serde_json::to_value(typed).map_err(|error| error.to_string())
         }
-        "session/prompt" => {
+        "session/prompt" | "session/save_prompt" => {
             let typed: AcpSessionPromptParams =
                 serde_json::from_value(params.clone()).map_err(|_| "invalid recorded prompt")?;
             if typed
