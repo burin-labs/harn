@@ -19,10 +19,10 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::error::HostlibError;
-use crate::json::vm_dict_to_json;
 use crate::process::handle::is_sensitive_env_name;
 use crate::registry::{BuiltinRegistry, HostlibCapability, RegisteredBuiltin, SyncHandler};
 use crate::tools::args::{dict_arg, resolve_host_path};
+use harn_vm::value::json::vm_value_dict_to_json;
 
 const MODULE: &str = "terminal_session";
 const START: &str = "hostlib_terminal_session_start";
@@ -353,10 +353,12 @@ fn request<T: DeserializeOwned>(
     args: &[VmValue],
 ) -> Result<T, HostlibError> {
     let dict = dict_arg(builtin, args)?;
-    serde_json::from_value(vm_dict_to_json(&dict)).map_err(|error| HostlibError::InvalidParameter {
-        builtin,
-        param: "request",
-        message: error.to_string(),
+    serde_json::from_value(vm_value_dict_to_json(&dict)).map_err(|error| {
+        HostlibError::InvalidParameter {
+            builtin,
+            param: "request",
+            message: error.to_string(),
+        }
     })
 }
 

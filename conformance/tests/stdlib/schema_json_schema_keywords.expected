@@ -1,0 +1,27 @@
+exclusiveMinimum: accepts=true rejects=true
+exclusiveMaximum: accepts=true rejects=true
+openapi exclusiveMinimum: accepts=true rejects=true
+minProperties: accepts=true rejects=true
+maxProperties: accepts=true rejects=true
+not: accepts=true rejects=true
+not multipleOf: accepts=true rejects=true
+patternProperties: accepts=true rejects=true
+patternProperties closed: accepts=true rejects=true
+propertyNames: accepts=true rejects=true
+dependentRequired: accepts=true rejects=true
+dependentSchemas: accepts=true rejects=true
+if/then: accepts=true rejects=true
+if/else: accepts=true rejects=true
+contains: accepts=true rejects=true
+minContains: accepts=true rejects=true
+maxContains: accepts=true rejects=true
+prefixItems: accepts=true rejects=true
+prefixItems closed: accepts=true rejects=true
+unevaluatedProperties: accepts=true rejects=true
+type list with anyOf: accepts=true rejects=true
+const keeps literal data: accepts=true rejects=true
+boolean union branch: accepts=true rejects=true
+boolean property: accepts=true rejects=true
+{"exclusiveMinimum":3,"maximum":9,"type":"integer"}
+{"exclusiveMinimum":true,"maximum":9,"minimum":3,"type":"integer"}
+{"description":"d","minLength":3,"nullable":true,"type":"string"}

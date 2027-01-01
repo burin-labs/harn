@@ -9,6 +9,13 @@ use super::error::ParserError;
 /// with a "nesting depth exceeded" error.
 pub const MAX_NESTING_DEPTH: usize = 64;
 
+/// Deepest tree an operator or postfix chain may build. Each link of `a + b + c`
+/// or `x.f().g()` wraps the links before it, so a long chain is a deep tree that
+/// every later pass walks recursively. Release builds walk twice this depth on
+/// [`crate::runtime_stack::RUNTIME_STACK_SIZE`]; unoptimized frames are larger
+/// and can overflow below the limit.
+pub const MAX_CHAIN_DEPTH: usize = 2048;
+
 /// Recursive descent parser for Harn.
 pub struct Parser {
     pub(super) tokens: Vec<Token>,
@@ -16,6 +23,8 @@ pub struct Parser {
     pub(super) errors: Vec<ParserError>,
     pub(super) grammar: OperatorGrammar,
     nesting_depth: usize,
+    /// Chain depth of the expression parsed so far in the current scope.
+    chain_depth: usize,
     #[cfg(test)]
     pub(super) stack_extent: (usize, usize),
     #[cfg(test)]
@@ -34,6 +43,7 @@ impl Parser {
             errors: Vec::new(),
             grammar: OperatorGrammar::CURRENT,
             nesting_depth: 0,
+            chain_depth: 0,
             #[cfg(test)]
             stack_extent: (usize::MAX, 0),
             #[cfg(test)]
@@ -72,6 +82,35 @@ impl Parser {
             }
         }
         Ok(())
+    }
+
+    /// Parse one expression whose links call [`Self::add_chain_link`]. The depth
+    /// seen by the caller is the deepest of its parts.
+    pub(super) fn with_chain<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<T, ParserError>,
+    ) -> Result<T, ParserError> {
+        let outer = std::mem::take(&mut self.chain_depth);
+        let result = parse(self);
+        self.chain_depth = self.chain_depth.max(outer);
+        result
+    }
+
+    /// Record that the expression parsed so far became the operand of another
+    /// node.
+    pub(super) fn add_chain_link(&mut self) -> Result<(), ParserError> {
+        self.chain_depth += 1;
+        if self.chain_depth <= MAX_CHAIN_DEPTH {
+            return Ok(());
+        }
+        Err(ParserError::Unexpected {
+            got: "expression chain too long".to_string(),
+            expected: format!(
+                "at most {MAX_CHAIN_DEPTH} chained operators; split the expression with \
+                 intermediate bindings or build a list and join it"
+            ),
+            span: self.current_span(),
+        })
     }
 
     pub(super) fn current_span(&self) -> Span {

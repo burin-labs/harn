@@ -962,7 +962,7 @@ pub(crate) fn process_cleanup_to_json(
     report: &process_handle::ProcessCleanupReport,
 ) -> serde_json::Value {
     let dict = process_cleanup_to_dict(report);
-    crate::json::vm_dict_to_json(&dict)
+    harn_vm::value::json::vm_value_dict_to_json(&dict)
 }
 
 fn process_cleanup_child_to_value(child: &process_handle::ProcessCleanupChild) -> VmValue {

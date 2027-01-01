@@ -28,16 +28,43 @@ pub(super) const JSON_PARSE_MAX_CONTAINER_DEPTH: usize = 127;
 /// error rather than aborting the process. See `value::recursion`.
 const MAX_SERIALIZE_DEPTH: usize = RuntimeLimits::DEFAULT.max_value_depth;
 
-/// Reject values nested too deep for the external (serde) encoders to walk
-/// without overflowing the native stack.
-fn ensure_serializable_depth(value: &VmValue, builtin: &str) -> Result<(), VmError> {
-    if crate::value::recursion::depth_within(value, MAX_SERIALIZE_DEPTH) {
-        Ok(())
-    } else {
-        Err(VmError::Thrown(VmValue::string(format!(
-                "{builtin}: value nesting exceeds the maximum serialization depth ({MAX_SERIALIZE_DEPTH})"
-            ))))
+/// Convert `value` for a third-party encoder, rejecting runtime authority and
+/// nesting the encoder cannot walk without overflowing the native stack.
+fn encodable_json(value: &VmValue, builtin: &str) -> Result<serde_json::Value, VmError> {
+    ensure_encodable(value, builtin)?;
+    Ok(crate::value::json::vm_value_to_json(value))
+}
+
+/// TOML spells non-finite floats, which JSON would turn into `null`.
+fn vm_value_to_toml(value: &VmValue) -> Result<toml::Value, toml::ser::Error> {
+    match value {
+        VmValue::Float(number) => Ok(toml::Value::Float(*number)),
+        VmValue::List(items) => items
+            .iter()
+            .map(vm_value_to_toml)
+            .collect::<Result<Vec<_>, _>>()
+            .map(toml::Value::Array),
+        VmValue::Dict(fields) => fields
+            .iter()
+            .map(|(key, field)| Ok((key.to_string(), vm_value_to_toml(field)?)))
+            .collect::<Result<toml::Table, _>>()
+            .map(toml::Value::Table),
+        other => toml::Value::try_from(crate::value::json::vm_value_to_json(other)),
     }
+}
+
+fn ensure_encodable(value: &VmValue, builtin: &str) -> Result<(), VmError> {
+    reject_harness_serialization(value, builtin)?;
+    if !crate::value::recursion::depth_within(value, MAX_SERIALIZE_DEPTH) {
+        return Err(thrown(format!(
+            "{builtin}: value nesting exceeds the maximum serialization depth ({MAX_SERIALIZE_DEPTH})"
+        )));
+    }
+    Ok(())
+}
+
+fn thrown(message: String) -> VmError {
+    VmError::Thrown(VmValue::string(message))
 }
 
 thread_local! {
@@ -208,46 +235,26 @@ fn json_stringify_impl(args: &[VmValue], _out: &mut String) -> Result<VmValue, V
 )]
 fn json_stringify_pretty_impl(args: &[VmValue], _out: &mut String) -> Result<VmValue, VmError> {
     let val = args.first().unwrap_or(&VmValue::Nil);
-    reject_harness_serialization(val, "json_stringify_pretty")?;
-    ensure_serializable_depth(val, "json_stringify_pretty")?;
-    serde_json::to_string_pretty(&vm_value_to_data_value(val))
+    serde_json::to_string_pretty(&encodable_json(val, "json_stringify_pretty")?)
         .map(VmValue::string)
-        .map_err(|error| {
-            VmError::Thrown(VmValue::string(format!("json_stringify_pretty: {error}")))
-        })
+        .map_err(|error| thrown(format!("json_stringify_pretty: {error}")))
 }
 
 fn reject_harness_serialization(value: &VmValue, builtin: &str) -> Result<(), VmError> {
-    match value {
+    let reject = |item: &VmValue| reject_harness_serialization(item, builtin);
+    crate::value::recursion::guard_recursion(|| match value {
         VmValue::Harness(handle) => Err(VmError::TypeError(format!(
             "{builtin}: {} is runtime authority and cannot be serialized",
             handle.type_name()
         ))),
-        VmValue::List(items) => items
-            .iter()
-            .try_for_each(|item| reject_harness_serialization(item, builtin)),
-        VmValue::Dict(entries) => entries
-            .values()
-            .try_for_each(|item| reject_harness_serialization(item, builtin)),
-        VmValue::Set(items) => items
-            .items()
-            .iter()
-            .try_for_each(|item| reject_harness_serialization(item, builtin)),
-        VmValue::EnumVariant(value) => value
-            .fields
-            .iter()
-            .try_for_each(|item| reject_harness_serialization(item, builtin)),
-        VmValue::StructInstance(value) => value.fields.iter().try_for_each(|item| {
-            item.as_ref()
-                .map(|item| reject_harness_serialization(item, builtin))
-                .unwrap_or(Ok(()))
-        }),
-        VmValue::Pair(value) => {
-            reject_harness_serialization(&value.0, builtin)?;
-            reject_harness_serialization(&value.1, builtin)
-        }
+        VmValue::List(items) => items.iter().try_for_each(reject),
+        VmValue::Dict(entries) => entries.values().try_for_each(reject),
+        VmValue::Set(items) => items.iter().try_for_each(reject),
+        VmValue::EnumVariant(value) => value.fields.iter().try_for_each(reject),
+        VmValue::StructInstance(value) => value.fields.iter().flatten().try_for_each(reject),
+        VmValue::Pair(value) => reject(&value.0).and_then(|()| reject(&value.1)),
         _ => Ok(()),
-    }
+    })
 }
 
 #[harn_builtin(
@@ -316,11 +323,9 @@ fn yaml_parse_impl(args: &[VmValue], _out: &mut String) -> Result<VmValue, VmErr
 )]
 fn yaml_stringify_impl(args: &[VmValue], _out: &mut String) -> Result<VmValue, VmError> {
     let value = args.first().unwrap_or(&VmValue::Nil);
-    ensure_serializable_depth(value, "yaml_stringify")?;
-    let data_value = vm_value_to_data_value(value);
-    crate::yaml::to_string(&data_value)
+    crate::yaml::to_string(&encodable_json(value, "yaml_stringify")?)
         .map(VmValue::string)
-        .map_err(|error| VmError::Thrown(VmValue::string(format!("yaml_stringify: {error}"))))
+        .map_err(|error| thrown(format!("yaml_stringify: {error}")))
 }
 
 #[harn_builtin(
@@ -331,15 +336,7 @@ fn yaml_stringify_impl(args: &[VmValue], _out: &mut String) -> Result<VmValue, V
 fn toml_parse_impl(args: &[VmValue], _out: &mut String) -> Result<VmValue, VmError> {
     let text = args.first().map(|a| a.display()).unwrap_or_default();
     match toml::from_str::<toml::Value>(&text) {
-        Ok(value) => match serde_json::to_value(value) {
-            Ok(json_value) => Ok(schema::json_to_vm_value(&json_value)),
-            Err(error) => Err(VmError::Thrown(structured_parse_error_value(
-                "toml",
-                "malformed",
-                format!("TOML parse error: {error}"),
-                None,
-            ))),
-        },
+        Ok(value) => Ok(toml_to_vm_value(value)),
         Err(error) => {
             let location = error
                 .span()
@@ -354,6 +351,26 @@ fn toml_parse_impl(args: &[VmValue], _out: &mut String) -> Result<VmValue, VmErr
     }
 }
 
+/// TOML has types JSON lacks: dates become their RFC 3339 text, and `inf` and
+/// `nan` stay floats.
+fn toml_to_vm_value(value: toml::Value) -> VmValue {
+    match value {
+        toml::Value::String(text) => VmValue::string(text),
+        toml::Value::Integer(number) => VmValue::Int(number),
+        toml::Value::Float(number) => VmValue::Float(number),
+        toml::Value::Boolean(flag) => VmValue::Bool(flag),
+        toml::Value::Datetime(datetime) => VmValue::string(datetime.to_string()),
+        toml::Value::Array(items) => {
+            VmValue::list(items.into_iter().map(toml_to_vm_value).collect())
+        }
+        toml::Value::Table(entries) => VmValue::dict(
+            entries
+                .into_iter()
+                .map(|(key, value)| (key, toml_to_vm_value(value))),
+        ),
+    }
+}
+
 #[harn_builtin(
     exposure = "pure",
     sig = "toml_stringify(value: any) -> string",
@@ -361,12 +378,11 @@ fn toml_parse_impl(args: &[VmValue], _out: &mut String) -> Result<VmValue, VmErr
 )]
 fn toml_stringify_impl(args: &[VmValue], _out: &mut String) -> Result<VmValue, VmError> {
     let value = args.first().unwrap_or(&VmValue::Nil);
-    let data_value = vm_value_to_data_value(value);
-    let toml_value = toml::Value::try_from(data_value)
-        .map_err(|error| VmError::Thrown(VmValue::string(format!("toml_stringify: {error}"))))?;
-    toml::to_string(&toml_value)
+    ensure_encodable(value, "toml_stringify")?;
+    vm_value_to_toml(value)
+        .and_then(|value| toml::to_string(&value))
         .map(VmValue::string)
-        .map_err(|error| VmError::Thrown(VmValue::string(format!("toml_stringify: {error}"))))
+        .map_err(|error| thrown(format!("toml_stringify: {error}")))
 }
 
 #[harn_builtin(
@@ -878,46 +894,6 @@ pub(crate) fn escape_json_string_vm(s: &str) -> String {
     out
 }
 
-pub fn vm_value_to_data_value(value: &VmValue) -> serde_json::Value {
-    match value {
-        VmValue::Int(i) => serde_json::json!(i),
-        VmValue::Float(f) if f.is_finite() => serde_json::json!(f),
-        VmValue::Float(_) => serde_json::Value::Null,
-        // Decimal serializes as a string to preserve exact precision.
-        VmValue::Decimal(d) => serde_json::json!(d.to_string()),
-        VmValue::String(s) => serde_json::json!(s.as_str()),
-        VmValue::Bool(b) => serde_json::json!(b),
-        VmValue::Nil => serde_json::Value::Null,
-        VmValue::List(items) => crate::value::recursion::guard_recursion(|| {
-            serde_json::Value::Array(items.iter().map(vm_value_to_data_value).collect())
-        }),
-        VmValue::Set(set) => crate::value::recursion::guard_recursion(|| {
-            serde_json::Value::Array(set.iter().map(vm_value_to_data_value).collect())
-        }),
-        VmValue::Dict(map) => crate::value::recursion::guard_recursion(|| {
-            serde_json::Value::Object(
-                map.iter()
-                    .map(|(key, value)| (key.to_string(), vm_value_to_data_value(value)))
-                    .collect(),
-            )
-        }),
-        VmValue::StructInstance(_) => crate::value::recursion::guard_recursion(|| {
-            serde_json::Value::Object(
-                value
-                    .struct_fields_map()
-                    .unwrap_or_default()
-                    .iter()
-                    .map(|(key, value)| (key.to_string(), vm_value_to_data_value(value)))
-                    .collect(),
-            )
-        }),
-        // Ranges stringify like Display (`"1 to 5"`); use `.to_list()` in Harn
-        // to materialise an int array.
-        VmValue::Range(_) => serde_json::json!(value.display()),
-        _ => serde_json::json!(value.display()),
-    }
-}
-
 pub fn vm_value_to_json(val: &VmValue) -> String {
     let mut out = String::new();
     write_vm_value_to_json(val, &mut out);
@@ -953,11 +929,12 @@ fn write_vm_value_to_json(val: &VmValue, out: &mut String) {
         VmValue::Decimal(d) => out.push_str(&escape_json_string_vm(&d.to_string())),
         VmValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         VmValue::Nil => out.push_str("null"),
-        VmValue::List(_) | VmValue::Set(_) => {
-            let items: &[VmValue] = match val {
-                VmValue::Set(set) => set.items(),
-                VmValue::List(items) => items,
-                _ => &[],
+        VmValue::List(_) | VmValue::Set(_) | VmValue::Pair(_) => {
+            let items: Vec<&VmValue> = match val {
+                VmValue::Set(set) => set.iter().collect(),
+                VmValue::List(items) => items.iter().collect(),
+                VmValue::Pair(pair) => vec![&pair.0, &pair.1],
+                _ => Vec::new(),
             };
             out.push('[');
             crate::value::recursion::guard_recursion(|| {
@@ -1003,7 +980,9 @@ fn write_vm_value_to_json(val: &VmValue, out: &mut String) {
             });
             out.push('}');
         }
-        VmValue::Range(_) => out.push_str(&escape_json_string_vm(&val.display())),
+        VmValue::Range(_) | VmValue::Duration(_) | VmValue::EnumVariant(_) => {
+            out.push_str(&escape_json_string_vm(&val.display()))
+        }
         _ => out.push_str("null"),
     }
 }
@@ -1346,12 +1325,12 @@ mod tests {
         // guard, so values past `max_value_depth` are rejected with a
         // catchable error rather than overflowing the stack.
         let deep = deep_list(MAX_SERIALIZE_DEPTH + 10);
-        let err = ensure_serializable_depth(&deep, "json_stringify_pretty")
+        let err = encodable_json(&deep, "json_stringify_pretty")
             .expect_err("value deeper than the limit must be rejected");
         assert!(matches!(err, VmError::Thrown(_)));
         // A value within the limit is accepted.
         let shallow = deep_list(8);
-        assert!(ensure_serializable_depth(&shallow, "json_stringify_pretty").is_ok());
+        assert!(encodable_json(&shallow, "json_stringify_pretty").is_ok());
         crate::value::recursion::dismantle(deep);
     }
 
@@ -1416,7 +1395,9 @@ mod tests {
         assert_eq!(compact, "[null,null,null,1.5]");
         serde_json::from_str::<serde_json::Value>(&compact).expect("compact JSON parses");
 
-        let pretty = serde_json::to_string_pretty(&vm_value_to_data_value(&value)).unwrap();
+        let pretty =
+            serde_json::to_string_pretty(&encodable_json(&value, "json_stringify_pretty").unwrap())
+                .unwrap();
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&pretty).unwrap(),
             serde_json::json!([null, null, null, 1.5])

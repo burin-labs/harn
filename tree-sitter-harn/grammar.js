@@ -1120,7 +1120,7 @@ module.exports = grammar({
 
     integer_literal: (_) => /\d+/,
 
-    float_literal: (_) => /\d+\.\d+/,
+    float_literal: (_) => /\d+(\.\d+([eE][+-]?\d+)?|[eE][+-]?\d+)/,
 
     duration_literal: (_) => /\d+(ms|s|m|h|d|w)/,
 

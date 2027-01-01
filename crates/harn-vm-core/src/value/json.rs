@@ -3,6 +3,7 @@
 //! These conversions need nothing above the value layer, so they live here
 //! rather than in `schema`, `stdlib`, or `llm`, which re-export them. The VM
 //! core reaches them without depending upward (#9112).
+use super::recursion::guard_recursion;
 use super::VmValue;
 
 impl From<harn_kernel::DataValue> for VmValue {
@@ -103,7 +104,7 @@ pub fn json_to_vm_value(jv: &serde_json::Value) -> VmValue {
     }
 }
 
-/// Convert a VmValue dict to serde_json::Value for API payloads.
+/// Convert a dict to a JSON object.
 pub fn vm_value_dict_to_json(dict: &super::DictMap) -> serde_json::Value {
     let mut map = serde_json::Map::new();
     for (k, v) in dict {
@@ -112,23 +113,26 @@ pub fn vm_value_dict_to_json(dict: &super::DictMap) -> serde_json::Value {
     serde_json::Value::Object(map)
 }
 
+/// Convert a value to JSON data. Decimals become strings so they keep their
+/// exact value, bytes take the tagged envelope, sets and pairs become arrays, non-finite
+/// floats become null, and values with no data form become display text.
 pub fn vm_value_to_json(val: &VmValue) -> serde_json::Value {
     match val {
         VmValue::Int(i) => serde_json::json!(i),
         VmValue::Float(f) => serde_json::json!(f),
-        // Decimal crosses the host bridge as a string to preserve exact
-        // precision (binary-float JSON numbers would corrupt money values).
         VmValue::Decimal(d) => serde_json::json!(d.to_string()),
         VmValue::String(s) => serde_json::json!(s.as_str()),
         VmValue::Bytes(bytes) => tagged_bytes_json(bytes),
         VmValue::Bool(b) => serde_json::json!(b),
         VmValue::Nil => serde_json::Value::Null,
-        VmValue::List(list) => {
-            serde_json::Value::Array(list.iter().map(vm_value_to_json).collect())
-        }
-        VmValue::Dict(d) => vm_value_dict_to_json(d),
+        VmValue::List(list) => guard_recursion(|| list.iter().map(vm_value_to_json).collect()),
+        VmValue::Set(set) => guard_recursion(|| set.iter().map(vm_value_to_json).collect()),
+        VmValue::Pair(pair) => guard_recursion(|| {
+            serde_json::Value::Array(vec![vm_value_to_json(&pair.0), vm_value_to_json(&pair.1)])
+        }),
+        VmValue::Dict(d) => guard_recursion(|| vm_value_dict_to_json(d)),
         VmValue::StructInstance(_) => {
-            vm_value_dict_to_json(&val.struct_fields_map().unwrap_or_default())
+            guard_recursion(|| vm_value_dict_to_json(&val.struct_fields_map().unwrap_or_default()))
         }
         _ => serde_json::json!(val.display()),
     }

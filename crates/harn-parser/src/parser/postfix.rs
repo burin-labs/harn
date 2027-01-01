@@ -7,12 +7,19 @@ use super::state::Parser;
 
 impl Parser {
     pub(super) fn parse_postfix(&mut self) -> Result<Expression, ParserError> {
-        let expr = Box::new(self.parse_primary()?);
-        self.parse_postfix_suffixes(expr)
+        self.with_chain(|parser| {
+            let expr = Box::new(parser.parse_primary()?);
+            parser.parse_postfix_suffixes(expr)
+        })
     }
 
     fn parse_postfix_suffixes(&mut self, mut expr: Expression) -> Result<Expression, ParserError> {
+        let mut has_suffix = false;
         loop {
+            if has_suffix {
+                self.add_chain_link()?;
+            }
+            has_suffix = true;
             if self.check_skip_newlines(&TokenKind::Dot)
                 || self.check_skip_newlines(&TokenKind::QuestionDot)
             {

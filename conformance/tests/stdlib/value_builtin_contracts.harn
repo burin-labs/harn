@@ -1,0 +1,26 @@
+pipeline test(harness: Harness) {
+  assert_eq("héy".split(""), ["h", "é", "y"])
+  assert_eq(split("", ""), [])
+  assert_eq("a,,b".split(","), ["a", "", "b"])
+  assert_eq(min("b", "a"), "a")
+  assert_eq(max(["b", "c", "a"]), "c")
+  assert_eq(min([3, 1, 2]), 1)
+  assert_eq(max(1, 2.5), 2.5)
+  assert_eq(min(7), 7)
+  assert_eq(min([]), nil)
+  const mixed: list<any> = [1, "a"]
+  harness.stdio.println(unwrap_err(try { min(mixed) }))
+  harness.stdio.println(unwrap_err(try { max(nil, 1) }))
+  const values = {pair: pair(1, "x"), wait: 1500ms, outcome: Ok(5), call: { -> 1 }}
+  harness.stdio.println(json_stringify(values))
+  harness.stdio.println(json_stringify_pretty({pair: pair(1, "x"), wait: 1500ms}))
+  assert_eq(1e3, 1000.0)
+  assert_eq(1.5e-3, 0.0015)
+  assert_eq(2E+2, 200.0)
+  assert_eq(type_of(1e21), "float")
+  assert_eq(len([1.0, 0.0 / 0.0]), 2)
+  assert_eq(jq({a: "", b: 0}, "(.a | not), (.b | not)"), [false, false])
+  assert_eq(jq([{a: nil}, {a: false}, {a: 0}], ".[] | select(.a)"), [{a: 0}])
+  assert_eq(toml_stringify(toml_parse("a = inf")), "a = inf\n")
+  assert_eq((1..3).to_list(), [1, 2])
+}

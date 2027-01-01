@@ -210,7 +210,7 @@ diagnostic_codes! {
     ParserUnexpectedCharacter, "HARN-PAR-003", Par, "lexer found an unexpected character";
     ParserUnterminatedString, "HARN-PAR-004", Par, "string literal is unterminated";
     ParserUnterminatedBlockComment, "HARN-PAR-005", Par, "block comment is unterminated";
-    ParserIntegerLiteralOutOfRange, "HARN-PAR-006", Par, "integer literal is out of range for int (i64)";
+    ParserNumberLiteralOutOfRange, "HARN-PAR-006", Par, "number literal is out of range for its type";
     ParserRemovedRangeSyntax, "HARN-PAR-007", Par, "the `start to end` range spelling was removed";
     CompilerError, "HARN-CMP-001", Cmp, "the program failed to compile to bytecode";
     UndefinedVariable, "HARN-NAM-001", Nam, "variable name cannot be resolved";

@@ -32,26 +32,48 @@ fn abs_impl(args: &[VmValue], _out: &mut String) -> Result<VmValue, VmError> {
 
 #[harn_builtin(exposure = "pure", sig = "min(...args: any) -> any", category = "math")]
 fn min_impl(args: &[VmValue], _out: &mut String) -> Result<VmValue, VmError> {
-    Ok(fold_extreme(args, std::cmp::Ordering::Less))
+    fold_extreme("min", args, std::cmp::Ordering::Less)
 }
 
 #[harn_builtin(exposure = "pure", sig = "max(...args: any) -> any", category = "math")]
 fn max_impl(args: &[VmValue], _out: &mut String) -> Result<VmValue, VmError> {
-    Ok(fold_extreme(args, std::cmp::Ordering::Greater))
+    fold_extreme("max", args, std::cmp::Ordering::Greater)
 }
 
-/// Folds `min`/`max` across every argument with numeric promotion. Fewer than
-/// two arguments, or any non-numeric pair, yields nil.
-fn fold_extreme(args: &[VmValue], keep: std::cmp::Ordering) -> VmValue {
+/// Folds `min`/`max` over the arguments, or over the items of a lone list.
+/// Numbers promote and strings order by code point; values that share no order
+/// are a type error. An empty list yields nil, as `list.min()` does.
+fn fold_extreme(
+    name: &str,
+    args: &[VmValue],
+    keep: std::cmp::Ordering,
+) -> Result<VmValue, VmError> {
     use rust_decimal::Decimal;
-    if args.len() < 2 {
-        return VmValue::Nil;
-    }
+    let values = match args {
+        [VmValue::List(items)] => items.as_slice(),
+        _ => args,
+    };
+    let Some((first, rest)) = values.split_first() else {
+        return match args {
+            [] => Err(VmError::TypeError(format!(
+                "{name}: expected at least one value"
+            ))),
+            _ => Ok(VmValue::Nil),
+        };
+    };
     let pick = |x: f64, y: f64| if keep.is_lt() { x.min(y) } else { x.max(y) };
     let pick_decimal = |x: Decimal, y: Decimal| if x.cmp(&y) == keep { x } else { y };
-    args[1..]
-        .iter()
-        .fold(args[0].clone(), |acc, next| match (&acc, next) {
+    if !matches!(
+        first,
+        VmValue::Int(_) | VmValue::Float(_) | VmValue::Decimal(_) | VmValue::String(_)
+    ) {
+        return Err(VmError::TypeError(format!(
+            "{name}: expected numbers or strings, got {}",
+            first.type_name()
+        )));
+    }
+    rest.iter().try_fold(first.clone(), |acc, next| {
+        Ok(match (&acc, next) {
             (VmValue::Int(x), VmValue::Int(y)) => {
                 VmValue::Int(if x.cmp(y) == keep { *x } else { *y })
             }
@@ -65,8 +87,22 @@ fn fold_extreme(args: &[VmValue], keep: std::cmp::Ordering) -> VmValue {
             (VmValue::Int(x), VmValue::Decimal(y)) => {
                 VmValue::decimal(pick_decimal(Decimal::from(*x), **y))
             }
-            _ => VmValue::Nil,
+            (VmValue::String(x), VmValue::String(y)) => {
+                if x.cmp(y) == keep {
+                    acc.clone()
+                } else {
+                    next.clone()
+                }
+            }
+            _ => {
+                return Err(VmError::TypeError(format!(
+                    "{name}: cannot compare {} and {}",
+                    acc.type_name(),
+                    next.type_name()
+                )))
+            }
         })
+    })
 }
 
 #[harn_builtin(

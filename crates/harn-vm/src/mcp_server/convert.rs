@@ -1,3 +1,4 @@
+pub(crate) use crate::value::json::vm_value_to_json;
 use crate::value::VmValue;
 
 /// Convert a VmValue returned by a prompt handler into MCP messages.
@@ -164,37 +165,6 @@ pub(super) fn vm_value_to_content(value: &VmValue) -> Vec<serde_json::Value> {
         }
     } else {
         vec![serde_json::json!({ "type": "text", "text": value.display() })]
-    }
-}
-
-/// Convert a VmValue to a serde_json::Value.
-pub(crate) fn vm_value_to_json(value: &VmValue) -> serde_json::Value {
-    match value {
-        VmValue::Nil => serde_json::Value::Null,
-        VmValue::Bool(b) => serde_json::json!(b),
-        VmValue::Int(n) => serde_json::json!(n),
-        VmValue::Float(f) => serde_json::json!(f),
-        // Decimal serializes as a string to preserve exact precision.
-        VmValue::Decimal(d) => serde_json::json!(d.to_string()),
-        VmValue::String(s) => serde_json::json!(&**s),
-        VmValue::List(items) => {
-            serde_json::Value::Array(items.iter().map(vm_value_to_json).collect())
-        }
-        VmValue::Dict(d) => {
-            let mut map = serde_json::Map::new();
-            for (k, v) in d.iter() {
-                map.insert(k.to_string(), vm_value_to_json(v));
-            }
-            serde_json::Value::Object(map)
-        }
-        VmValue::StructInstance { .. } => {
-            let mut map = serde_json::Map::new();
-            for (k, v) in value.struct_fields_map().unwrap_or_default().iter() {
-                map.insert(k.to_string(), vm_value_to_json(v));
-            }
-            serde_json::Value::Object(map)
-        }
-        _ => serde_json::json!(value.display()),
     }
 }
 

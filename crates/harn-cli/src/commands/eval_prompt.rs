@@ -34,7 +34,7 @@ use harn_vm::stdlib::template::{
     render_template_to_string_with_branch_trace, BranchDecision, LlmRenderContext,
     LlmRenderContextGuard,
 };
-use harn_vm::value::VmValue;
+use harn_vm::value::{json::vm_value_to_json, VmValue};
 use serde_json::Value as JsonValue;
 
 use crate::cli::{EvalPromptArgs, EvalPromptMode, EvalPromptOutput};
@@ -497,33 +497,6 @@ fn render_fleet(
             }
         })
         .collect()
-}
-
-fn vm_value_to_json(value: &VmValue) -> JsonValue {
-    match value {
-        VmValue::Nil => JsonValue::Null,
-        VmValue::Bool(b) => JsonValue::Bool(*b),
-        VmValue::Int(i) => JsonValue::Number((*i).into()),
-        VmValue::Float(f) => serde_json::Number::from_f64(*f)
-            .map(JsonValue::Number)
-            .unwrap_or(JsonValue::Null),
-        // Decimal as a string to preserve exact precision (was the `<decimal>`
-        // sentinel, which dropped the value).
-        VmValue::Decimal(d) => JsonValue::String(d.to_string()),
-        VmValue::String(s) => JsonValue::String(s.to_string()),
-        VmValue::List(items) => JsonValue::Array(items.iter().map(vm_value_to_json).collect()),
-        VmValue::Dict(d) => {
-            let mut map = serde_json::Map::new();
-            for (k, v) in d.iter() {
-                map.insert(k.to_string(), vm_value_to_json(v));
-            }
-            JsonValue::Object(map)
-        }
-        // Anything else (closures, handles, etc.) is unlikely to appear
-        // in a capability snapshot but we surface a sentinel so callers
-        // don't crash on a future-added kind.
-        other => JsonValue::String(format!("<{}>", other.type_name())),
-    }
 }
 
 // ─── Run mode ──────────────────────────────────────────────────────────────

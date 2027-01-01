@@ -136,7 +136,7 @@ pub(super) fn run_with_code_index(
     args: &[VmValue],
 ) -> Result<VmValue, HostlibError> {
     let raw = dict_arg(BUILTIN, args)?;
-    let json = crate::json::vm_dict_to_json(raw.as_ref());
+    let json = harn_vm::value::json::vm_value_dict_to_json(raw.as_ref());
     let request: Request =
         serde_json::from_value(json).map_err(|error| HostlibError::InvalidParameter {
             builtin: BUILTIN,
@@ -722,7 +722,7 @@ mod tests {
         let VmValue::Dict(result) = &result else {
             panic!("result missing")
         };
-        let mut invalid = crate::json::vm_dict_to_json(result);
+        let mut invalid = harn_vm::value::json::vm_value_dict_to_json(result);
         invalid["proof"]["files"][0]["syntax"]["status"] = serde_json::json!("green");
         assert!(crate::schemas::validate_response(
             BUILTIN,

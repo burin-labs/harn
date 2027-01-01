@@ -621,6 +621,10 @@ pub(crate) fn format_duration(ms: u64) -> String {
 }
 
 pub(crate) fn format_float(f: f64) -> String {
+    let magnitude = f.abs();
+    if magnitude >= 1e17 || (magnitude > 0.0 && magnitude < 1e-6) {
+        return format!("{f:e}");
+    }
     let s = f.to_string();
     if s.contains('.') {
         s
@@ -710,7 +714,22 @@ pub(crate) fn is_simple_expr(node: &SNode) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{column_after, last_line_width, text_width};
+    use super::{column_after, format_float, last_line_width, text_width};
+
+    #[test]
+    fn float_literals_keep_their_value_and_stay_short() {
+        for (value, expected) in [
+            (1000.0, "1000.0"),
+            (0.0015, "0.0015"),
+            (1e21, "1e21"),
+            (1.5e-9, "1.5e-9"),
+            (f64::MAX, "1.7976931348623157e308"),
+        ] {
+            let printed = format_float(value);
+            assert_eq!(printed, expected);
+            assert_eq!(printed.parse::<f64>().unwrap(), value);
+        }
+    }
 
     #[test]
     fn text_width_counts_columns_not_chars_or_bytes() {

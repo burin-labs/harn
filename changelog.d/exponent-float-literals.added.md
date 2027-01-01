@@ -1,0 +1,1 @@
+- Float literals accept an exponent: `1e21`, `1.5e-7`, `2E+3`.

@@ -20,6 +20,15 @@ pub fn split_separator_required() -> VmError {
     ))
 }
 
+/// Split `text` on every `separator`. An empty separator yields the characters.
+pub fn split_string(text: &str, separator: &str) -> VmValue {
+    if separator.is_empty() {
+        VmValue::strings(text.chars().map(String::from))
+    } else {
+        VmValue::strings(text.split(separator))
+    }
+}
+
 /// Character offsets clamp to the string bounds. Unlike slice indices,
 /// negative substring offsets clamp to zero instead of counting from the end.
 #[expect(

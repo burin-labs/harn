@@ -592,7 +592,7 @@ fn permissions_builtin(backend: &dyn ComputerBackend) -> Result<VmValue, Hostlib
 /// neutral action list. Actions are decoded through `serde_json` so the union
 /// stays defined in exactly one place (the `#[serde(tag = "action")]` enum).
 fn parse_actions(dict: &harn_vm::value::DictMap) -> Result<Vec<ComputerAction>, HostlibError> {
-    let json = crate::json::vm_dict_to_json(dict);
+    let json = harn_vm::value::json::vm_value_dict_to_json(dict);
     let obj = json
         .as_object()
         .ok_or_else(|| HostlibError::InvalidParameter {

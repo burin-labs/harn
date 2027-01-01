@@ -480,7 +480,9 @@ pub fn deep_merge_value(a: &VmValue, b: &VmValue) -> Result<VmValue, VmError> {
         match merged.remove(&key) {
             Some(existing) => match (&existing, &value) {
                 (VmValue::Dict(_), VmValue::Dict(_)) => {
-                    let recursed = deep_merge_value(&existing, &value)?;
+                    let recursed = crate::value::recursion::guard_recursion(|| {
+                        deep_merge_value(&existing, &value)
+                    })?;
                     merged.insert(key, recursed);
                 }
                 _ => {

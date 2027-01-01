@@ -42,6 +42,7 @@ impl crate::vm::Vm {
                     | VmValue::Set(_)
                     | VmValue::Dict(_)
                     | VmValue::String(_)
+                    | VmValue::Range(_)
                     | VmValue::Generator(_)
                     | VmValue::Stream(_)
                     | VmValue::Channel(_)

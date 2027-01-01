@@ -273,6 +273,9 @@ fn contains_value(item: &VmValue, collection: &VmValue) -> bool {
 fn value_to_snode(value: VmValue, span: harn_lexer::Span) -> Option<SNode> {
     let node = match value {
         VmValue::Int(value) => Node::IntLiteral(value),
+        // NaN never equals itself, so a folded NaN would look newly folded
+        // forever. Leave the expression for the VM.
+        VmValue::Float(value) if value.is_nan() => return None,
         VmValue::Float(value) => Node::FloatLiteral(value),
         VmValue::String(value) => Node::StringLiteral(value.to_string()),
         VmValue::Bool(value) => Node::BoolLiteral(value),

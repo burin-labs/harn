@@ -103,7 +103,7 @@
         },
         {
           "name": "constant.numeric.float.harn",
-          "match": "\\b\\d+\\.\\d+\\b"
+          "match": "\\b\\d+(\\.\\d+([eE][+-]?\\d+)?|[eE][+-]?\\d+)\\b"
         },
         {
           "name": "constant.numeric.integer.harn",

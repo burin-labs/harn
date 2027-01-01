@@ -6,7 +6,96 @@ use crate::value::VmValue;
 
 use super::limits::{with_schema_depth, SchemaTraversal};
 use super::type_check::schema_type_name;
-use super::{schema_bool, schema_i64, schema_number, vm_value_to_serde_json};
+use super::{schema_bool, schema_number, vm_value_to_serde_json};
+
+/// How a keyword holds the schemas beneath it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SubschemaShape {
+    Schema,
+    Map,
+    List,
+}
+
+/// Every keyword that holds schemas, as `(canonical name, JSON Schema name,
+/// shape)`. Canonicalization, export, the reference walk, and the validator
+/// preparation pass all read this table.
+pub(super) const SUBSCHEMA_KEYWORDS: &[(&str, &str, SubschemaShape)] = &[
+    ("properties", "properties", SubschemaShape::Map),
+    ("items", "items", SubschemaShape::Schema),
+    (
+        "additional_properties",
+        "additionalProperties",
+        SubschemaShape::Schema,
+    ),
+    ("union", "anyOf", SubschemaShape::List),
+    ("all_of", "allOf", SubschemaShape::List),
+    ("not", "not", SubschemaShape::Schema),
+    ("if", "if", SubschemaShape::Schema),
+    ("then", "then", SubschemaShape::Schema),
+    ("else", "else", SubschemaShape::Schema),
+    ("prefix_items", "prefixItems", SubschemaShape::List),
+    ("contains", "contains", SubschemaShape::Schema),
+    ("property_names", "propertyNames", SubschemaShape::Schema),
+    (
+        "pattern_properties",
+        "patternProperties",
+        SubschemaShape::Map,
+    ),
+    ("dependent_schemas", "dependentSchemas", SubschemaShape::Map),
+    (
+        "unevaluated_properties",
+        "unevaluatedProperties",
+        SubschemaShape::Schema,
+    ),
+    (
+        "unevaluated_items",
+        "unevaluatedItems",
+        SubschemaShape::Schema,
+    ),
+    ("definitions", "definitions", SubschemaShape::Map),
+    ("$defs", "$defs", SubschemaShape::Map),
+];
+
+/// Keywords that bound a length or count, as `(canonical, JSON Schema)`.
+const COUNT_KEYWORDS: &[(&str, &str)] = &[
+    ("min_length", "minLength"),
+    ("max_length", "maxLength"),
+    ("min_items", "minItems"),
+    ("max_items", "maxItems"),
+    ("min_properties", "minProperties"),
+    ("max_properties", "maxProperties"),
+    ("min_contains", "minContains"),
+    ("max_contains", "maxContains"),
+];
+
+/// Numeric bounds, as `(canonical, JSON Schema, exclusive canonical, exclusive
+/// JSON Schema)`.
+const BOUND_KEYWORDS: &[(&str, &str, &str, &str)] = &[
+    ("min", "minimum", "exclusive_min", "exclusiveMinimum"),
+    ("max", "maximum", "exclusive_max", "exclusiveMaximum"),
+];
+
+/// Keywords copied through unchanged.
+const ANNOTATION_KEYWORDS: &[&str] = &[
+    "title",
+    "description",
+    "format",
+    "deprecated",
+    "readOnly",
+    "writeOnly",
+    "example",
+    "examples",
+    "x-harn-type",
+];
+
+/// The value under a keyword's canonical name, else its JSON Schema name.
+fn keyword<'a>(
+    schema: &'a crate::value::DictMap,
+    canonical: &str,
+    json: &str,
+) -> Option<&'a VmValue> {
+    schema.get(canonical).or_else(|| schema.get(json))
+}
 
 fn is_finite_schema_number(value: &VmValue) -> bool {
     match value {
@@ -85,18 +174,8 @@ fn canonicalize_schema_dict(
 ) -> Result<crate::value::DictMap, String> {
     let mut out = crate::value::DictMap::new();
 
-    for key in [
-        "title",
-        "description",
-        "format",
-        "deprecated",
-        "readOnly",
-        "writeOnly",
-        "example",
-        "examples",
-        "x-harn-type",
-    ] {
-        if let Some(value) = schema.get(key) {
+    for key in ANNOTATION_KEYWORDS {
+        if let Some(value) = schema.get(*key) {
             out.insert(crate::value::intern_key(key), value.clone());
         }
     }
@@ -106,40 +185,23 @@ fn canonicalize_schema_dict(
         out.insert(crate::value::intern_key("$ref"), reference.clone());
     }
 
-    if let Some(properties) = schema.get("properties").and_then(VmValue::as_dict) {
-        let mut next = crate::value::DictMap::new();
-        for (key, value) in properties {
-            next.insert(
-                key.clone(),
-                canonicalize_schema_value_with(value, traversal)?,
-            );
-        }
-        out.put("properties", VmValue::dict(next));
-    }
-
-    if let Some(items) = schema.get("items") {
-        out.insert(
-            crate::value::intern_key("items"),
-            canonicalize_schema_value_with(items, traversal)?,
-        );
-    }
-
-    if let Some(additional) = schema
-        .get("additional_properties")
-        .or_else(|| schema.get("additionalProperties"))
-    {
-        match additional {
-            VmValue::Bool(value) => {
-                out.put_bool("additional_properties", *value);
+    for (canonical, json, shape) in SUBSCHEMA_KEYWORDS {
+        let Some(value) = keyword(schema, canonical, json) else {
+            continue;
+        };
+        let normalized = match (shape, value) {
+            // Union spellings are combined below.
+            _ if *canonical == "union" => continue,
+            (_, VmValue::Nil) => continue,
+            (_, VmValue::Bool(_)) if *canonical == "additional_properties" => value.clone(),
+            (SubschemaShape::Schema, schema) => canonicalize_subschema(schema, traversal)?,
+            (SubschemaShape::List, list) => canonicalize_schema_list(canonical, list, traversal)?,
+            (SubschemaShape::Map, VmValue::Dict(schemas)) => {
+                VmValue::dict(canonicalize_schema_map(schemas, traversal)?)
             }
-            VmValue::Dict(_) => {
-                out.insert(
-                    crate::value::intern_key("additional_properties"),
-                    canonicalize_schema_value_with(additional, traversal)?,
-                );
-            }
-            _ => {}
-        }
+            (SubschemaShape::Map, _) => continue,
+        };
+        out.insert(crate::value::intern_key(canonical), normalized);
     }
 
     if let Some(required) = schema.get("required") {
@@ -159,17 +221,25 @@ fn canonicalize_schema_dict(
         out.insert(crate::value::intern_key("enum"), enum_values.clone());
     }
 
-    if let Some(min) = schema.get("min").or_else(|| schema.get("minimum")) {
-        if !is_finite_schema_number(min) {
-            return Err("minimum must be a finite number".to_string());
+    for (canonical, json, exclusive_canonical, exclusive_json) in BOUND_KEYWORDS {
+        let bound = keyword(schema, canonical, json);
+        let exclusive = keyword(schema, exclusive_canonical, exclusive_json);
+        // OpenAPI 3.0 spells an exclusive bound as a flag beside the bound.
+        let (bound, exclusive) = match exclusive {
+            Some(VmValue::Bool(true)) => (None, bound),
+            Some(VmValue::Bool(false)) => (bound, None),
+            exclusive => (bound, exclusive),
+        };
+        for (key, name, value) in [
+            (canonical, json, bound),
+            (exclusive_canonical, exclusive_json, exclusive),
+        ] {
+            let Some(value) = value else { continue };
+            if !is_finite_schema_number(value) {
+                return Err(format!("{name} must be a finite number"));
+            }
+            out.insert(crate::value::intern_key(key), value.clone());
         }
-        out.insert(crate::value::intern_key("min"), min.clone());
-    }
-    if let Some(max) = schema.get("max").or_else(|| schema.get("maximum")) {
-        if !is_finite_schema_number(max) {
-            return Err("maximum must be a finite number".to_string());
-        }
-        out.insert(crate::value::intern_key("max"), max.clone());
     }
     if let Some(multiple_of) = schema
         .get("multiple_of")
@@ -186,17 +256,13 @@ fn canonicalize_schema_dict(
         }
         out.insert(crate::value::intern_key("multiple_of"), multiple_of.clone());
     }
-    if let Some(min_length) = schema.get("min_length").or_else(|| schema.get("minLength")) {
-        out.insert(crate::value::intern_key("min_length"), min_length.clone());
+    for (canonical, json) in COUNT_KEYWORDS {
+        if let Some(value) = keyword(schema, canonical, json) {
+            out.insert(crate::value::intern_key(canonical), value.clone());
+        }
     }
-    if let Some(max_length) = schema.get("max_length").or_else(|| schema.get("maxLength")) {
-        out.insert(crate::value::intern_key("max_length"), max_length.clone());
-    }
-    if let Some(min_items) = schema.get("min_items").or_else(|| schema.get("minItems")) {
-        out.insert(crate::value::intern_key("min_items"), min_items.clone());
-    }
-    if let Some(max_items) = schema.get("max_items").or_else(|| schema.get("maxItems")) {
-        out.insert(crate::value::intern_key("max_items"), max_items.clone());
+    if let Some(dependencies) = keyword(schema, "dependent_required", "dependentRequired") {
+        out.put("dependent_required", dependencies.clone());
     }
     if schema_bool(schema, "unique_items") || schema_bool(schema, "uniqueItems") {
         out.put_bool("unique_items", true);
@@ -207,19 +273,6 @@ fn canonicalize_schema_dict(
 
     if schema_bool(schema, "nullable") {
         out.put_bool("nullable", true);
-    }
-
-    if let Some(definitions) = schema.get("definitions").and_then(VmValue::as_dict) {
-        out.put(
-            "definitions",
-            VmValue::dict(canonicalize_schema_map(definitions, traversal)?),
-        );
-    }
-    if let Some(definitions) = schema.get("$defs").and_then(VmValue::as_dict) {
-        out.put(
-            "$defs",
-            VmValue::dict(canonicalize_schema_map(definitions, traversal)?),
-        );
     }
 
     if let Some(components) = schema.get("components").and_then(VmValue::as_dict) {
@@ -233,42 +286,46 @@ fn canonicalize_schema_dict(
         out.put("components", VmValue::dict(next_components));
     }
 
-    if let Some(union) = schema
-        .get("union")
-        .or_else(|| schema.get("oneOf"))
-        .or_else(|| schema.get("anyOf"))
-    {
-        out.insert(
-            crate::value::intern_key("union"),
-            canonicalize_schema_list(union, traversal)?,
-        );
-    }
-
-    if let Some(all_of) = schema.get("all_of").or_else(|| schema.get("allOf")) {
-        out.insert(
-            crate::value::intern_key("all_of"),
-            canonicalize_schema_list(all_of, traversal)?,
-        );
-    }
-
+    let mut unions = Vec::new();
     match schema.get("type") {
         Some(VmValue::String(type_name)) => {
             let normalized_type = normalize_type_name(type_name);
             out.put_str("type", normalized_type.as_str());
         }
         Some(VmValue::List(type_names)) => {
-            let union = type_names
+            let branches = type_names
                 .iter()
                 .map(|item| {
                     let type_name = normalize_type_name(&item.display());
-                    let mut branch = crate::value::DictMap::new();
-                    branch.put_str("type", type_name.as_str());
-                    VmValue::dict(branch)
+                    VmValue::dict([("type", VmValue::string(type_name))])
                 })
                 .collect::<Vec<_>>();
-            out.put("union", VmValue::list(union));
+            unions.push(VmValue::list(branches));
         }
         _ => {}
+    }
+
+    for key in ["union", "oneOf", "anyOf"] {
+        if let Some(branches) = schema.get(key) {
+            unions.push(canonicalize_schema_list(key, branches, traversal)?);
+        }
+    }
+    // A canonical schema has one union slot, so further unions become
+    // conjuncts instead of replacing the first.
+    let mut unions = unions.into_iter();
+    if let Some(first) = unions.next() {
+        out.put("union", first);
+    }
+    let mut conjuncts = unions
+        .map(|branches| VmValue::dict([("union", branches)]))
+        .peekable();
+    if conjuncts.peek().is_some() {
+        let mut all_of = match out.get("all_of") {
+            Some(VmValue::List(existing)) => existing.to_vec(),
+            _ => Vec::new(),
+        };
+        all_of.extend(conjuncts);
+        out.put("all_of", VmValue::list(all_of));
     }
 
     if out.get("x-harn-type").map(|v| v.display()) == Some("set".to_string()) {
@@ -278,31 +335,45 @@ fn canonicalize_schema_dict(
     Ok(out)
 }
 
+/// Canonicalize a nested schema. JSON Schema also lets one be a boolean: `true`
+/// accepts anything and `false` accepts nothing.
+fn canonicalize_subschema(
+    schema: &VmValue,
+    traversal: &mut SchemaTraversal,
+) -> Result<VmValue, String> {
+    match schema {
+        VmValue::Bool(true) => Ok(VmValue::dict(crate::value::DictMap::new())),
+        VmValue::Bool(false) => Ok(VmValue::dict([(
+            "not",
+            VmValue::dict(crate::value::DictMap::new()),
+        )])),
+        _ => canonicalize_schema_value_with(schema, traversal),
+    }
+}
+
 fn canonicalize_schema_map(
     source: &crate::value::DictMap,
     traversal: &mut SchemaTraversal,
 ) -> Result<crate::value::DictMap, String> {
     let mut next = crate::value::DictMap::new();
     for (key, value) in source {
-        next.insert(
-            key.clone(),
-            canonicalize_schema_value_with(value, traversal)?,
-        );
+        next.insert(key.clone(), canonicalize_subschema(value, traversal)?);
     }
     Ok(next)
 }
 
 fn canonicalize_schema_list(
+    name: &str,
     value: &VmValue,
     traversal: &mut SchemaTraversal,
 ) -> Result<VmValue, String> {
     let list = match value {
         VmValue::List(list) => list,
-        _ => return Err("schema union/all_of must be a list".to_string()),
+        _ => return Err(format!("schema {name} must be a list")),
     };
     Ok(VmValue::list(
         list.iter()
-            .map(|value| canonicalize_schema_value_with(value, traversal))
+            .map(|value| canonicalize_subschema(value, traversal))
             .collect::<Result<Vec<_>, _>>()?,
     ))
 }
@@ -376,67 +447,25 @@ fn validate_ref_graph_dict_inner(
         }
     }
 
-    if let Some(VmValue::Dict(properties)) = schema.get("properties") {
-        for (name, child) in properties.iter() {
-            validate_ref_graph_value(
-                child,
-                root_schema,
-                &format!("{pointer}/properties/{}", encode_json_pointer_segment(name)),
-                traversal,
-                stack,
-                checked,
-            )?;
-        }
-    }
-    if let Some(items) = schema.get("items") {
-        validate_ref_graph_value(
-            items,
-            root_schema,
-            &format!("{pointer}/items"),
-            traversal,
-            stack,
-            checked,
-        )?;
-    }
-    if let Some(extra) = schema.get("additional_properties") {
-        validate_ref_graph_value(
-            extra,
-            root_schema,
-            &format!("{pointer}/additional_properties"),
-            traversal,
-            stack,
-            checked,
-        )?;
-    }
-    for key in ["union", "all_of"] {
-        if let Some(VmValue::List(branches)) = schema.get(key) {
-            for (index, branch) in branches.iter().enumerate() {
-                validate_ref_graph_value(
-                    branch,
-                    root_schema,
-                    &format!("{pointer}/{key}/{index}"),
-                    traversal,
-                    stack,
-                    checked,
-                )?;
-            }
-        }
-    }
-    for container in ["definitions", "$defs"] {
-        if let Some(VmValue::Dict(definitions)) = schema.get(container) {
-            for (name, child) in definitions.iter() {
-                validate_ref_graph_value(
-                    child,
-                    root_schema,
-                    &format!(
-                        "{pointer}/{container}/{}",
-                        encode_json_pointer_segment(name)
-                    ),
-                    traversal,
-                    stack,
-                    checked,
-                )?;
-            }
+    for (keyword, _, shape) in SUBSCHEMA_KEYWORDS {
+        let children: Vec<(String, &VmValue)> = match schema.get(*keyword) {
+            Some(VmValue::List(branches)) => branches
+                .iter()
+                .enumerate()
+                .map(|(index, child)| (format!("{pointer}/{keyword}/{index}"), child))
+                .collect(),
+            Some(VmValue::Dict(children)) if *shape == SubschemaShape::Map => children
+                .iter()
+                .map(|(name, child)| {
+                    let name = encode_json_pointer_segment(name);
+                    (format!("{pointer}/{keyword}/{name}"), child)
+                })
+                .collect(),
+            Some(child) => vec![(format!("{pointer}/{keyword}"), child)],
+            None => continue,
+        };
+        for (pointer, child) in children {
+            validate_ref_graph_value(child, root_schema, &pointer, traversal, stack, checked)?;
         }
     }
     if let Some(schemas) = schema
@@ -509,9 +538,10 @@ fn canonical_to_json_schema_with(
     traversal: &mut SchemaTraversal,
 ) -> Result<serde_json::Value, String> {
     with_schema_depth(traversal, |traversal| {
-        let schema_dict = match schema.as_dict() {
-            Some(dict) => dict,
-            None => return Ok(serde_json::json!({})),
+        let schema_dict = match schema {
+            VmValue::Dict(dict) => dict,
+            VmValue::Bool(value) => return Ok(serde_json::Value::Bool(*value)),
+            _ => return Ok(serde_json::json!({})),
         };
         let mut out = serde_json::Map::new();
 
@@ -565,11 +595,35 @@ fn canonical_to_json_schema_with(
             }
         }
 
-        if let Some(min) = schema_number(schema_dict, "min") {
-            out.insert("minimum".to_string(), serde_json::Value::Number(min));
-        }
-        if let Some(max) = schema_number(schema_dict, "max") {
-            out.insert("maximum".to_string(), serde_json::Value::Number(max));
+        for (canonical, json, exclusive_canonical, exclusive_json) in BOUND_KEYWORDS {
+            let bound = schema_number(schema_dict, canonical);
+            let exclusive = schema_number(schema_dict, exclusive_canonical);
+            if !openapi_style {
+                out.extend(bound.map(|bound| (json.to_string(), bound.into())));
+                out.extend(exclusive.map(|bound| (exclusive_json.to_string(), bound.into())));
+                continue;
+            }
+            // OpenAPI 3.0 holds one bound and a flag, so export the tighter.
+            let exclusive = exclusive.filter(|exclusive| {
+                let Some(bound) = bound.as_ref().and_then(serde_json::Number::as_f64) else {
+                    return true;
+                };
+                exclusive.as_f64().is_some_and(|exclusive| {
+                    if *canonical == "min" {
+                        exclusive >= bound
+                    } else {
+                        exclusive <= bound
+                    }
+                })
+            });
+            if exclusive.is_some() {
+                out.insert(exclusive_json.to_string(), serde_json::Value::Bool(true));
+            }
+            out.extend(
+                exclusive
+                    .or(bound)
+                    .map(|bound| (json.to_string(), bound.into())),
+            );
         }
         if let Some(multiple_of) = schema_number(schema_dict, "multiple_of") {
             out.insert(
@@ -577,17 +631,16 @@ fn canonical_to_json_schema_with(
                 serde_json::Value::Number(multiple_of),
             );
         }
-        if let Some(min_length) = schema_i64(schema_dict, "min_length") {
-            out.insert("minLength".to_string(), serde_json::json!(min_length));
+        for (canonical, json) in COUNT_KEYWORDS {
+            if let Some(count) = schema_number(schema_dict, canonical) {
+                out.insert(json.to_string(), serde_json::Value::Number(count));
+            }
         }
-        if let Some(max_length) = schema_i64(schema_dict, "max_length") {
-            out.insert("maxLength".to_string(), serde_json::json!(max_length));
-        }
-        if let Some(min_items) = schema_i64(schema_dict, "min_items") {
-            out.insert("minItems".to_string(), serde_json::json!(min_items));
-        }
-        if let Some(max_items) = schema_i64(schema_dict, "max_items") {
-            out.insert("maxItems".to_string(), serde_json::json!(max_items));
+        if let Some(dependencies) = schema_dict.get("dependent_required") {
+            out.insert(
+                "dependentRequired".to_string(),
+                vm_value_to_serde_json(dependencies),
+            );
         }
         if schema_bool(schema_dict, "unique_items") {
             out.insert("uniqueItems".to_string(), serde_json::Value::Bool(true));
@@ -610,25 +663,18 @@ fn canonical_to_json_schema_with(
                 serde_json::Value::Array(enum_values.iter().map(vm_value_to_serde_json).collect()),
             );
         }
-        if let Some(VmValue::Dict(item_schema)) = schema_dict.get("items") {
-            out.insert(
-                "items".to_string(),
-                canonical_to_json_schema_with(
-                    &VmValue::Dict(item_schema.clone()),
-                    openapi_style,
-                    traversal,
-                )?,
-            );
-        }
-        if let Some(VmValue::Dict(properties)) = schema_dict.get("properties") {
-            let mut props = serde_json::Map::new();
-            for (name, child) in properties.iter() {
-                props.insert(
-                    name.to_string(),
-                    canonical_to_json_schema_with(child, openapi_style, traversal)?,
+        for (canonical, json, shape) in SUBSCHEMA_KEYWORDS {
+            // Definitions stay out of the nullable rewrite below, and a union
+            // may collapse to OpenAPI's `nullable`.
+            if matches!(*canonical, "union" | "definitions" | "$defs") {
+                continue;
+            }
+            if let Some(value) = schema_dict.get(*canonical) {
+                out.insert(
+                    json.to_string(),
+                    export_subschemas(value, *shape, openapi_style, traversal)?,
                 );
             }
-            out.insert("properties".to_string(), serde_json::Value::Object(props));
         }
         if let Some(VmValue::List(required)) = schema_dict.get("required") {
             out.insert(
@@ -644,45 +690,31 @@ fn canonical_to_json_schema_with(
             out.entry("required".to_string())
                 .or_insert_with(|| serde_json::Value::Array(Vec::new()));
         }
-        if let Some(extra) = schema_dict.get("additional_properties") {
-            let exported = match extra {
-                VmValue::Bool(value) => serde_json::Value::Bool(*value),
-                VmValue::Dict(_) => canonical_to_json_schema_with(extra, openapi_style, traversal)?,
-                _ => serde_json::Value::Bool(true),
-            };
-            out.insert("additionalProperties".to_string(), exported);
-        }
         if let Some(VmValue::List(union_schemas)) = schema_dict.get("union") {
-            let mut branches = union_schemas
+            let branches = union_schemas
                 .iter()
                 .map(|value| canonical_to_json_schema_with(value, openapi_style, traversal))
                 .collect::<Result<Vec<_>, _>>()?;
-            if openapi_style && branches.len() == 2 {
-                let null_index = branches.iter().position(json_schema_is_null_type);
-                if let Some(null_index) = null_index {
-                    let other_index = usize::from(null_index == 0);
-                    if let Some(other_type) = branches[other_index].as_object_mut() {
-                        other_type.insert("nullable".to_string(), serde_json::Value::Bool(true));
-                        return Ok(serde_json::Value::Object(other_type.clone()));
-                    }
-                }
+            let null_index = branches
+                .iter()
+                .position(json_schema_is_null_type)
+                .filter(|_| openapi_style && branches.len() == 2);
+            let collapsed = null_index.and_then(|null_index| {
+                branches[1 - null_index]
+                    .as_object()
+                    .filter(|branch| branch.keys().all(|key| !out.contains_key(key)))
+                    .cloned()
+            });
+            if let Some(branch) = collapsed {
+                out.extend(branch);
+                out.insert("nullable".to_string(), serde_json::Value::Bool(true));
+            } else {
+                // Canonical Harn unions have inclusive "matches any branch"
+                // semantics, including when the input used JSON Schema's `oneOf`
+                // spelling. Export them as `anyOf` so overlapping branches remain
+                // valid instead of acquiring an exclusivity constraint.
+                out.insert("anyOf".to_string(), serde_json::Value::Array(branches));
             }
-            // Canonical Harn unions have inclusive "matches any branch"
-            // semantics, including when the input used JSON Schema's `oneOf`
-            // spelling. Export them as `anyOf` so overlapping branches remain
-            // valid instead of acquiring an exclusivity constraint.
-            out.insert("anyOf".to_string(), serde_json::Value::Array(branches));
-        }
-        if let Some(VmValue::List(all_of)) = schema_dict.get("all_of") {
-            out.insert(
-                "allOf".to_string(),
-                serde_json::Value::Array(
-                    all_of
-                        .iter()
-                        .map(|value| canonical_to_json_schema_with(value, openapi_style, traversal))
-                        .collect::<Result<Vec<_>, _>>()?,
-                ),
-            );
         }
 
         if schema_bool(schema_dict, "nullable") {
@@ -702,7 +734,9 @@ fn canonical_to_json_schema_with(
                 // null independently of `type`. Keep root definitions and
                 // properties anchored while widening their conjunction.
                 let mut constraints = serde_json::Map::new();
-                for key in ["$ref", "enum", "const", "allOf", "anyOf"] {
+                for key in [
+                    "$ref", "enum", "const", "allOf", "anyOf", "not", "if", "then", "else",
+                ] {
                     if let Some(value) = out.remove(key) {
                         constraints.insert(key.to_string(), value);
                     }
@@ -719,45 +753,24 @@ fn canonical_to_json_schema_with(
             }
         }
 
-        if let Some(VmValue::Dict(definitions)) = schema_dict.get("definitions") {
-            let mut exported = serde_json::Map::new();
-            for (name, child) in definitions.iter() {
-                exported.insert(
-                    name.to_string(),
-                    canonical_to_json_schema_with(child, openapi_style, traversal)?,
+        for key in ["definitions", "$defs"] {
+            if let Some(definitions) = schema_dict.get(key) {
+                out.insert(
+                    key.to_string(),
+                    export_subschemas(definitions, SubschemaShape::Map, openapi_style, traversal)?,
                 );
             }
-            out.insert(
-                "definitions".to_string(),
-                serde_json::Value::Object(exported),
-            );
-        }
-        if let Some(VmValue::Dict(definitions)) = schema_dict.get("$defs") {
-            let mut exported = serde_json::Map::new();
-            for (name, child) in definitions.iter() {
-                exported.insert(
-                    name.to_string(),
-                    canonical_to_json_schema_with(child, openapi_style, traversal)?,
-                );
-            }
-            out.insert("$defs".to_string(), serde_json::Value::Object(exported));
         }
         if let Some(VmValue::Dict(components)) = schema_dict.get("components") {
             let mut next_components = serde_json::Map::new();
             for (key, value) in components.iter() {
                 if key.as_str() == "schemas" {
-                    let schema_map = value.as_dict().cloned().unwrap_or_default();
-                    let mut exported_schemas = serde_json::Map::new();
-                    for (name, child) in schema_map.iter() {
-                        exported_schemas.insert(
-                            name.to_string(),
-                            canonical_to_json_schema_with(child, openapi_style, traversal)?,
-                        );
-                    }
-                    next_components.insert(
-                        "schemas".to_string(),
-                        serde_json::Value::Object(exported_schemas),
-                    );
+                    let schemas = value
+                        .as_dict()
+                        .map(|schemas| export_schema_map(schemas, openapi_style, traversal))
+                        .transpose()?
+                        .unwrap_or_default();
+                    next_components.insert("schemas".to_string(), schemas.into());
                 } else {
                     next_components.insert(key.to_string(), vm_value_to_serde_json(value));
                 }
@@ -768,24 +781,48 @@ fn canonical_to_json_schema_with(
             );
         }
 
-        for key in [
-            "title",
-            "description",
-            "format",
-            "deprecated",
-            "readOnly",
-            "writeOnly",
-            "example",
-            "examples",
-            "x-harn-type",
-        ] {
-            if let Some(value) = schema_dict.get(key) {
+        for key in ANNOTATION_KEYWORDS {
+            if let Some(value) = schema_dict.get(*key) {
                 out.insert(key.to_string(), vm_value_to_serde_json(value));
             }
         }
 
         Ok(serde_json::Value::Object(out))
     })
+}
+
+/// Export the schema, schema map, or schema list under a canonical keyword.
+fn export_subschemas(
+    value: &VmValue,
+    shape: SubschemaShape,
+    openapi_style: bool,
+    traversal: &mut SchemaTraversal,
+) -> Result<serde_json::Value, String> {
+    match value {
+        VmValue::List(schemas) => schemas
+            .iter()
+            .map(|schema| canonical_to_json_schema_with(schema, openapi_style, traversal))
+            .collect::<Result<Vec<_>, _>>()
+            .map(serde_json::Value::Array),
+        VmValue::Dict(schemas) if shape == SubschemaShape::Map => {
+            export_schema_map(schemas, openapi_style, traversal).map(serde_json::Value::Object)
+        }
+        schema => canonical_to_json_schema_with(schema, openapi_style, traversal),
+    }
+}
+
+fn export_schema_map(
+    schemas: &crate::value::DictMap,
+    openapi_style: bool,
+    traversal: &mut SchemaTraversal,
+) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    schemas
+        .iter()
+        .map(|(name, schema)| {
+            canonical_to_json_schema_with(schema, openapi_style, traversal)
+                .map(|schema| (name.to_string(), schema))
+        })
+        .collect()
 }
 
 fn json_schema_is_null_type(value: &serde_json::Value) -> bool {
