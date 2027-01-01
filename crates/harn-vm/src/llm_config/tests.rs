@@ -266,6 +266,23 @@ fn explicit_user_provider_file_preserves_home_fallback_contract() {
 }
 
 #[test]
+fn a_broken_provider_file_is_named_without_quoting_it() {
+    for content in [
+        "[providers.probe]\nextra_headers = \"made-up-secret\"\n",
+        "[providers.probe]\nextra_headers = { x-key = \"made-up-secret\n",
+    ] {
+        let Err(error) = parse_config_toml(content) else {
+            panic!("the fixture must not parse");
+        };
+        assert!(error.to_string().contains("made-up-secret"), "control");
+        assert_eq!(
+            super::loading::unusable_config_message("providers.toml", content, error.span()),
+            "[llm_config] providers.toml is not used: invalid provider settings at line 2"
+        );
+    }
+}
+
+#[test]
 fn partial_provider_overlay_preserves_builtin_provider_metadata() {
     let overlay = parse_config_toml(
         r#"
