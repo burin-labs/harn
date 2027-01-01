@@ -609,9 +609,15 @@ pub(crate) async fn sweep_retention_unchecked<S: SessionStore + ?Sized>(
     let sink = store.hooks().archive_sink.clone();
     let result = async move {
         let mut report = SweepReport::default();
-        let sessions = store.list(ListFilter::default()).await?;
-        for session in sessions {
-            if policy.should_hard_delete(&session, now_ms) {
+        let sessions = list_all_sessions(store).await?;
+        let last_use = super::retention::last_use_with_relatives(&sessions);
+        for (session, updated_at_ms) in sessions.into_iter().zip(last_use) {
+            // Only for the decision; the archive gets the session as it is.
+            let judged = SessionMeta {
+                updated_at_ms,
+                ..session.clone()
+            };
+            if policy.should_hard_delete(&judged, now_ms) {
                 if let Some(sink) = sink.as_ref() {
                     let tombstone = Tombstone {
                         session_id: session.id.clone(),
@@ -626,8 +632,8 @@ pub(crate) async fn sweep_retention_unchecked<S: SessionStore + ?Sized>(
                 }
                 store.hard_delete(&session.id).await?;
                 report.hard_deleted += 1;
-            } else if policy.should_soft_delete(&session, now_ms) {
-                if policy.should_archive(&session, now_ms) {
+            } else if policy.should_soft_delete(&judged, now_ms) {
+                if policy.should_archive(&judged, now_ms) {
                     if let Some(sink) = sink.as_ref() {
                         let events = read_all_events(store, &session.id).await?;
                         sink.archive(&session, &events).await?;
@@ -661,6 +667,23 @@ pub(crate) async fn sweep_retention_unchecked<S: SessionStore + ?Sized>(
 #[async_trait]
 pub trait SessionImporter: SessionStore {
     async fn import(&self, request: ImportSession) -> StoreResult<ImportResult>;
+}
+
+/// Every session in the store, which hands them out in pages.
+async fn list_all_sessions<S: SessionStore + ?Sized>(store: &S) -> StoreResult<Vec<SessionMeta>> {
+    let mut all: Vec<SessionMeta> = Vec::new();
+    loop {
+        let page = store
+            .list(ListFilter {
+                cursor: all.last().map(|session| session.id.clone()),
+                ..ListFilter::default()
+            })
+            .await?;
+        if page.is_empty() {
+            return Ok(all);
+        }
+        all.extend(page);
+    }
 }
 
 /// Drain every event for a session via repeated paginated reads. Used
