@@ -64,8 +64,8 @@ pub use semantics::{char_substring, split_separator_required, split_string, stri
 pub use set::VmSet;
 pub use storage_json::vm_to_storage_json;
 pub use structural::{
-    compare_values, dedup_values, try_compare_values, value_equality_hash_key, value_identity_key,
-    value_structural_hash_key, values_equal, values_identical,
+    compare_values, dedup_values, scalar_ordering, try_compare_values, value_equality_hash_key,
+    value_identity_key, value_structural_hash_key, values_equal, values_identical,
 };
 
 #[cfg(test)]

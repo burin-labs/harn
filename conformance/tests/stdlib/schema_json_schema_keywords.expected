@@ -26,6 +26,8 @@ boolean property: accepts=true rejects=true
 {"exclusiveMinimum":true,"maximum":9,"minimum":3,"type":"integer"}
 {"description":"d","minLength":3,"nullable":true,"type":"string"}
 at root: not cannot test the Harn type 'decimal'
+at root: not cannot test the Harn type 'decimal'
+at root: not cannot test the Harn type 'closure'
 at root: contains cannot test the Harn type 'duration'
 at root: patternProperties cannot test the Harn type 'decimal'
 at root: not cannot test the Harn type 'decimal'

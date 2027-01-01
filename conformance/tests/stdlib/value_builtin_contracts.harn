@@ -7,6 +7,17 @@ pipeline test(harness: Harness) {
   assert_eq(min([3, 1, 2]), 1)
   assert_eq(max(1, 2.5), 2.5)
   assert_eq(min(7), 7)
+  assert_eq(max(1s, 1500ms), 1500ms)
+  assert(1s < 2s && 2s > 1500ms && !(2s <= 1s))
+  assert_eq([2s, 500ms, 1s].sorted(), [500ms, 1s, 2s])
+  assert(duration_ms(1500) == duration_ms(1500))
+  assert_eq([duration_ms(5), duration_ms(5)].unique(), [5ms])
+  assert_eq(jq({a: 1s, b: 2s}, ".a < .b"), [true])
+  const waits = {a: 1s, b: 2s, low: decimal("0.1"), high: decimal("0.2")}
+  assert_eq(
+    harness.fs.render_template("{{ if a < b }}y{{ end }}{{ if high > low }}y{{ end }}", waits),
+    "yy",
+  )
   assert_eq(min([]), nil)
   const mixed: list<any> = [1, "a"]
   harness.stdio.println(

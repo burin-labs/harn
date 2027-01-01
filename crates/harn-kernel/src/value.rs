@@ -241,6 +241,7 @@ pub(crate) fn semantic_try_compare<T: SemanticValue>(left: &T, right: &T) -> Opt
                     left.partial_cmp(&(right as f64))?
                 }
                 (ValueView::String(left), ValueView::String(right)) => left.cmp(right),
+                (ValueView::Duration(left), ValueView::Duration(right)) => left.cmp(&right),
                 (ValueView::List(left), ValueView::List(right)) => {
                     pending.push(CompareTask::ListLength(left.len(), right.len()));
                     for (left, right) in left.iter().zip(right.iter()).rev() {
@@ -304,6 +305,14 @@ mod tests {
                 &list(vec![VmValue::Int(1)]),
             ),
             None
+        );
+    }
+
+    #[test]
+    fn durations_order_by_length() {
+        assert_eq!(
+            try_compare_values(&VmValue::Duration(1000), &VmValue::Duration(2000)),
+            Some(-1)
         );
     }
 

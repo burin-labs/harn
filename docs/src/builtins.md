@@ -399,8 +399,8 @@ harness.stdio.log(bytes_to_hex(uploaded))
 | `round(n, digits?)` | n: number or decimal, digits: int (optional) | number or decimal | Round to nearest integer (halves away from zero for floats). Ints pass through unchanged. With `digits`, rounds to that many decimal places and keeps the input type: `round(2.567, 2)` is `2.57`; negative digits round to tens/hundreds buckets (`round(1250, -2)` is `1300`) |
 | `sqrt(n)` | n: int or float | float | Square root |
 | `pow(base, exp)` | base: number, exp: number | int or float | Exponentiation. Returns int when both args are int and exp is non-negative |
-| `min(a, b, ...)` | numbers or strings, or one list of them | same type | Smallest value. Returns float if any number is a float, nil for an empty list, and throws for values that share no order |
-| `max(a, b, ...)` | numbers or strings, or one list of them | same type | Largest value. Returns float if any number is a float, nil for an empty list, and throws for values that share no order |
+| `min(a, b, ...)` | numbers, strings, or durations, or one list of them | same type | Smallest value. Returns float if any number is a float, nil for an empty list, and throws for values that share no order |
+| `max(a, b, ...)` | numbers, strings, or durations, or one list of them | same type | Largest value. Returns float if any number is a float, nil for an empty list, and throws for values that share no order |
 | `harness.random.seed(seed)` | seed: int | rng | Create a reproducible RNG handle |
 | `harness.random.f64()` | none | float | Random float in [0, 1) |
 | `harness.random.f64(rng)` | rng: rng | float | Random float from a seeded RNG handle |

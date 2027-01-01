@@ -294,20 +294,8 @@ fn compare_values(left: &VmValue, op: CompareOp, right: &VmValue) -> bool {
     match op {
         CompareOp::Eq => values_equal(left, right),
         CompareOp::Ne => !values_equal(left, right),
-        CompareOp::Lt => ordering_cmp(left, right).is_some_and(|ord| ord.is_lt()),
-        CompareOp::Gt => ordering_cmp(left, right).is_some_and(|ord| ord.is_gt()),
-    }
-}
-
-fn ordering_cmp(left: &VmValue, right: &VmValue) -> Option<std::cmp::Ordering> {
-    match (left, right) {
-        (VmValue::Int(a), VmValue::Int(b)) => Some(a.cmp(b)),
-        (VmValue::Float(a), VmValue::Float(b)) => a.partial_cmp(b),
-        (VmValue::Int(a), VmValue::Float(b)) => (*a as f64).partial_cmp(b),
-        (VmValue::Float(a), VmValue::Int(b)) => a.partial_cmp(&(*b as f64)),
-        (VmValue::String(a), VmValue::String(b)) => Some(a.cmp(b)),
-        (VmValue::Decimal(a), VmValue::Decimal(b)) => Some(a.cmp(b)),
-        _ => None,
+        CompareOp::Lt => crate::value::scalar_ordering(left, right).is_some_and(|ord| ord.is_lt()),
+        CompareOp::Gt => crate::value::scalar_ordering(left, right).is_some_and(|ord| ord.is_gt()),
     }
 }
 
