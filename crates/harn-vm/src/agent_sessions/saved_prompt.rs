@@ -99,21 +99,38 @@ pub(crate) fn prompt_says(stored: serde_json::Value, content: &serde_json::Value
     })
 }
 
-/// Whether the live transcript ends with the prompt `message_id` and no prompt
-/// is held, as after a restart that came between saving a prompt and its turn.
-pub(crate) fn ends_with_prompt(id: &str, message_id: &str) -> bool {
+/// Whether the live transcript shows the prompt `message_id` without a reply
+/// and no prompt is held, as after a restart between saving and its turn.
+pub(crate) fn shows_waiting_prompt(id: &str, message_id: &str) -> bool {
     SESSIONS.with(|sessions| {
         let sessions = sessions.borrow();
         let Some(state) = sessions.get(id) else {
             return false;
         };
         let messages = list_of(state, "messages").unwrap_or_default();
-        state.saved_prompt.is_none()
-            && messages.last().is_some_and(|message| {
-                text_field(message, "role").as_deref() == Some("user")
-                    && message_id_of(message).as_deref() == Some(message_id)
-            })
+        let newest_first = messages
+            .iter()
+            .rev()
+            .map(|message| (text_field(message, "role"), message_id_of(message)));
+        state.saved_prompt.is_none() && waiting_prompt(newest_first, message_id).is_some()
     })
+}
+
+/// How many messages follow the prompt `message_id` while it waits for its
+/// reply. Messages a run adds on its own behalf carry no id and answer nothing.
+pub(crate) fn waiting_prompt(
+    newest_first: impl Iterator<Item = (Option<String>, Option<String>)>,
+    message_id: &str,
+) -> Option<usize> {
+    for (followers, (role, id)) in newest_first.enumerate() {
+        if role.as_deref() != Some("user") {
+            return None;
+        }
+        if let Some(id) = id {
+            return (id == message_id).then_some(followers);
+        }
+    }
+    None
 }
 
 pub(super) fn held_prompt(id: &str) -> Option<SavedPrompt> {

@@ -100,7 +100,7 @@ pub async fn save_prompt_on_arrival(
     .await?;
     if let Some(meta) = &existing {
         match find_waiting(&store, session_id, message_id, meta).await? {
-            Waiting::Newest(saved) => {
+            Waiting::Unanswered(saved) => {
                 hold_again(session_id, message_id, saved, state_dir)?;
                 return Ok(PromptSave::AlreadySaved);
             }
@@ -188,16 +188,17 @@ pub async fn save_prompt(
 
 /// Open a run with its first message. A prompt saved by an earlier process is
 /// known only to the store, so the run looks for its id there and continues the
-/// row. Other content under the same id is a message of its own.
+/// row while nothing has answered it. Other content under the same id is a
+/// message of its own.
 pub(crate) async fn open_run(session_id: &str, message: serde_json::Value) -> Result<(), VmError> {
     if let Some(message_id) = message["messageId"].as_str() {
         if let (true, Some(store), Some(state_dir)) = (
-            crate::agent_sessions::ends_with_prompt(session_id, message_id),
+            crate::agent_sessions::shows_waiting_prompt(session_id, message_id),
             crate::agent_sessions::journal_store(session_id),
             crate::agent_sessions::journal_state_dir(session_id),
         ) {
             let meta = store.describe(session_id).await.map_err(save_error)?;
-            if let Waiting::Newest(saved) =
+            if let Waiting::Unanswered(saved) =
                 find_waiting(&store, session_id, message_id, &meta).await?
             {
                 if crate::agent_sessions::prompt_says(saved.message.clone(), &message["content"]) {
@@ -243,9 +244,9 @@ struct StoredPrompt {
 }
 
 enum Waiting {
-    /// The prompt is the newest message, so nothing has answered it.
-    Newest(StoredPrompt),
-    /// The prompt is stored, and other messages follow it.
+    /// The prompt is stored, and no reply or other prompt follows it.
+    Unanswered(StoredPrompt),
+    /// The prompt is part of the earlier history.
     Answered,
     Absent,
 }
@@ -272,31 +273,35 @@ async fn find_waiting(
         .map_err(save_error)?
         .events;
     let (history, _) = super::hydrate_events_with_publications(&events);
-    let is_prompt = |message: &serde_json::Value| {
-        message["role"] == "user" && message["messageId"] == message_id
-    };
-    let (Some(newest), Some(source)) = (history.messages.last(), history.source_event_ids.last())
-    else {
-        return Ok(Waiting::Absent);
-    };
-    if !is_prompt(newest) {
-        return Ok(if history.messages.iter().any(is_prompt) {
+    let text = |message: &serde_json::Value, key: &str| message[key].as_str().map(str::to_string);
+    let newest_first = history
+        .messages
+        .iter()
+        .rev()
+        .map(|message| (text(message, "role"), text(message, "messageId")));
+    let Some(followers) = crate::agent_sessions::waiting_prompt(newest_first, message_id) else {
+        let stored = history
+            .messages
+            .iter()
+            .any(|message| message["role"] == "user" && message["messageId"] == message_id);
+        return Ok(if stored {
             Waiting::Answered
         } else {
             Waiting::Absent
         });
-    }
-    let stored = source.as_ref().and_then(|source| {
+    };
+    let index = history.messages.len() - 1 - followers;
+    let stored = history.source_event_ids[index].as_ref().and_then(|source| {
         let event = events
             .iter()
             .find(|event| event.headers.get("source_event_id") == Some(source))?;
         Some(StoredPrompt {
             source_event_id: source.clone(),
             event_id: event.event_id,
-            message: newest.clone(),
+            message: history.messages[index].clone(),
         })
     });
-    Ok(stored.map_or(Waiting::Absent, Waiting::Newest))
+    Ok(stored.map_or(Waiting::Absent, Waiting::Unanswered))
 }
 
 fn save_error(error: harn_session_store::StoreError) -> VmError {
