@@ -705,6 +705,15 @@ impl AcpSessionPromptParams {
         self.delivery = Some(delivery);
         self
     }
+
+    /// Write the prompt to the session's history under `message_id` when it
+    /// arrives, before its turn is prepared. The sender states that its own
+    /// checks have already accepted the prompt.
+    pub fn saved_on_arrival(mut self, message_id: impl Into<String>) -> Self {
+        self.correlation.message_id = Some(message_id.into());
+        self.extra.insert("saveOnArrival".to_string(), true.into());
+        self
+    }
 }
 
 /// `session/prompt` `delivery`: `steer` joins the running turn at its next

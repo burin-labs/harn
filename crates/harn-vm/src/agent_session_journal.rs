@@ -22,6 +22,7 @@ pub(crate) mod live;
 pub(crate) use checkpoint::inspect_closed_session_checkpoint;
 mod queue;
 mod run_preparation;
+mod saved_prompt;
 mod workspace_roots;
 #[cfg(test)]
 mod workspace_roots_tests;
@@ -29,10 +30,14 @@ pub(crate) use run_preparation::register as register_run_preparation;
 pub(crate) use run_preparation::{
     adopt_prepared_run, take_initialization_accounting, with_initialization_accounting,
 };
+pub use saved_prompt::{save_prompt_on_arrival, PromptSave};
+pub(crate) use saved_prompt::{withdraw_refused_prompt, SavedPrompt};
 pub(crate) use workspace_roots::add_workspace_root_verified_persisted;
 pub use workspace_roots::install_workspace_roots;
 #[cfg(test)]
 mod run_preparation_tests;
+#[cfg(test)]
+mod saved_prompt_tests;
 pub(crate) use queue::JournalAuditWriter;
 use queue::JournalQueue;
 /// Where a session's canonical journal lives.
@@ -122,6 +127,12 @@ impl JournalState {
 
     pub(crate) fn first_event_id(&self) -> Option<u64> {
         self.first_event_id
+    }
+
+    /// Count a prompt saved ahead of this run as the run's first event.
+    pub(crate) fn begin_at(&mut self, event_id: u64) {
+        let first = self.first_event_id.get_or_insert(event_id);
+        *first = event_id.min(*first);
     }
 
     pub(crate) fn terminal_queued(&self) -> bool {
@@ -514,13 +525,13 @@ pub(crate) fn enqueue_messages_replaced(
 pub(crate) fn enqueue_message_removed(
     journal: &mut Option<JournalState>,
     source_event_id: String,
-    raw_message: serde_json::Value,
+    raw_message: Option<serde_json::Value>,
 ) {
     enqueue(
         journal,
         SessionEventPayload::MessageRemoved(MessageRemovedRecord {
             source_event_id,
-            raw_message: Some(raw_message),
+            raw_message,
         }),
     );
 }

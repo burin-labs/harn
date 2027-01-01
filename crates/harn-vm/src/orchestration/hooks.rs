@@ -15,12 +15,14 @@ use crate::value::{VmClosure, VmError, VmValue};
 
 #[cfg(test)]
 mod dispatch_test_scope;
+mod file_edits;
 mod post_tool;
 mod reminder_fields;
 mod reminder_spec;
 mod vm_entry;
 #[cfg(test)]
 pub(crate) use dispatch_test_scope::ToolInterceptionScope;
+pub use file_edits::*;
 use post_tool::{apply_post_tool_action, parse_post_tool_result};
 pub use post_tool::{PostToolAction, PostToolDenial, PostToolHookResult};
 use reminder_spec::parse_reminder_spec;
@@ -473,11 +475,6 @@ struct RuntimeHook {
 
 thread_local! {
     static RUNTIME_HOOKS: RefCell<Vec<RuntimeHook>> = const { RefCell::new(Vec::new()) };
-    /// Pending `FileEdited` notifications queued from sync builtins
-    /// (e.g. `write_file`). Drained at safe async boundaries — typically
-    /// at the start of each agent-loop turn — so VM closure handlers
-    /// can run inside an async builtin context.
-    static FILE_EDIT_QUEUE: RefCell<Vec<FileEditedNotification>> = const { RefCell::new(Vec::new()) };
     /// Optional singleton PreToolUse hook owned by stdlib opt-in surfaces
     /// (currently the `path_scope_guard` from #2221). Kept separate from
     /// `RUNTIME_HOOKS` so the runtime can swap or clear it without
@@ -494,33 +491,6 @@ pub fn set_singleton_pre_tool_hook(hook: Option<PreToolHookFn>) {
 
 pub fn singleton_pre_tool_hook() -> Option<PreToolHookFn> {
     SINGLETON_PRE_TOOL_HOOK.with(|slot| slot.borrow().clone())
-}
-
-#[derive(Clone, Debug)]
-pub struct FileEditedNotification {
-    pub path: String,
-    pub metadata: serde_json::Value,
-}
-
-/// Queue a file-edited notification. Safe to call from sync contexts.
-pub fn queue_file_edited(path: &str, metadata: serde_json::Value) {
-    FILE_EDIT_QUEUE.with(|queue| {
-        queue.borrow_mut().push(FileEditedNotification {
-            path: path.to_string(),
-            metadata,
-        });
-    });
-}
-
-/// Drain queued file-edited notifications. Returns them in the order
-/// they were queued; the caller is responsible for invoking matching
-/// `FileEdited` hooks (async context required).
-pub fn drain_file_edits() -> Vec<FileEditedNotification> {
-    FILE_EDIT_QUEUE.with(|queue| std::mem::take(&mut *queue.borrow_mut()))
-}
-
-pub fn clear_file_edit_queue() {
-    FILE_EDIT_QUEUE.with(|queue| queue.borrow_mut().clear());
 }
 
 // The workspace-wide name matcher (re-exported as
@@ -629,6 +599,16 @@ pub fn clear_session_hooks() {
             .borrow_mut()
             .retain(|hook| !hook.event.is_session_lifecycle());
     });
+}
+
+/// Whether a registered hook may still refuse a user prompt.
+pub(crate) fn has_user_prompt_hook() -> bool {
+    RUNTIME_HOOKS.with(|hooks| {
+        hooks
+            .borrow()
+            .iter()
+            .any(|hook| hook.event == HookEvent::UserPromptSubmit)
+    })
 }
 
 fn value_at_path<'a>(value: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {

@@ -35,10 +35,17 @@ pub async fn truncate_canonical(
         .await
         .map_err(|error| VmError::Runtime(format!("canonical session truncate: {error}")))?;
     let hydrated = crate::agent_session_journal::hydrate_events(events);
+    // Reloading the stored history lets go of a prompt saved on arrival. It is
+    // held again below unless the truncation took it out of the store.
+    let held = saved_prompt::held_prompt(id);
     hydrated.restore(id).map_err(VmError::Runtime)?;
     let previous =
         snapshot(id).ok_or_else(|| VmError::Runtime(format!("unknown session '{id}'")))?;
     let outcome = truncate_outcome(id, keep_first).map_err(VmError::Runtime)?;
+    let hold_again = || match held {
+        Some(saved) => hold_saved_prompt(id, saved, None).map_err(VmError::Runtime),
+        None => Ok(()),
+    };
     if let Some(outcome) = &outcome {
         let result = &outcome.result;
         if result.removed_turn_count > 0 {
@@ -53,10 +60,13 @@ pub async fn truncate_canonical(
             );
             if let Err(error) = store.append(id, event).await {
                 store_transcript(id, previous).map_err(VmError::Runtime)?;
+                hold_again()?;
                 return Err(VmError::Runtime(format!(
                     "canonical session truncate: {error}"
                 )));
             }
+        } else {
+            hold_again()?;
         }
     }
     Ok(outcome.map(|outcome| report_truncated(id, outcome)))
@@ -143,6 +153,9 @@ pub(super) fn truncate_state(
         next.put("messages", VmValue::list(retained));
         next.remove("summary");
         apply_transcript_with_budget(state, VmValue::dict(next), "truncate")?;
+        if let Some(saved) = &mut state.saved_prompt {
+            saved.followers = saved.followers.saturating_sub(removed_turn_count);
+        }
     }
     state.touch();
     Ok(Some(SessionTruncateOutcome {

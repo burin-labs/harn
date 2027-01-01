@@ -1117,6 +1117,7 @@ mod prompt_errors;
 mod reasoning_receipts;
 mod runtime_overrides;
 mod sanitize_visible_text;
+mod save_on_arrival;
 mod served_agent_turn;
 mod served_json_tool_fence;
 mod session_continuation;
