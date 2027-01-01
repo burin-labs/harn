@@ -100,9 +100,10 @@ pub(crate) fn held_prompt_content(id: &str, message_id: &str) -> Option<serde_js
 pub(crate) fn prompt_says(stored: serde_json::Value, content: &serde_json::Value) -> bool {
     let stored = plain_text(stored);
     let masked = crate::redact::current_policy().redact_json(content);
-    [content, &masked].into_iter().any(|content| {
+    let says = |content: &serde_json::Value| {
         plain_text(serde_json::json!({"content": content}))["content"] == stored["content"]
-    })
+    };
+    says(content) || says(&masked)
 }
 
 /// Whether the live transcript shows the prompt `message_id` without a reply
