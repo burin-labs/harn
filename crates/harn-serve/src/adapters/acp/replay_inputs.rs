@@ -241,6 +241,8 @@ impl InputRecorder {
         if matches!(
             method,
             super::HARN_PROVIDER_CATALOG_METHOD
+                // The prompt that follows carries the same message.
+                | "session/save_prompt"
                 | harn_vm::session_timeline::SESSION_TIMELINE_QUERY_METHOD
                 | harn_vm::session_recap::SESSION_RECAP_QUERY_METHOD
                 | harn_vm::orchestration::SESSION_VIEW_QUERY_METHOD
@@ -306,7 +308,7 @@ fn normalize(method: &str, params: &Value) -> Result<Value, String> {
             "workspaceCheckpoint",
             "mcpServers",
         ],
-        "session/prompt" => &["sessionId", "prompt", "messageId"],
+        "session/prompt" => &["sessionId", "prompt", "messageId", "saveOnArrival"],
         "session/close" => &["sessionId"],
         "session/set_mode" => &["sessionId", "modeId"],
         "session/set_config_option" => &["sessionId", "configId", "value"],
@@ -376,6 +378,16 @@ fn normalize(method: &str, params: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_prompt_saved_on_arrival_stays_reproducible() {
+        let params = json!({
+            "sessionId": "s", "messageId": "m", "saveOnArrival": true,
+            "prompt": [{"type": "text", "text": "hello"}],
+        });
+        let recorded = normalize("session/prompt", &params).expect("reproducible input");
+        assert_eq!(recorded["saveOnArrival"], true);
+    }
 
     #[test]
     fn an_empty_tool_server_list_does_not_admit_external_configuration() {

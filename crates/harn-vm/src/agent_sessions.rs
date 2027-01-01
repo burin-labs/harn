@@ -78,8 +78,8 @@ pub(crate) use journal::{
 };
 pub use saved_prompt::settle_saved_prompt;
 pub(crate) use saved_prompt::{
-    adopt_saved_prompt, hold_saved_prompt, inject_opening_message, prompt_save_facts,
-    withdraw_saved_prompt,
+    adopt_saved_prompt, held_prompt_says, hold_saved_prompt, inject_opening_message,
+    prompt_save_facts, withdraw_saved_prompt,
 };
 pub use subscribers::{append_subscriber, subscriber_count, subscribers_for, SessionSubscriber};
 const LIVE_CLIENT_EVENT_KIND: &str = "live_session_client";

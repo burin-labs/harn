@@ -42,9 +42,12 @@ pub async fn truncate_canonical(
     let previous =
         snapshot(id).ok_or_else(|| VmError::Runtime(format!("unknown session '{id}'")))?;
     let outcome = truncate_outcome(id, keep_first).map_err(VmError::Runtime)?;
-    let hold_again = || match held {
-        Some(saved) => hold_saved_prompt(id, saved, None).map_err(VmError::Runtime),
-        None => Ok(()),
+    let stored_ids = |count: usize| hydrated.source_event_ids.iter().take(count);
+    let hold_again = |stored: usize| match held {
+        Some(saved) if stored_ids(stored).any(|id| id.as_ref() == Some(&saved.source_event_id)) => {
+            hold_saved_prompt(id, saved, None).map_err(VmError::Runtime)
+        }
+        _ => Ok(()),
     };
     if let Some(outcome) = &outcome {
         let result = &outcome.result;
@@ -52,22 +55,17 @@ pub async fn truncate_canonical(
             let event = crate::agent_session_journal::messages_replaced_event(
                 messages_json(id),
                 None,
-                hydrated
-                    .source_event_ids
-                    .into_iter()
-                    .take(result.kept_turn_count)
-                    .collect(),
+                stored_ids(result.kept_turn_count).cloned().collect(),
             );
             if let Err(error) = store.append(id, event).await {
                 store_transcript(id, previous).map_err(VmError::Runtime)?;
-                hold_again()?;
+                hold_again(hydrated.source_event_ids.len())?;
                 return Err(VmError::Runtime(format!(
                     "canonical session truncate: {error}"
                 )));
             }
-        } else {
-            hold_again()?;
         }
+        hold_again(result.kept_turn_count)?;
     }
     Ok(outcome.map(|outcome| report_truncated(id, outcome)))
 }

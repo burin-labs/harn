@@ -114,6 +114,7 @@ surface as stdio ACP:
 - `session/load`
 - `session/list`
 - `session/prompt`, including `delivery: "steer"` and `"queue"`
+- `session/save_prompt`
 - `$/cancel_request`
 - `session/cancel`
 - `session/truncate`

@@ -79,6 +79,22 @@ pub(crate) fn hold_saved_prompt(
     })
 }
 
+/// Whether the prompt held under `message_id` says `content`, or `None` when no
+/// such prompt is held. The store may have masked a secret in its copy.
+pub(crate) fn held_prompt_says(
+    id: &str,
+    message_id: &str,
+    content: &serde_json::Value,
+) -> Option<bool> {
+    let held = held_prompt(id).filter(|held| held.message_id == message_id)?;
+    let held = plain_text(held.message);
+    let masked = crate::redact::current_policy().redact_json(content);
+    let says = |content: &serde_json::Value| {
+        plain_text(serde_json::json!({"content": content}))["content"] == held["content"]
+    };
+    Some(says(content) || says(&masked))
+}
+
 pub(super) fn held_prompt(id: &str) -> Option<SavedPrompt> {
     SESSIONS.with(|sessions| sessions.borrow().get(id)?.saved_prompt.clone())
 }

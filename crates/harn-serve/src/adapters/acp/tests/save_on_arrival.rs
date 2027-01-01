@@ -45,6 +45,15 @@ impl Served {
     }
 
     async fn prompt(&mut self, text: &str, extra: serde_json::Value) -> serde_json::Value {
+        self.request("session/prompt", text, extra).await
+    }
+
+    async fn request(
+        &mut self,
+        method: &str,
+        text: &str,
+        extra: serde_json::Value,
+    ) -> serde_json::Value {
         self.next_id += 1;
         let id = self.next_id;
         let mut params = serde_json::json!({
@@ -55,9 +64,9 @@ impl Served {
         }
         self.request_tx
             .send(serde_json::json!({
-                "jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": params,
+                "jsonrpc": "2.0", "id": id, "method": method, "params": params,
             }))
-            .expect("send session/prompt");
+            .expect("send request");
         loop {
             let message = recv_json(&mut self.response_rx).await;
             if message["method"] == "host/capabilities" {
@@ -66,6 +75,17 @@ impl Served {
                 return message;
             }
         }
+    }
+
+    /// How many replies of the model are stored.
+    async fn replies(&self) -> usize {
+        let store = harn_vm::open_canonical_store(self.dir.path()).expect("store");
+        let events = store.read_all(&self.session_id).await.expect("events");
+        let is_reply = |event: &&harn_session_store::StoredEvent| {
+            event.kind == SessionEventKind::Message
+                && event.payload["raw_message"]["role"] == "assistant"
+        };
+        events.iter().filter(is_reply).count()
     }
 
     /// The text of every stored prompt, oldest first. Messages the harness adds
@@ -179,6 +199,49 @@ async fn save_on_arrival_needs_a_message_id() {
             .await;
         let message = refused["error"]["message"].as_str().unwrap_or_default();
         assert!(message.contains("requires a messageId"), "{refused}");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_prompt_saved_alone_waits_for_its_turn() {
+    let _reset = isolate();
+    harn_clock::test_support::with_local_tasks(async {
+        let mut served = Served::start().await;
+        let params = serde_json::json!({"messageId": "m1"});
+
+        let saved = served
+            .request("session/save_prompt", "answer me", params.clone())
+            .await;
+        assert_eq!(saved["result"]["saved"], true, "{saved}");
+        assert_eq!(served.stored().await, ["answer me"]);
+        assert_eq!(served.replies().await, 0, "saving starts nothing");
+
+        let answered = served.prompt("answer me", params).await;
+        assert_eq!(answered["result"]["stopReason"], "end_turn", "{answered}");
+        assert_eq!(served.stored().await, ["answer me"]);
+        assert_eq!(served.replies().await, 1);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn saving_alone_lets_a_registered_hook_decide_first() {
+    let _reset = isolate();
+    harn_clock::test_support::with_local_tasks(async {
+        let mut served = Served::start().await;
+        served
+            .prompt("refuse", serde_json::json!({"messageId": "m1"}))
+            .await;
+        let left = served
+            .request(
+                "session/save_prompt",
+                "secret words",
+                serde_json::json!({"messageId": "m2"}),
+            )
+            .await;
+        assert_eq!(left["result"]["saved"], false, "{left}");
+        assert!(served.stored().await.is_empty());
     })
     .await;
 }

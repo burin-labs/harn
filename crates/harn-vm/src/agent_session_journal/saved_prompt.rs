@@ -60,6 +60,9 @@ pub async fn save_prompt_on_arrival(
     if crate::orchestration::has_user_prompt_hook() {
         return Ok(PromptSave::Left("a prompt hook decides first"));
     }
+    if crate::agent_sessions::held_prompt_says(session_id, message_id, content).is_some() {
+        return Ok(PromptSave::AlreadySaved);
+    }
     let Some(facts) = crate::agent_sessions::prompt_save_facts(session_id) else {
         return Ok(PromptSave::Left("the session is busy or not open"));
     };
@@ -171,6 +174,30 @@ pub async fn save_prompt_on_arrival(
     )
     .map_err(VmError::Runtime)?;
     Ok(PromptSave::Saved)
+}
+
+/// Save a prompt and start nothing. The turn that later opens with `message_id`
+/// continues it. A prompt saved before whose turn never came stays in the
+/// history, ahead of this one. The same id with other content is refused.
+pub async fn save_prompt(
+    session_id: &str,
+    message_id: &str,
+    content: &serde_json::Value,
+) -> Result<PromptSave, VmError> {
+    use crate::agent_sessions::{held_prompt_says, journal_store, settle_saved_prompt};
+    if journal_store(session_id).is_some() {
+        return Ok(PromptSave::Left("a turn is running"));
+    }
+    if held_prompt_says(session_id, message_id, content).is_none() {
+        settle_saved_prompt(session_id).map_err(VmError::Runtime)?;
+    }
+    let saved = save_prompt_on_arrival(session_id, message_id, content).await?;
+    if held_prompt_says(session_id, message_id, content) == Some(false) {
+        return Err(VmError::Runtime(format!(
+            "message `{message_id}` is already saved with other content"
+        )));
+    }
+    Ok(saved)
 }
 
 /// Take a prompt that a hook refused after it was saved back out of the

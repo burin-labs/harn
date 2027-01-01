@@ -170,7 +170,7 @@ impl AcpServer {
             }
         };
         let prompt_text = prompt.text.clone();
-        let save_on_arrival = match save_on_arrival(params, &prompt) {
+        let save_on_arrival = match save_prompt::save_on_arrival(params, &prompt) {
             Ok(save) => save,
             Err(message) => {
                 self.send_prompt_protocol_error(id, &message);
@@ -850,34 +850,6 @@ impl AcpServer {
             }
         }
     }
-}
-
-/// The message id and content to save before the turn, when the prompt asks for
-/// it. Plain text is saved as text, the way an agent loop adds it.
-fn save_on_arrival(
-    params: &serde_json::Value,
-    prompt: &schema::NormalizedAcpPrompt,
-) -> Result<Option<(String, serde_json::Value)>, String> {
-    match params.get("saveOnArrival") {
-        None | Some(serde_json::Value::Null | serde_json::Value::Bool(false)) => return Ok(None),
-        Some(serde_json::Value::Bool(true)) => {}
-        Some(_) => return Err("session/prompt: saveOnArrival must be a boolean".to_string()),
-    }
-    let message_id = prompt
-        .correlation
-        .message_id
-        .clone()
-        .ok_or("session/prompt: saveOnArrival requires a messageId")?;
-    let only_text = prompt.content.iter().all(|block| block["type"] == "text");
-    let content = if only_text {
-        if prompt.text.trim().is_empty() {
-            return Ok(None);
-        }
-        serde_json::Value::String(prompt.text.clone())
-    } else {
-        serde_json::Value::Array(prompt.content.clone())
-    };
-    Ok(Some((message_id, content)))
 }
 
 /// The prompt result for a turn the user stopped (harn#7581).
