@@ -1,6 +1,7 @@
 //! The live session's side of a prompt saved on arrival: who may save one, and
 //! how the agent loop's opening message continues the stored row.
 
+use super::metadata::is_turn_event;
 use super::{SessionState, SESSIONS};
 use crate::agent_session_journal::{CanonicalStoreDir, SavedPrompt};
 use crate::llm::helpers::{vm_value_to_json, MessageView};
@@ -34,31 +35,52 @@ pub(crate) fn prompt_save_facts(id: &str) -> Option<PromptSaveFacts> {
     })
 }
 
-/// Remember a stored prompt, the newest message of its session, for the next
-/// agent loop. `written` is the store's state after this process appended it.
+/// Remember a stored prompt for the next agent loop. `written` is the store's
+/// state after this process appended it. A history reloaded from the store
+/// already holds the prompt. That copy is taken out, so the live transcript has
+/// the prompt only once its loop opens, whatever shortens the history before.
 pub(crate) fn hold_saved_prompt(
     id: &str,
     mut saved: SavedPrompt,
     written: Option<&harn_session_store::SessionMeta>,
-) {
+) -> Result<(), String> {
     SESSIONS.with(|sessions| {
-        if let Some(state) = sessions.borrow_mut().get_mut(id) {
-            if let (Some(checkpoint), Some(meta)) = (&mut state.continuation_checkpoint, written) {
-                *checkpoint = meta.into();
-            }
-            let messages = list_of(state, "messages").map_or(0, |messages| messages.len());
-            let events = list_of(state, "events");
-            // A history reloaded from the store already ends with the prompt.
-            let loaded = events
-                .as_ref()
-                .and_then(|events| event_index(events, &saved.source_event_id));
-            saved.position = messages - usize::from(loaded.is_some());
-            saved.event_position =
-                loaded.unwrap_or_else(|| events.map_or(messages, |events| events.len()));
-            state.canonical_store_dir = Some(saved.state_dir.clone());
-            state.saved_prompt = Some(saved);
+        let mut sessions = sessions.borrow_mut();
+        let Some(state) = sessions.get_mut(id) else {
+            return Ok(());
+        };
+        if let (Some(checkpoint), Some(meta)) = (&mut state.continuation_checkpoint, written) {
+            *checkpoint = meta.into();
         }
-    });
+        let mut messages = list_of(state, "messages").unwrap_or_default();
+        let mut events = list_of(state, "events").unwrap_or_default();
+        let copy = events
+            .iter()
+            .position(|event| text_field(event, "id").as_deref() == Some(&saved.source_event_id));
+        if let Some(copy) = copy {
+            let index = events[..copy]
+                .iter()
+                .filter(|event| is_turn_event(event))
+                .count();
+            if index < messages.len() {
+                events.remove(copy);
+                messages.remove(index);
+                saved.followers = messages.len() - index;
+                let mut next = state.transcript.as_dict().cloned().unwrap_or_default();
+                next.put("events", VmValue::list(events));
+                next.put("messages", VmValue::list(messages.clone()));
+                state.replace_transcript(VmValue::dict(next))?;
+            }
+        }
+        saved.has_history = messages.len() > saved.followers;
+        state.canonical_store_dir = Some(saved.state_dir.clone());
+        state.saved_prompt = Some(saved);
+        Ok(())
+    })
+}
+
+pub(super) fn held_prompt(id: &str) -> Option<SavedPrompt> {
+    SESSIONS.with(|sessions| sessions.borrow().get(id)?.saved_prompt.clone())
 }
 
 /// The stored prompt a starting run answers. Its run identity goes to this
@@ -118,6 +140,13 @@ pub(crate) fn withdraw_saved_prompt(id: &str) {
     });
 }
 
+/// A message was added to the live transcript after the held prompt.
+pub(super) fn note_follower(state: &mut SessionState) {
+    if let Some(saved) = &mut state.saved_prompt {
+        saved.followers += 1;
+    }
+}
+
 /// How a message continues the row already in the store.
 pub(super) struct StoredRow {
     pub source_event_id: String,
@@ -131,22 +160,17 @@ pub(super) struct StoredRow {
 /// Decide whether the stored row already is `message`, or a changed version
 /// replaces it. Only the newest message may be replaced. A kept row goes where
 /// the store has it, ahead of messages that followed it, so the live order and
-/// a later reload agree. A history reloaded from the store already holds the
-/// row, so that copy is dropped here and the caller adds the message once.
+/// a later reload agree.
 pub(super) fn continue_row(
     saved: SavedPrompt,
     message: &VmValue,
-    messages: &mut Vec<VmValue>,
-    events: &mut Vec<VmValue>,
+    messages: &[VmValue],
+    events: &[VmValue],
 ) -> StoredRow {
     let source_event_id = saved.source_event_id;
-    if let Some(copy) = event_index(events, &source_event_id) {
-        events.remove(copy);
-        messages.remove(saved.position);
-    }
+    let followers = saved.followers.min(messages.len());
     let unchanged = plain_text(vm_value_to_json(message)) == plain_text(saved.message);
-    let followed = messages.len() != saved.position;
-    if !unchanged && !followed {
+    if !unchanged && followers == 0 {
         return StoredRow {
             source_event_id,
             replaced: true,
@@ -167,8 +191,8 @@ pub(super) fn continue_row(
     StoredRow {
         source_event_id,
         replaced: false,
-        message_index: saved.position.min(messages.len()),
-        event_index: saved.event_position.min(events.len()),
+        message_index: messages.len() - followers,
+        event_index: first_of_last_turns(events, followers),
     }
 }
 
@@ -184,6 +208,16 @@ fn plain_text(mut message: serde_json::Value) -> serde_json::Value {
     message
 }
 
+/// Where the last `count` messages begin among the transcript events.
+fn first_of_last_turns(events: &[VmValue], count: usize) -> usize {
+    let turns = events.iter().enumerate().rev();
+    let mut turns = turns.filter(|(_, event)| is_turn_event(event));
+    match count.checked_sub(1) {
+        Some(before) => turns.nth(before).map_or(0, |(index, _)| index),
+        None => events.len(),
+    }
+}
+
 pub(super) fn with_event_id(event: VmValue, id: &str) -> VmValue {
     let mut event = event.as_dict().cloned().unwrap_or_default();
     event.put_str("id", id);
@@ -195,12 +229,6 @@ fn list_of(state: &SessionState, key: &str) -> Option<Vec<VmValue>> {
         VmValue::List(items) => Some(items.iter().cloned().collect()),
         _ => None,
     }
-}
-
-fn event_index(events: &[VmValue], id: &str) -> Option<usize> {
-    events
-        .iter()
-        .position(|event| text_field(event, "id").as_deref() == Some(id))
 }
 
 fn message_id_of(message: &VmValue) -> Option<String> {

@@ -28,11 +28,12 @@ pub(crate) struct SavedPrompt {
     /// from an earlier process keeps the identity of the run it belonged to.
     pub run: Option<(String, String)>,
     pub state_dir: CanonicalStoreDir,
-    /// Messages the live transcript held ahead of this prompt, set when the
+    /// Whether the session held messages before this prompt, set when the
     /// session takes it.
-    pub position: usize,
-    /// Transcript events the live transcript held ahead of it.
-    pub event_position: usize,
+    pub has_history: bool,
+    /// Messages added to the live transcript since. They tell the prompt's
+    /// place from the end, which stays right when earlier messages are dropped.
+    pub followers: usize,
 }
 
 /// What became of a request to save a prompt on arrival.
@@ -106,11 +107,12 @@ pub async fn save_prompt_on_arrival(
                         message: saved.message,
                         run: None,
                         state_dir,
-                        position: 0,
-                        event_position: 0,
+                        has_history: false,
+                        followers: 0,
                     },
                     None,
-                );
+                )
+                .map_err(VmError::Runtime)?;
                 return Ok(PromptSave::AlreadySaved);
             }
             Waiting::Answered => {
@@ -162,11 +164,12 @@ pub async fn save_prompt_on_arrival(
             message,
             run: Some((config.run_id, config.turn_id)),
             state_dir,
-            position: 0,
-            event_position: 0,
+            has_history: false,
+            followers: 0,
         },
         Some(&meta),
-    );
+    )
+    .map_err(VmError::Runtime)?;
     Ok(PromptSave::Saved)
 }
 

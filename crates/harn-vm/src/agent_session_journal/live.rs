@@ -128,7 +128,7 @@ pub(crate) async fn initialize(
                 let stored = &prepared.transcript.source_event_ids;
                 stored.iter().any(|event| event.as_ref() != source)
             },
-            |_| saved.position > 0,
+            |_| saved.has_history,
         ),
         None => prepared.cached_transcript.as_ref().map_or_else(
             || !prepared.transcript.messages.is_empty(),

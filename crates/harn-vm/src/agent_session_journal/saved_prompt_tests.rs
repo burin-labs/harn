@@ -277,3 +277,60 @@ async fn a_history_replaced_before_the_run_opens_keeps_the_prompt() {
     flush(SESSION).await.unwrap();
     assert_eq!(project.texts().await, ["summary of earlier work", "hello"]);
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_history_trimmed_before_the_run_opens_takes_the_prompt_once() {
+    for text in ["hello", "changed"] {
+        let project = Project::new();
+        project.save("m0", "earlier").await.unwrap();
+        project.open_run("m0", "earlier").await;
+        inject(json!({"role": "assistant", "content": "the reply"}));
+        flush(SESSION).await.unwrap();
+        project.restart().await;
+        project.save("m1", "hello").await.unwrap();
+        project.restart().await;
+        let again = project.save("m1", "hello").await.unwrap();
+        assert_eq!(again, PromptSave::AlreadySaved);
+        crate::agent_sessions::trim(SESSION, 1).unwrap();
+
+        project.open_run("m1", text).await;
+
+        assert_eq!(live_texts(), ["the reply", text]);
+        assert_eq!(project.texts().await, ["earlier", "the reply", text]);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_message_taken_back_no_longer_follows_the_prompt() {
+    let project = Project::new();
+    project.save("m1", "hello").await.unwrap();
+    project.start_journal().await;
+    inject(json!({"role": "assistant", "content": "refused"}));
+    assert!(crate::agent_sessions::pop_last_if_assistant(SESSION).unwrap());
+
+    inject_opening("m1", "changed");
+    flush(SESSION).await.unwrap();
+
+    assert_eq!(live_texts(), ["changed"]);
+    assert_eq!(project.texts().await, ["changed"]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_stored_history_truncated_before_the_run_opens_keeps_the_prompt_once() {
+    for keep in [0, 1] {
+        let project = Project::new();
+        project.save("m1", "hello").await.unwrap();
+        let dir = {
+            let _scope = project.scope.enter();
+            session_store::canonical_store_state_dir(None).unwrap()
+        };
+        crate::agent_sessions::truncate_canonical(&project.store(), dir.as_path(), SESSION, keep)
+            .await
+            .unwrap();
+
+        project.open_run("m1", "hello").await;
+
+        assert_eq!(live_texts(), ["hello"], "keep {keep}");
+        assert_eq!(project.texts().await, ["hello"], "keep {keep}");
+    }
+}

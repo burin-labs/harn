@@ -64,9 +64,8 @@ pub(super) fn inject_message_over(
             _ => crate::llm::helpers::transcript_events_from_messages(&messages),
         };
         let new_message = VmValue::dict(msg_dict);
-        let stored = saved.map(|saved| {
-            saved_prompt::continue_row(saved, &new_message, &mut messages, &mut events)
-        });
+        let stored =
+            saved.map(|saved| saved_prompt::continue_row(saved, &new_message, &messages, &events));
         let (message_index, event_index) = match &stored {
             Some(row) => (row.message_index, row.event_index),
             None => (messages.len(), events.len()),
@@ -94,6 +93,7 @@ pub(super) fn inject_message_over(
             })
             .unwrap_or(VmValue::Nil);
         apply_transcript_with_budget(state, VmValue::dict(next), "inject_message")?;
+        saved_prompt::note_follower(state);
         if let Some(row) = stored.as_ref().filter(|row| row.replaced) {
             crate::agent_session_journal::enqueue_message_removed(
                 &mut state.transcript_journal,
