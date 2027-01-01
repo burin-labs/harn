@@ -562,14 +562,18 @@ fn render_profile_with_extra_read_roots(
     // rename the denied path, or any directory above it, and read it under the
     // new name (harn#9788). `file-write-unlink` covers rename, so denying it on
     // the denied subtree and on each directory above holds the denial while
-    // every other entry in those directories stays writable.
+    // every other entry in those directories stays writable. The subtree also
+    // refuses every other write, so a denied path cannot be changed either.
+    // Create and unlink are named because the socket grant above names them,
+    // which a wildcard denial does not outrank.
     let mut pinned_ancestors = std::collections::BTreeSet::new();
     for root in read_deny_roots {
         for path in sandbox_profile_path_aliases(&root.display().to_string()) {
             let escaped = sandbox_profile_escape(&path);
             append_read_denial(&mut profile, &format!("(subpath \"{escaped}\")"));
             profile.push_str(&format!(
-                "(deny file-write-unlink (subpath \"{escaped}\"))\n"
+                "(deny file-write* (subpath \"{escaped}\"))\n\
+                 (deny file-write-create file-write-unlink (subpath \"{escaped}\"))\n"
             ));
             pinned_ancestors.extend(
                 std::path::Path::new(&path)

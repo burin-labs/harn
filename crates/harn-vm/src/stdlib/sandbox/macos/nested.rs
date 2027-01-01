@@ -101,7 +101,8 @@ pub(super) fn nesting(policy: &CapabilityPolicy) -> Nesting {
         }
     }
     // A denial inside a writable root holds only while nothing on its path can
-    // be renamed, which the rendered profile ensures with unlink denials.
+    // be renamed, which the rendered profile ensures with unlink denials, and
+    // the denied path itself must refuse writes as well.
     // `sandbox_check` answers "denied" for any path that does not exist,
     // whatever the profile says (measured on macOS 27), so an absent denied
     // path cannot be proven safe from a later create-and-rename. Refuse it
@@ -110,12 +111,13 @@ pub(super) fn nesting(policy: &CapabilityPolicy) -> Nesting {
         if !covered(&denied, &writable) {
             continue;
         }
-        let renamable = !observed_existing_path(&denied)
+        let changeable = !observed_existing_path(&denied)
+            || !outer_denies("file-write-data", Some(&denied))
             || denied
                 .ancestors()
                 .take_while(|path| covered(path, &writable))
                 .any(|path| !outer_denies("file-write-unlink", Some(path)));
-        if renamable {
+        if changeable {
             return Nesting::Unenforceable(Narrowing::Read(denied));
         }
     }

@@ -20,6 +20,12 @@ Each entry is an absolute path or a `$HOME`-relative path. A path is denied when
 it equals an entry or sits underneath one; there is no globbing and no pattern
 syntax.
 
+On macOS and in Harn's own file builtins, a denied path can't be changed
+either: writing, creating, deleting, and moving it are refused, and so is moving
+or deleting a directory above it. A hard link
+to the same file that already exists under another name is a different path, so
+the denial does not cover it.
+
 Two properties distinguish it from every other field:
 
 - **It beats every grant.** The denial is checked before any preset, any

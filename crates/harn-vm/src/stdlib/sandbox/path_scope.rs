@@ -148,8 +148,15 @@ fn check_fs_path_scope_with_roots(
     // them. A workspace root, a read-only root, and a preset are each a reason
     // to allow; this is the one reason to refuse, and a subtraction that ran
     // after the grants would never fire on the paths that matter (a credential
-    // under preset-granted `~/.config/composer` is exactly that case).
-    if access == FsAccess::Read && path_is_denied(&candidate, &scope.read_deny) {
+    // under preset-granted `~/.config/composer` is exactly that case). It holds
+    // for every access: a denied path can't be changed either. Deleting or
+    // moving a directory above one would carry it out of the denial.
+    let moves_denied = access == FsAccess::Delete
+        && scope
+            .read_deny
+            .iter()
+            .any(|denied| path_is_within(denied, &candidate));
+    if moves_denied || path_is_denied(&candidate, &scope.read_deny) {
         return Err(SandboxViolation {
             attempted: candidate,
             roots,

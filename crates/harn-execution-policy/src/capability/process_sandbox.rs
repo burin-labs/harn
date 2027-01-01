@@ -59,7 +59,8 @@ pub struct ProcessSandboxPolicy {
     pub presets: Option<Vec<ProcessSandboxPreset>>,
     pub read_roots: Vec<String>,
     pub write_roots: Vec<String>,
-    /// Subtrees a confined child may never read, whatever else grants them.
+    /// Subtrees a confined child may never read or change, whatever else grants
+    /// them.
     ///
     /// This is the ONLY subtractive term in the policy. It composes
     /// most-restrictive over every additive source: a preset, a workspace root,
@@ -68,7 +69,7 @@ pub struct ProcessSandboxPolicy {
     /// `~/.config/composer`, so a denylist that merely competed
     /// with presets would leave credentials readable by default.
     ///
-    /// macOS renders it as a trailing `deny file-read*` (last-match-wins),
+    /// macOS renders it as trailing read and write denials (last-match-wins),
     /// plus unlink denials on the path to it so a rename cannot carry it out
     /// of the denial. Linux, whose Landlock is allow-only, grants the siblings
     /// that do not lead to it; it keeps a writable root that contains a denial
