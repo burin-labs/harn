@@ -613,7 +613,8 @@ impl ProcessExecLaunch {
         caller_env_keys.extend(env_remove.iter().cloned());
         let grant_overlay = env.iter().cloned().collect();
         for (key, value) in crate::process_sandbox::active_workspace_process_env_for(&program) {
-            if !caller_env_keys.contains(&key) {
+            if !crate::process_sandbox::caller_decides(&key, |name| caller_env_keys.contains(name))
+            {
                 env.push((key, value));
             }
         }

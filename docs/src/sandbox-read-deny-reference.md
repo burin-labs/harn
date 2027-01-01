@@ -71,6 +71,11 @@ patterns.
 own records: commands, and everything they start, find it closed, while Harn's own
 file functions can still use it.
 
+If this closes Harn's own record places, commands get their own record folder
+outside the project, through `HARN_STATE_DIR` and `HARN_RUN_DIR`. The records of a
+`harn run` inside a command may be gone after the run, so don't rely on them. To
+keep them, set both variables to a folder in the project when you start the command.
+
 ## Default data file
 
 The defaults are the `[credential]` class of the path registry,
