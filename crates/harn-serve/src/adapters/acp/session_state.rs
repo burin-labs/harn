@@ -10,13 +10,20 @@ impl AcpServer {
             .get(session_id)
             .ok_or_else(|| format!("unknown session: {session_id}"))?;
         let session_value = self.session_item_json(session_id, "live", None)?;
-        Ok(serde_json::json!({
+        let mut result = serde_json::json!({
             "sessionId": session_id,
             "session": session_value,
             "workspaceCheckpointTracking": session.workspace_checkpoint,
             "modes": modes::session_mode_state(&session.current_mode_id),
             "configOptions": self.config_options_for_session(session_id, &session.current_mode_id),
-        }))
+        });
+        // A prompt whose turn is running has no reply yet, but one is coming.
+        if session.host_bridge.is_none() {
+            if let Some(message_id) = harn_vm::agent_sessions::unanswered_prompt(session_id) {
+                result["unansweredMessageId"] = message_id.into();
+            }
+        }
+        Ok(result)
     }
 
     pub(super) fn session_item_json(

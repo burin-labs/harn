@@ -129,15 +129,47 @@ pub(crate) fn waiting_prompt(
     newest_first: impl Iterator<Item = (Option<String>, Option<String>)>,
     message_id: &str,
 ) -> Option<usize> {
+    let (followers, newest) = newest_waiting_prompt(newest_first)?;
+    (newest == message_id).then_some(followers)
+}
+
+/// The prompt at the end of a history that waits for its reply, by its message
+/// id, and how many messages follow it.
+fn newest_waiting_prompt(
+    newest_first: impl Iterator<Item = (Option<String>, Option<String>)>,
+) -> Option<(usize, String)> {
     for (followers, (role, id)) in newest_first.enumerate() {
         if role.as_deref() != Some("user") {
             return None;
         }
         if let Some(id) = id {
-            return (id == message_id).then_some(followers);
+            return Some((followers, id));
         }
     }
     None
+}
+
+/// The message id of the prompt the session ends with, while nothing has
+/// answered it. A client shows it as unanswered and can continue or remove it.
+pub fn unanswered_prompt(id: &str) -> Option<String> {
+    unanswered_place(id).map(|(_, message_id)| message_id)
+}
+
+/// The unanswered prompt and how many messages stand before it.
+pub(super) fn unanswered_place(id: &str) -> Option<(usize, String)> {
+    if let Some(held) = held_prompt(id) {
+        return Some((saved_prompt_index(id)?, held.message_id));
+    }
+    SESSIONS.with(|sessions| {
+        let sessions = sessions.borrow();
+        let messages = list_of(sessions.get(id)?, "messages")?;
+        let newest_first = messages
+            .iter()
+            .rev()
+            .map(|message| (text_field(message, "role"), message_id_of(message)));
+        let (followers, message_id) = newest_waiting_prompt(newest_first)?;
+        Some((messages.len() - 1 - followers, message_id))
+    })
 }
 
 /// How many messages stand before the held prompt. Truncating the session to

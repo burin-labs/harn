@@ -108,6 +108,19 @@ impl Served {
         }
     }
 
+    async fn take_back(&mut self, message_id: &str) -> serde_json::Value {
+        let params = serde_json::json!({"sessionId": self.session_id, "messageId": message_id});
+        self.send("session/truncate", params).await
+    }
+
+    /// The unanswered prompt Harn names when a client returns to the session.
+    async fn unanswered(&mut self) -> serde_json::Value {
+        let params = serde_json::json!({"sessionId": self.session_id, "cwd": self.dir.path()});
+        let resumed = self.send("session/resume", params).await;
+        assert!(resumed["result"].is_object(), "{resumed}");
+        resumed["result"]["unansweredMessageId"].clone()
+    }
+
     /// How many replies of the model are stored.
     async fn replies(&self) -> usize {
         let store = harn_vm::open_canonical_store(self.dir.path()).expect("store");
@@ -373,6 +386,46 @@ async fn an_empty_prompt_continues_the_saved_message_with_its_attachment() {
         let message = refused["error"]["message"].as_str().unwrap_or_default();
         assert!(message.contains("no unanswered message"), "{refused}");
         assert_eq!(served.replies().await, 1);
+    })
+    .await;
+}
+
+/// A client learns from Harn which prompt has no reply, and can remove only
+/// that one, before and after a restart.
+#[tokio::test(flavor = "current_thread")]
+async fn only_an_unanswered_prompt_is_named_and_removed() {
+    let _reset = isolate();
+    harn_clock::test_support::with_local_tasks(async {
+        let mut served = Served::start().await;
+        let answered = served
+            .prompt("answer me", serde_json::json!({"messageId": "m1"}))
+            .await;
+        assert_eq!(answered["result"]["stopReason"], "end_turn", "{answered}");
+        assert!(served.unanswered().await.is_null());
+
+        for (restart, id) in [(false, "m2"), (true, "m3")] {
+            let params = serde_json::json!({"messageId": id});
+            let saved = served
+                .request("session/save_prompt", "one more", params)
+                .await;
+            assert_eq!(saved["result"]["saved"], true, "{saved}");
+            if restart {
+                served = served.restart().await;
+            }
+            assert_eq!(served.unanswered().await, id);
+
+            let refused = served.take_back("m1").await;
+            let message = refused["error"]["message"].as_str().unwrap_or_default();
+            assert!(message.contains("no unanswered message"), "{refused}");
+            assert_eq!(served.unanswered().await, id, "a refusal changes nothing");
+
+            let removed = served.take_back(id).await;
+            assert_eq!(removed["result"]["removedTurnCount"], 1, "{removed}");
+            assert!(served.unanswered().await.is_null());
+            served = served.restart().await;
+            assert!(served.unanswered().await.is_null(), "gone from the store");
+            assert_eq!(served.replies().await, 1);
+        }
     })
     .await;
 }
