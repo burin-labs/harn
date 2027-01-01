@@ -852,9 +852,9 @@ pipeline test(task) {
     #[test]
     fn parse_single_expression_rejects_trailing_tokens() {
         // An interpolation hole must hold exactly one expression. Leftover
-        // tokens (e.g. `${a b}`, or `${1e20}` where `e20` lexes as a separate
+        // tokens (e.g. `${a b}`, or `${1ex}` where `ex` lexes as a separate
         // identifier) must error rather than being silently dropped.
-        for src in ["a b", "1 2", "1e20", "40 + 2 zzz"] {
+        for src in ["a b", "1 2", "1ex", "40 + 2 zzz"] {
             let mut lexer = Lexer::new(src);
             let tokens = lexer.tokenize().expect("tokens");
             let mut parser = Parser::new(tokens);
