@@ -69,6 +69,7 @@ make_fixture_repo() {
   cp "$repo_root/scripts/rustc_frontend_wrapper.sh" "$repo/scripts/rustc_frontend_wrapper.sh"
   chmod +x "$repo/scripts/dev_setup.sh" "$repo/scripts/cargo_target_seed.sh"
   printf '[package]\nname = "setup-fixture"\nversion = "0.1.0"\n' > "$repo/Cargo.toml"
+  printf 'version = 4\n\n[[package]]\nname = "setup-fixture"\nversion = "0.1.0"\n' > "$repo/Cargo.lock"
   cat > "$repo/scripts/sign_local_macos.sh" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail

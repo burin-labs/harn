@@ -13,7 +13,7 @@ storage_root="${tmp_root}/storage root"
 fake_bin="${tmp_root}/fake bin"
 mkdir -p \
   "${source_target}/debug/deps" \
-  "${source_target}/debug/.fingerprint/harn-vm-test" \
+  "${source_target}/debug/.fingerprint/harn-vm-0123456789abcdef" \
   "${restored_target}" \
   "${occupied_target}" \
   "${fake_bin}"
@@ -30,17 +30,22 @@ printf '%s\n' \
   '[[ -n "${target_dir:-}" ]]' \
   '[[ "$(head -n 1 "${target_dir}/CACHEDIR.TAG")" == "Signature: 8a477f597d28d172789f06886806bc55" ]]' \
   'rm -f -- "${target_dir}/debug/harn" "${target_dir}/debug/harn.d"' \
-  'rm -f -- "${target_dir}/debug/deps/libharn_vm-test.rlib"' \
-  'rm -rf -- "${target_dir}/debug/.fingerprint/harn-vm-test"' \
+  'rm -f -- "${target_dir}/debug/deps/libharn_vm-0123456789abcdef.rlib"' \
+  'rm -rf -- "${target_dir}/debug/.fingerprint/harn-vm-0123456789abcdef"' \
   > "${fake_bin}/cargo"
 chmod +x "${fake_bin}/cargo"
+# The seed tool replaces a compiler that is not the pinned one, so the fake
+# toolchain reports the pin.
+pinned="$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' "${repo_root}/rust-toolchain.toml")"
+printf '#!/usr/bin/env bash\necho "rustc %s (fixture)"\n' "${pinned}" > "${fake_bin}/rustc"
+chmod +x "${fake_bin}/rustc"
 printf '%s\n' '#!/usr/bin/env bash' > "${source_target}/debug/harn"
 chmod +x "${source_target}/debug/harn"
 printf '%s\n' 'publisher worktree' > "${source_target}/debug/harn.d"
 printf '%s\n' 'publisher fingerprint' \
-  > "${source_target}/debug/.fingerprint/harn-vm-test/invoked.timestamp"
+  > "${source_target}/debug/.fingerprint/harn-vm-0123456789abcdef/invoked.timestamp"
 printf '%s\n' 'publisher workspace artifact' \
-  > "${source_target}/debug/deps/libharn_vm-test.rlib"
+  > "${source_target}/debug/deps/libharn_vm-0123456789abcdef.rlib"
 printf '%s\n' 'reusable dependency artifact' > "${source_target}/debug/deps/libreusable.rlib"
 printf '%s\n' 'operator-owned' > "${occupied_target}/sentinel"
 printf '%s\n' '{"schema":"harn.target-owner/v1","checkout":"/publisher"}' \
@@ -58,8 +63,8 @@ if [[ ! -f "${seed_dir}/.harn-cargo-target-seed" \
   || -e "${seed_dir}/debug/harn" \
   || -e "${seed_dir}/debug/harn.d" \
   || -e "${seed_dir}/.harn-target-owner.json" \
-  || -e "${seed_dir}/debug/deps/libharn_vm-test.rlib" \
-  || -e "${seed_dir}/debug/.fingerprint/harn-vm-test" ]]; then
+  || -e "${seed_dir}/debug/deps/libharn_vm-0123456789abcdef.rlib" \
+  || -e "${seed_dir}/debug/.fingerprint/harn-vm-0123456789abcdef" ]]; then
   echo "publish did not create a complete immutable Cargo target seed" >&2
   exit 1
 fi
@@ -74,8 +79,8 @@ if [[ ! -f "${restored_target}/debug/deps/libreusable.rlib" \
   || -e "${restored_target}/debug/harn" \
   || -e "${restored_target}/debug/harn.d" \
   || -e "${restored_target}/.harn-target-owner.json" \
-  || -e "${restored_target}/debug/deps/libharn_vm-test.rlib" \
-  || -e "${restored_target}/debug/.fingerprint/harn-vm-test" ]]; then
+  || -e "${restored_target}/debug/deps/libharn_vm-0123456789abcdef.rlib" \
+  || -e "${restored_target}/debug/.fingerprint/harn-vm-0123456789abcdef" ]]; then
   echo "restore did not project the seed into the empty target" >&2
   exit 1
 fi
@@ -204,6 +209,69 @@ if [[ "$(wc -l <<< "${unavailable_output}" | tr -d ' ')" != "1" ]] \
   || [[ -e "${storage_root}/cargo-target-seed/unavailable-toolchain" ]] \
   || find "${storage_root}/cargo-target-seed" -maxdepth 1 -name '.harn-cargo-seed-stage-*' -print -quit | grep -q .; then
   echo "unavailable copy-on-write support did not take the quiet cold-build fallback" >&2
+  exit 1
+fi
+
+# Cargo succeeds without removing anything when the target has another
+# version's layout. Workspace packages that survive must never reach another
+# checkout: its older source files would make them look up to date.
+rm -f -- "${source_target}/CACHEDIR.TAG"
+idle_bin="${tmp_root}/idle bin"
+mkdir -p "${idle_bin}"
+printf '%s\n' '#!/usr/bin/env bash' 'exit 0' > "${idle_bin}/cargo"
+cp "${fake_bin}/rustc" "${idle_bin}/rustc"
+chmod +x "${idle_bin}/cargo"
+idle_env=(
+  HARN_CARGO_TARGET_SEED_KEY=idle-toolchain
+  HARN_CARGO_TARGET_SEED_TEST_COPY=1
+  PATH="${idle_bin}:${PATH}"
+)
+for survivor in .fingerprint/harn-vm-0123456789abcdef build/harn-vm-0123456789abcdef build/harn-vm; do
+  planted="${tmp_root}/planted target"
+  rm -rf -- "${planted}"
+  mkdir -p "${planted}/debug/deps" "${planted}/debug/${survivor}"
+  printf '%s\n' 'reusable dependency artifact' > "${planted}/debug/deps/libreusable.rlib"
+  planted_output="$(env "${idle_env[@]}" "${seed_tool}" publish "${planted}" "${storage_root}" 2>&1)"
+  if [[ -e "${storage_root}/cargo-target-seed/idle-toolchain" ]] \
+    || ! grep -Fq 'Cargo left workspace packages in the seed: harn-vm' <<< "${planted_output}"; then
+    echo "publish kept a workspace package: ${survivor}" >&2
+    exit 1
+  fi
+done
+# An older seed may already hold one.
+mkdir -p "${storage_root}/cargo-target-seed"
+mv "${planted}" "${storage_root}/cargo-target-seed/idle-toolchain"
+printf '%s\n' idle-toolchain > "${storage_root}/cargo-target-seed/idle-toolchain/.harn-cargo-target-seed"
+env "${idle_env[@]}" "${seed_tool}" restore "${tmp_root}/idle target" "${storage_root}" >/dev/null 2>&1
+if [[ -e "${tmp_root}/idle target" ]]; then
+  echo "restore handed out a seed that holds a workspace package" >&2
+  exit 1
+fi
+# Control: the same idle Cargo is fine when only a dependency has build state.
+mkdir -p "${tmp_root}/clean target/debug/.fingerprint/reusable-0123456789abcdef"
+env "${idle_env[@]}" HARN_CARGO_TARGET_SEED_KEY=clean-toolchain \
+  "${seed_tool}" publish "${tmp_root}/clean target" "${storage_root}" >/dev/null
+if [[ ! -d "${storage_root}/cargo-target-seed/clean-toolchain/debug/.fingerprint/reusable-0123456789abcdef" ]]; then
+  echo "publish refused a target that holds only dependencies" >&2
+  exit 1
+fi
+
+# Builds replace a newer rustc on PATH with the pinned toolchain, so the seed
+# has to use that toolchain's Cargo too.
+shadow_bin="${tmp_root}/shadow bin"
+mkdir -p "${shadow_bin}"
+cp "${idle_bin}/cargo" "${shadow_bin}/cargo"
+printf '%s\n' '#!/usr/bin/env bash' 'echo "rustc 9.99.0 (fixture)"' > "${shadow_bin}/rustc"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "%s"\n' "${fake_bin}/rustc" > "${shadow_bin}/rustup"
+chmod +x "${shadow_bin}/rustc" "${shadow_bin}/rustup"
+env -u RUSTC -u RUSTUP_TOOLCHAIN \
+  HARN_CARGO_TARGET_SEED_KEY=shadow-toolchain \
+  HARN_CARGO_TARGET_SEED_TEST_COPY=1 \
+  PATH="${shadow_bin}:${PATH}" \
+  "${seed_tool}" publish "${source_target}" "${storage_root}" >/dev/null 2>&1
+if [[ ! -f "${storage_root}/cargo-target-seed/shadow-toolchain/.harn-cargo-target-seed" \
+  || -e "${storage_root}/cargo-target-seed/shadow-toolchain/debug/.fingerprint/harn-vm-0123456789abcdef" ]]; then
+  echo "the seed was not cleaned by the pinned Cargo" >&2
   exit 1
 fi
 
