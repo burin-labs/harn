@@ -3,7 +3,7 @@
 
 use super::{SessionState, SESSIONS};
 use crate::agent_session_journal::{CanonicalStoreDir, SavedPrompt};
-use crate::llm::helpers::vm_value_to_json;
+use crate::llm::helpers::{vm_value_to_json, MessageView};
 use crate::value::{VmDictExt, VmValue};
 
 pub(crate) struct PromptSaveFacts {
@@ -144,7 +144,7 @@ pub(super) fn continue_row(
         events.remove(copy);
         messages.remove(saved.position);
     }
-    let unchanged = vm_value_to_json(message) == saved.message;
+    let unchanged = plain_text(vm_value_to_json(message)) == plain_text(saved.message);
     let followed = messages.len() != saved.position;
     if !unchanged && !followed {
         return StoredRow {
@@ -170,6 +170,18 @@ pub(super) fn continue_row(
         message_index: saved.position.min(messages.len()),
         event_index: saved.event_position.min(events.len()),
     }
+}
+
+/// The message with text-only content blocks written as their text. A pipeline
+/// may open with the blocks a client sent or with their text; both say the same.
+fn plain_text(mut message: serde_json::Value) -> serde_json::Value {
+    let only_text = message["content"]
+        .as_array()
+        .is_some_and(|blocks| blocks.iter().all(|block| block["type"] == "text"));
+    if only_text {
+        message["content"] = message.content_text().into();
+    }
+    message
 }
 
 pub(super) fn with_event_id(event: VmValue, id: &str) -> VmValue {

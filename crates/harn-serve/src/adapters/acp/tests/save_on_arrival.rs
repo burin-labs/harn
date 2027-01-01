@@ -68,7 +68,8 @@ impl Served {
         }
     }
 
-    /// The text of every stored user message, oldest first.
+    /// The text of every stored prompt, oldest first. Messages the harness adds
+    /// itself carry no message id.
     async fn stored(&self) -> Vec<String> {
         let store = harn_vm::open_canonical_store(self.dir.path()).expect("store");
         let Ok(events) = store.read_all(&self.session_id).await else {
@@ -77,7 +78,8 @@ impl Served {
         events
             .iter()
             .filter(|event| {
-                event.kind == SessionEventKind::Message && event.actor.as_deref() == Some("user")
+                event.kind == SessionEventKind::Message
+                    && event.payload["raw_message"]["messageId"].is_string()
             })
             .map(|event| {
                 event.payload["raw_message"]["content"]

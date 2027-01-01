@@ -133,6 +133,21 @@ async fn a_saved_prompt_stays_one_message_when_its_run_opens() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn opening_with_text_blocks_keeps_the_saved_text() {
+    let project = Project::new();
+    project.save("m1", "hello").await.unwrap();
+    project.start_journal().await;
+    let blocks = json!([{"type": "text", "text": "hello"}]);
+    let message = json!({"role": "user", "content": blocks, "messageId": "m1"});
+    crate::agent_sessions::inject_opening_message(SESSION, crate::json_to_vm_value(&message))
+        .unwrap();
+    flush(SESSION).await.unwrap();
+
+    assert_eq!(project.message_rows().await, 1);
+    assert_eq!(project.texts().await, ["hello"]);
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn a_changed_opening_message_replaces_the_saved_one() {
     let project = Project::new();
     project.save("m1", "hello").await.unwrap();
