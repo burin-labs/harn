@@ -7,6 +7,7 @@
 //! `StoreHooks` into the lifecycle so closed sessions land in
 //! durable storage before they leave the store.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -16,16 +17,18 @@ use super::store::{SessionMeta, SessionStatus};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RetentionPolicy {
-    /// Max wall-clock age for a session. Past this point the session
-    /// is soft-deleted, then hard-deleted after `grace_seconds`.
+    /// How long a session may go unused. Past this point it is
+    /// soft-deleted, then hard-deleted after `grace_seconds`. Every change
+    /// to the session counts as use, and a sweep counts the use of the
+    /// sessions it was forked from or started.
     ///
     /// Open sessions can remain resumable after their writer exits. The
     /// maintenance lease, rather than persisted status, excludes live writers.
     #[serde(default)]
     pub max_age_seconds: Option<u64>,
-    /// Min age before a closed/idle session is archived. When archiving
-    /// is enabled, sessions older than this are emitted to the sink and
-    /// soft-deleted.
+    /// How long a closed session must go unused before it is archived.
+    /// When archiving is enabled, such sessions are emitted to the sink
+    /// and soft-deleted.
     #[serde(default)]
     pub min_age_before_archive_seconds: Option<u64>,
     /// Grace window between soft-delete and hard-delete.
@@ -55,15 +58,15 @@ impl RetentionPolicy {
         if !matches!(session.status, SessionStatus::Open | SessionStatus::Closed) {
             return false;
         }
-        let age_ms = harn_clock::elapsed_ms(now_ms, session.created_at_ms);
+        let unused_ms = harn_clock::elapsed_ms(now_ms, session.updated_at_ms);
         if let Some(max_age_seconds) = self.max_age_seconds {
-            if age_ms >= max_age_seconds.saturating_mul(1_000) {
+            if unused_ms >= max_age_seconds.saturating_mul(1_000) {
                 return true;
             }
         }
         if let Some(min_age) = self.min_age_before_archive_seconds {
             if matches!(session.status, SessionStatus::Closed)
-                && age_ms >= min_age.saturating_mul(1_000)
+                && unused_ms >= min_age.saturating_mul(1_000)
             {
                 return true;
             }
@@ -93,9 +96,51 @@ impl RetentionPolicy {
         let Some(min_age) = self.min_age_before_archive_seconds else {
             return false;
         };
-        let age_ms = harn_clock::elapsed_ms(now_ms, session.created_at_ms);
-        age_ms >= min_age.saturating_mul(1_000)
+        let unused_ms = harn_clock::elapsed_ms(now_ms, session.updated_at_ms);
+        unused_ms >= min_age.saturating_mul(1_000)
     }
+}
+
+/// When each session was last used, counting for a live one the use of every
+/// live session it is related to through `parent_session_id`. A sweep then
+/// never takes a part of a session that is still in use.
+pub(crate) fn last_use_with_relatives(sessions: &[SessionMeta]) -> Vec<i64> {
+    let live = |session: &SessionMeta| {
+        matches!(session.status, SessionStatus::Open | SessionStatus::Closed)
+    };
+    let position: HashMap<&str, usize> = sessions
+        .iter()
+        .enumerate()
+        .map(|(index, session)| (session.id.as_str(), index))
+        .collect();
+    let mut relatives = vec![Vec::new(); sessions.len()];
+    for (index, session) in sessions.iter().enumerate() {
+        let parent = session.parent_session_id.as_deref();
+        if let Some(parent) = parent.and_then(|id| position.get(id).copied()) {
+            relatives[index].push(parent);
+            relatives[parent].push(index);
+        }
+    }
+    let mut last_use: Vec<i64> = sessions
+        .iter()
+        .map(|session| session.updated_at_ms)
+        .collect();
+    let mut seen = vec![false; sessions.len()];
+    for first in 0..sessions.len() {
+        let (mut family, mut next) = (Vec::new(), vec![first]);
+        while let Some(index) = next.pop() {
+            if !std::mem::replace(&mut seen[index], true) {
+                family.push(index);
+                next.extend(&relatives[index]);
+            }
+        }
+        family.retain(|index| live(&sessions[*index]));
+        let latest = family.iter().map(|index| last_use[*index]).max();
+        for index in family {
+            last_use[index] = latest.unwrap_or(last_use[index]);
+        }
+    }
+    last_use
 }
 
 /// Snapshot persisted by the sweep when a session is finally

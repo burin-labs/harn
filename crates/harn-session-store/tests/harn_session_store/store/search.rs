@@ -816,6 +816,70 @@ async fn sweep_retention_removes_dormant_resumable_and_closed_history() {
 }
 
 #[tokio::test]
+async fn sweep_retention_keeps_a_used_session_with_its_relatives() {
+    run_retention_with_hooks(StoreHooks::default(), |store| async move {
+        let create = |id: &str, parent: Option<&str>| {
+            store.create(CreateSession {
+                id: Some(id.to_string()),
+                parent_session_id: parent.map(str::to_string),
+                ..CreateSession::default()
+            })
+        };
+        create("used", None).await.expect("create");
+        create("part", Some("used")).await.expect("create");
+        create("unused", None).await.expect("create");
+        let last = create("unused-part", Some("unused")).await.expect("create");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let message = AppendEvent::new(SessionEventKind::Message, json!({"text": "hi"}));
+        store.append("used", message).await.expect("append");
+
+        let policy = RetentionPolicy {
+            max_age_seconds: Some(60),
+            ..RetentionPolicy::default()
+        };
+        store
+            .sweep_retention(&policy, last.updated_at_ms + 60_000)
+            .await
+            .expect("sweep");
+
+        for (id, status) in [
+            ("used", SessionStatus::Open),
+            ("part", SessionStatus::Open),
+            ("unused", SessionStatus::SoftDeleted),
+            ("unused-part", SessionStatus::SoftDeleted),
+        ] {
+            assert_eq!(store.describe(id).await.expect(id).status, status, "{id}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn sweep_retention_covers_more_sessions_than_one_page() {
+    run_retention_with_hooks(StoreHooks::default(), |store| async move {
+        let mut last = None;
+        for _ in 0..=harn_session_store::MAX_READ_BATCH {
+            last = Some(
+                store
+                    .create(CreateSession::default())
+                    .await
+                    .expect("create"),
+            );
+        }
+        let policy = RetentionPolicy {
+            max_age_seconds: Some(60),
+            ..RetentionPolicy::default()
+        };
+        let report = store
+            .sweep_retention(&policy, last.expect("a session").updated_at_ms + 60_000)
+            .await
+            .expect("sweep");
+        assert_eq!(report.soft_deleted, harn_session_store::MAX_READ_BATCH + 1);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn sweep_retention_hard_deletes_after_grace_window() {
     run_retention_with_hooks(StoreHooks::default(), |store| async move {
         let meta = store
