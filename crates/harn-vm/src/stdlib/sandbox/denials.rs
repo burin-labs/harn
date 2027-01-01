@@ -173,7 +173,7 @@ pub(super) struct ScopedPattern {
 }
 
 /// Every denial of one policy.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Denials {
     pub(super) folders: Vec<ClosedFolder>,
     pub(super) patterns: Vec<ScopedPattern>,

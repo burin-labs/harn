@@ -1145,7 +1145,7 @@ fn inject_record_folder(env: &mut Vec<(String, String)>, policy: &CapabilityPoli
         .iter()
         .filter(|folder| {
             let path = normalize_for_policy(Path::new(&folder.path));
-            let touches = |own| path_is_within(&path, own) || path_is_within(own, &path);
+            let touches = |own: &PathBuf| path_is_within(&path, own) || path_is_within(own, &path);
             folder.commands_only && records.iter().any(touches)
         });
     if !policy.sandbox_profile.confines_processes() || closed.next().is_none() {
