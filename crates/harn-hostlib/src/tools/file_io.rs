@@ -8,7 +8,7 @@ use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
-use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
 use harn_vm::process_sandbox::{scoped_mutation_target, FsAccess};
@@ -192,6 +192,7 @@ pub(super) fn delete_file(args: &[VmValue]) -> Result<VmValue, HostlibError> {
 
     let path = resolve_host_path(DELETE_FILE_BUILTIN, &path_str)?;
     enforce_path_scope(DELETE_FILE_BUILTIN, &path, FsAccess::Delete)?;
+    refuse_removal_through_link(DELETE_FILE_BUILTIN, &path)?;
     if let Some(removed) = crate::fs::stage_delete_or_none(
         DELETE_FILE_BUILTIN,
         &path,
@@ -224,12 +225,14 @@ pub(super) fn delete_file(args: &[VmValue]) -> Result<VmValue, HostlibError> {
     // so a `session/restore_tool_call` can roll the delete back.
     crate::fs_snapshot::auto_capture_for_write(DELETE_FILE_BUILTIN, &path);
 
-    let removal = match (metadata.is_dir(), recursive) {
-        (true, true) => Removal::DirAll,
-        (true, false) => Removal::Dir,
-        (false, _) => Removal::File,
-    };
-    remove_beneath_root(&path, &path_str, removal)?;
+    remove_user_path(
+        DELETE_FILE_BUILTIN,
+        &path,
+        &path_str,
+        metadata.is_dir(),
+        recursive,
+        None,
+    )?;
     crate::fs_snapshot::record_completed_write(&path);
 
     Ok(build_dict([
@@ -460,17 +463,135 @@ enum Removal {
     DirAll,
 }
 
-/// Remove `path`. Under a path scope every component resolves beneath the
-/// workspace root, so a swapped parent cannot point the removal elsewhere,
-/// and a final symlink is unlinked, never followed.
-fn remove_beneath_root(path: &Path, path_str: &str, removal: Removal) -> Result<(), HostlibError> {
-    let builtin = DELETE_FILE_BUILTIN;
+/// A path to delete: an opened folder inside the workspace, and the rest of
+/// the path as it was written.
+struct RemovalTarget {
+    folder: Dir,
+    relative: PathBuf,
+}
+
+/// Find where `path` enters the workspace and refuse it when a folder below
+/// that point is a link: what would go is a file the path does not name. The
+/// workspace is the active path scope's root, or else `staged_root`. `None`
+/// when neither holds the path.
+fn removal_target(
+    builtin: &'static str,
+    path: &Path,
+    staged_root: Option<&Path>,
+) -> Result<Option<RemovalTarget>, HostlibError> {
+    let violation = |message: String| HostlibError::SandboxViolation {
+        builtin,
+        path: path.display().to_string(),
+        message,
+    };
+    let scope = scoped_mutation_target(builtin, path, FsAccess::Delete)
+        .map_err(|err| violation(err.to_string()))?;
+    let scoped = scope.is_some();
+    let Some(root) = scope
+        .map(|target| target.root)
+        .or_else(|| staged_root.map(Path::to_path_buf))
+    else {
+        return Ok(None);
+    };
+    let backend = |action: &str, folder: &Path, err: std::io::Error| HostlibError::Backend {
+        builtin,
+        message: format!("{action} `{}`: {err}", folder.display()),
+    };
+    let root = root
+        .canonicalize()
+        .map_err(|err| backend("open workspace root", &root, err))?;
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let written = crate::fs::paths::normalize_against(&cwd, path);
+    // The workspace itself may be reached through a link, so start from the
+    // outermost folder that lies in it.
+    let mut folders: Vec<&Path> = written.ancestors().skip(1).collect();
+    folders.reverse();
+    let entry = folders.iter().find_map(|folder| {
+        let real = folder.canonicalize().ok()?;
+        real.starts_with(&root).then_some((*folder, real))
+    });
+    let Some((entry, real)) = entry else {
+        return if scoped {
+            Err(violation(format!(
+                "`{}` is not inside the workspace root",
+                path.display()
+            )))
+        } else {
+            Ok(None)
+        };
+    };
+    let relative = written
+        .strip_prefix(entry)
+        .expect("an ancestor is a prefix")
+        .to_path_buf();
+    let folder = Dir::open_ambient_dir(&real, ambient_authority())
+        .map_err(|err| backend("open", &real, err))?;
+    if let Some(link) = linked_parent(&folder, &relative) {
+        let instead = match (
+            written
+                .parent()
+                .and_then(|parent| parent.canonicalize().ok()),
+            written.file_name(),
+        ) {
+            (Some(parent), Some(name)) => {
+                format!(". To delete it, name `{}`", parent.join(name).display())
+            }
+            _ => String::new(),
+        };
+        return Err(violation(format!(
+            "`{}` was not deleted, because `{}` is a link{instead}",
+            path.display(),
+            entry.join(link).display()
+        )));
+    }
+    Ok(Some(RemovalTarget { folder, relative }))
+}
+
+/// The outermost folder on the way to `relative` that is a link.
+fn linked_parent(folder: &Dir, relative: &Path) -> Option<PathBuf> {
+    let mut parents: Vec<&Path> = relative
+        .ancestors()
+        .skip(1)
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .collect();
+    parents.reverse();
+    parents
+        .into_iter()
+        .find(|parent| {
+            folder
+                .symlink_metadata(parent)
+                .is_ok_and(|meta| meta.file_type().is_symlink())
+        })
+        .map(Path::to_path_buf)
+}
+
+/// Refuse a delete through a link before it is staged or carried out.
+fn refuse_removal_through_link(builtin: &'static str, path: &Path) -> Result<(), HostlibError> {
+    removal_target(builtin, path, None).map(|_| ())
+}
+
+/// Delete `path` from disk. Inside a workspace no folder on the way is
+/// followed as a link, also when one is put there during the delete, and a
+/// link at the end is removed itself.
+pub(crate) fn remove_user_path(
+    builtin: &'static str,
+    path: &Path,
+    path_str: &str,
+    is_dir: bool,
+    recursive: bool,
+    staged_root: Option<&Path>,
+) -> Result<(), HostlibError> {
+    let removal = match (is_dir, recursive) {
+        (true, true) => Removal::DirAll,
+        (true, false) => Removal::Dir,
+        (false, _) => Removal::File,
+    };
     let action = match removal {
         Removal::File => "remove_file",
         Removal::Dir => "remove_dir (pass recursive=true to delete non-empty dirs)",
         Removal::DirAll => "remove_dir_all",
     };
-    let Some((root, relative)) = scoped_root(builtin, path, FsAccess::Delete)? else {
+    let Some(target) = removal_target(builtin, path, staged_root)? else {
         let result = match removal {
             Removal::File => stdfs::remove_file(path),
             Removal::Dir => stdfs::remove_dir(path),
@@ -481,12 +602,24 @@ fn remove_beneath_root(path: &Path, path_str: &str, removal: Removal) -> Result<
             message: format!("{action} `{path_str}`: {err}"),
         });
     };
-    match removal {
-        Removal::File => root.remove_file(&relative),
-        Removal::Dir => root.remove_dir(&relative),
-        Removal::DirAll => root.remove_dir_all(&relative),
+    rooted_remove(&target.folder, &target.relative, removal)
+        .map_err(|err| rooted_error(builtin, &target.folder, &target.relative, path, action, err))
+}
+
+/// Remove beneath an opened folder, following no link on the way.
+fn rooted_remove(root: &Dir, relative: &Path, removal: Removal) -> std::io::Result<()> {
+    let name = relative
+        .file_name()
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+    let mut folder = root.try_clone()?;
+    for component in relative.parent().into_iter().flat_map(Path::components) {
+        folder = folder.open_dir_nofollow(component.as_os_str())?;
     }
-    .map_err(|err| rooted_error(builtin, &root, &relative, path, action, err))
+    match removal {
+        Removal::File => folder.remove_file(name),
+        Removal::Dir => folder.remove_dir(name),
+        Removal::DirAll => folder.remove_dir_all(name),
+    }
 }
 
 fn read_bytes(
@@ -730,12 +863,7 @@ mod escape_corpus {
                 )
                 .map_err(|(_, err)| err),
                 Op::Remove { relative, removal } => {
-                    let relative = relative_for(relative, outside);
-                    match removal {
-                        Removal::File => dir.remove_file(&relative),
-                        Removal::Dir => dir.remove_dir(&relative),
-                        Removal::DirAll => dir.remove_dir_all(&relative),
-                    }
+                    rooted_remove(&dir, &relative_for(relative, outside), *removal)
                 }
             }
         });
@@ -757,6 +885,18 @@ mod escape_corpus {
             stdfs::read_to_string(root.path().join("victim.txt")).unwrap(),
             "original"
         );
+    }
+
+    /// A folder put in place of the real one after the path was checked.
+    #[test]
+    fn rooted_remove_follows_no_link_inside_the_root() {
+        let root = tempfile::tempdir().unwrap();
+        fs_mkdir(&root.path().join("real"));
+        stdfs::write(root.path().join("real/keep.txt"), "keep").unwrap();
+        symlink("real", root.path().join("alias")).unwrap();
+        let dir = Dir::open_ambient_dir(root.path(), ambient_authority()).unwrap();
+        assert!(rooted_remove(&dir, Path::new("alias/keep.txt"), Removal::File).is_err());
+        assert!(root.path().join("real/keep.txt").exists());
     }
 
     /// Negative control: the same corpus through plain `std::fs` escapes in

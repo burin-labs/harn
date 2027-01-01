@@ -31,7 +31,7 @@ use crate::registry::{BuiltinRegistry, HostlibCapability};
 pub(crate) mod args;
 mod cancel_handle;
 mod diagnostics;
-mod file_io;
+pub(crate) mod file_io;
 mod git;
 pub(crate) mod inspect_test_results;
 mod lang;
