@@ -597,7 +597,7 @@
     {
       "code": "HARN-PAR-006",
       "category": "PAR",
-      "summary": "integer literal is out of range for int (i64)",
+      "summary": "number literal is out of range for its type",
       "repairs": [],
       "related": [],
       "explanationPresent": true,
