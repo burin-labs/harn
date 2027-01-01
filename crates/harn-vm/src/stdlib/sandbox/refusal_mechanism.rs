@@ -10,10 +10,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::super::denials::Denials;
 use super::super::{
     normalize_for_policy, normalized_workspace_roots, path_is_within, sandbox_user_home_dir,
 };
-use super::denials::Denials;
 use crate::orchestration::CapabilityPolicy;
 
 static REFUSAL_MARKERS_TOML: &str = include_str!("refusal_markers.toml");
