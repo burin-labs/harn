@@ -632,8 +632,8 @@ pipeline main(harness: Harness) {
             .lines()
             .filter(|line| line.starts_with("directed:"))
             .collect::<Vec<_>>(),
-        vec!["directed:true", "directed:false", "directed:true"],
-        "usage observation must not redefine the existing directive scopes"
+        vec!["directed:false", "directed:false", "directed:true"],
+        "only the agent's own turn receives the session's directives"
     );
     let run = crate::orchestration::project_run_record_from_session(&store, session)
         .await

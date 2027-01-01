@@ -209,6 +209,11 @@ inferred from `session_id`. Both the manifest and `provider_call_request`
 retain the resolved role and the current delegated-worker `actor_chain`, when
 one exists.
 
+A call you name this way acts beside the conversation: it does not receive the
+session's pending directives, which wait for the agent's next turn. The agent
+loop's own turns receive them under any role, and so does a direct call that
+declares no role.
+
 Completed calls attributed to a session retain their canonical usage and call
 ID in its saved run record, independently of their purpose label. Primary agent
 turns may declare custom purposes too. Accepted-turn budget counters remain
