@@ -439,20 +439,6 @@ pub fn compare_values(a: &VmValue, b: &VmValue) -> i32 {
 /// `<`, `>`, `<=`, `>=` must treat `None` as "comparison is false".
 pub fn try_compare_values(a: &VmValue, b: &VmValue) -> Option<i32> {
     match (a, b) {
-        (VmValue::Int(x), VmValue::Int(y)) => Some(x.cmp(y) as i32),
-        (VmValue::Float(x), VmValue::Float(y)) => float_ordering(*x, *y),
-        (VmValue::Int(x), VmValue::Float(y)) => float_ordering(*x as f64, *y),
-        (VmValue::Float(x), VmValue::Int(y)) => float_ordering(*x, *y as f64),
-        // Decimal orders only against Decimal (the same island rule as
-        // `values_equal`); a Decimal-vs-Int/Float comparison is *unordered*
-        // (`None`) so relational operators yield false rather than coercing
-        // through a lossy float or the `Some(0)` "equal" fallback below. `cmp`
-        // is exact and scale-insensitive.
-        (VmValue::Decimal(x), VmValue::Decimal(y)) => Some(x.cmp(y) as i32),
-        (VmValue::Decimal(_), VmValue::Int(_) | VmValue::Float(_))
-        | (VmValue::Int(_) | VmValue::Float(_), VmValue::Decimal(_)) => None,
-        (VmValue::String(x), VmValue::String(y)) => Some(x.cmp(y) as i32),
-        (VmValue::Duration(x), VmValue::Duration(y)) => Some(x.cmp(y) as i32),
         (VmValue::Pair(x), VmValue::Pair(y)) => guard_recursion(|| {
             let c = try_compare_values(&x.0, &y.0)?;
             if c != 0 {
@@ -474,10 +460,26 @@ pub fn try_compare_values(a: &VmValue, b: &VmValue) -> Option<i32> {
             }
             Some(x.len().cmp(&y.len()) as i32)
         }),
-        _ => Some(0),
+        // Decimal against Int/Float is unordered, not the "equal" fallback.
+        (
+            VmValue::Int(_) | VmValue::Float(_) | VmValue::Decimal(_),
+            VmValue::Int(_) | VmValue::Float(_) | VmValue::Decimal(_),
+        ) => scalar_ordering(a, b).map(|ord| ord as i32),
+        _ => Some(scalar_ordering(a, b).map_or(0, |ord| ord as i32)),
     }
 }
 
-fn float_ordering(x: f64, y: f64) -> Option<i32> {
-    x.partial_cmp(&y).map(|ord| ord as i32)
+/// Order of two scalars, or `None` when they share no order: a NaN, a decimal
+/// against an int or float (coercing would lose precision), or unrelated types.
+pub fn scalar_ordering(a: &VmValue, b: &VmValue) -> Option<std::cmp::Ordering> {
+    match (a, b) {
+        (VmValue::Int(x), VmValue::Int(y)) => Some(x.cmp(y)),
+        (VmValue::Float(x), VmValue::Float(y)) => x.partial_cmp(y),
+        (VmValue::Int(x), VmValue::Float(y)) => (*x as f64).partial_cmp(y),
+        (VmValue::Float(x), VmValue::Int(y)) => x.partial_cmp(&(*y as f64)),
+        (VmValue::Decimal(x), VmValue::Decimal(y)) => Some(x.cmp(y)),
+        (VmValue::String(x), VmValue::String(y)) => Some(x.cmp(y)),
+        (VmValue::Duration(x), VmValue::Duration(y)) => Some(x.cmp(y)),
+        _ => None,
+    }
 }
