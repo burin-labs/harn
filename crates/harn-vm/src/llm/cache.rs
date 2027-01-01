@@ -769,11 +769,11 @@ fn fs_get(
         return Ok(None);
     };
     let Ok(mut record) = serde_json::from_str::<CacheRecord>(&contents) else {
-        let _ = std::fs::remove_file(path);
+        remove_fs_record(&path);
         return Ok(None);
     };
     if record.key != key || record.is_expired(now_ms) {
-        let _ = std::fs::remove_file(path);
+        remove_fs_record(&path);
         return Ok(None);
     }
     record.last_accessed_ms = next_access_ms_for(options, now_ms);
@@ -808,18 +808,18 @@ fn fs_evict(options: &CacheOptions, now_ms: i64) -> Result<(), VmError> {
             ))
         })?;
         let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+        if !is_fs_record_name(&path) {
             continue;
         }
         let Ok(contents) = std::fs::read_to_string(&path) else {
             continue;
         };
         let Ok(record) = serde_json::from_str::<CacheRecord>(&contents) else {
-            let _ = std::fs::remove_file(path);
+            remove_fs_record(&path);
             continue;
         };
         if record.is_expired(now_ms) {
-            let _ = std::fs::remove_file(path);
+            remove_fs_record(&path);
         } else {
             live.push((path, record.last_accessed_ms, record.created_at_ms));
         }
@@ -830,21 +830,58 @@ fn fs_evict(options: &CacheOptions, now_ms: i64) -> Result<(), VmError> {
     }
     live.sort_by_key(|(_, last_accessed_ms, created_at_ms)| (*last_accessed_ms, *created_at_ms));
     for (path, _, _) in live.into_iter().take(excess) {
-        let _ = std::fs::remove_file(path);
+        remove_fs_record(&path);
     }
     Ok(())
 }
 
+/// Whether `path` has the name [`fs_key_path`] gives a record. Other files in
+/// the cache directory are not the cache's to remove.
+fn is_fs_record_name(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_suffix(".json"))
+        .is_some_and(|stem| {
+            stem.len() == 64
+                && stem
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        })
+}
+
+/// Best effort, as a record left behind is only read or evicted again.
+fn remove_fs_record(path: &Path) {
+    let folder = path.parent().unwrap_or(path);
+    if crate::runtime_paths::linked_state_folder(folder).is_none() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 fn fs_clear(options: &CacheOptions) -> Result<(), VmError> {
     let dir = options.path.join(&options.namespace);
-    match std::fs::remove_dir_all(&dir) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(VmError::Runtime(format!(
+    let failed = |error: &dyn std::fmt::Display| {
+        VmError::Runtime(format!(
             "cache fs: failed to clear {}: {error}",
             dir.display()
-        ))),
+        ))
+    };
+    if let Some(link) = crate::runtime_paths::linked_state_folder(&dir) {
+        return Err(failed(&format!("{} is a link", link.display())));
     }
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(failed(&error)),
+    };
+    for entry in entries {
+        let path = entry.map_err(|error| failed(&error))?.path();
+        if is_fs_record_name(&path) {
+            std::fs::remove_file(&path).map_err(|error| failed(&error))?;
+        }
+    }
+    // Only an empty folder goes.
+    let _ = std::fs::remove_dir(&dir);
+    Ok(())
 }
 
 fn write_fs_record(path: &Path, record: &CacheRecord) -> Result<(), VmError> {

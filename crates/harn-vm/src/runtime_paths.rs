@@ -109,6 +109,29 @@ pub fn owned_project_paths(root: &Path) -> Vec<PathBuf> {
     paths
 }
 
+/// The first link on the way from the `.harn` or `.harn-runs` directory that
+/// contains `folder` down to `folder` itself. `None` when there is none, or
+/// when the caller chose a location outside those directories.
+///
+/// Cleanup must not go through one: what lies behind it is not Harn's. The
+/// project root may itself be reached through a link.
+pub fn linked_state_folder(folder: &Path) -> Option<PathBuf> {
+    // Collecting drops a trailing separator, which would resolve the link.
+    let folder: PathBuf = folder.components().collect();
+    let top = folder.ancestors().find(|path| {
+        path.file_name()
+            .is_some_and(|name| name == ".harn" || name == DEFAULT_RUN_DIR_NAME)
+    })?;
+    folder
+        .ancestors()
+        .take_while(|path| path.starts_with(top))
+        .filter(|path| {
+            std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink())
+        })
+        .last()
+        .map(Path::to_path_buf)
+}
+
 pub(crate) const SELF_IGNORE_CONTENTS: &str = "# Created by Harn; safe to delete.\n*\n";
 
 /// Give a Harn-owned directory inside someone's checkout a `.gitignore` that

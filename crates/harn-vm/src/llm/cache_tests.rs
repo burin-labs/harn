@@ -367,3 +367,58 @@ mod cache_key_identity_tests {
         );
     }
 }
+
+fn fs_options(path: PathBuf) -> CacheOptions {
+    CacheOptions {
+        backend: CacheBackend::Fs,
+        namespace: "test".to_string(),
+        path,
+        ttl_seconds: 60,
+        max_entries: 1,
+    }
+}
+
+#[test]
+fn fs_cache_removes_only_files_it_named() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let options = fs_options(dir.path().join("fs-cache"));
+    let folder = options.path.join(&options.namespace);
+    std::fs::create_dir_all(&folder).unwrap();
+    let other = folder.join("package.json");
+    std::fs::write(&other, "{").unwrap();
+    // A record whose write was cut short is still the cache's own.
+    let broken = fs_key_path(&options, "broken");
+    std::fs::write(&broken, "{").unwrap();
+
+    cache_put_at(&options, "a", serde_json::json!("cached"), 1_000).unwrap();
+    assert!(other.exists());
+    assert!(!broken.exists());
+
+    fs_clear(&options).unwrap();
+    assert!(other.exists());
+    assert!(!fs_key_path(&options, "a").exists());
+
+    std::fs::remove_file(&other).unwrap();
+    fs_clear(&options).unwrap();
+    assert!(!folder.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn fs_cache_removes_nothing_behind_a_link() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (state, other) = (dir.path().join(".harn"), dir.path().join("other"));
+    std::os::unix::fs::symlink(&other, &state).unwrap();
+    let options = fs_options(state.join("cache/llm"));
+    let behind = fs_options(other.join("cache/llm"));
+    cache_put_at(&behind, "expired", serde_json::json!("kept"), 1_000).unwrap();
+    let kept = fs_key_path(&options, "expired");
+    let inside = std::fs::canonicalize(dir.path()).unwrap();
+    assert!(std::fs::canonicalize(&kept).unwrap().starts_with(inside));
+
+    assert_eq!(cache_get_at(&options, "expired", 90_000).unwrap(), None);
+    fs_evict(&options, 90_000).unwrap();
+    assert!(fs_clear(&options).is_err());
+
+    assert!(kept.exists());
+}

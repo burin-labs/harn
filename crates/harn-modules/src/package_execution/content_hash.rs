@@ -226,7 +226,9 @@ fn read_regular_file(path: &Path) -> Result<Vec<u8>, PackageExecutionError> {
     fs::read(path).map_err(|error| PackageExecutionError::io("read", path.to_path_buf(), error))
 }
 
-pub(super) fn excluded_package_name(name: &OsStr) -> bool {
+/// Names the content hash leaves out at every depth, so a matching hash says
+/// nothing about them.
+pub fn excluded_package_name(name: &OsStr) -> bool {
     name == OsStr::new(".git")
         || name == OsStr::new(".gitignore")
         || name == OsStr::new("CLAUDE.md")
