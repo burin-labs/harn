@@ -30,6 +30,12 @@ Harn's own searches (`find_text`, `find_evidence`, the host library's search,
 project scan and index query) leave denied files out and go on with the rest.
 Evidence from `find_evidence` is then `partial`. Listings still show the names.
 
+Host library builtins that are given a path refuse a denied file, also when it
+is already in the code index. Index requests that aren't about one file (words,
+graph, repository map) leave denied files out. `file_hash_snapshot` reports such
+a file as `closed`. A checkpoint holds no copy of a denied file and lists it as
+not restorable.
+
 Two properties distinguish it from every other field:
 
 - **It beats every grant.** The denial is checked before any preset, any

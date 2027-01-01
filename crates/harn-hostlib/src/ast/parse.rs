@@ -6,7 +6,7 @@
 //! response matches `schemas/ast/parse_file.response.json` (a flat
 //! `nodes: [{id, parent_id, ...}]` array with `root_id`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use harn_vm::VmValue;
 use tree_sitter::{Node, Parser, Tree};
@@ -163,15 +163,7 @@ fn clip_to_char_boundary(text: &str, max_bytes: usize) -> String {
 /// Read the file, optionally truncating to the first `max_bytes` bytes.
 /// `max_bytes == 0` means unlimited (per the request schema).
 pub(super) fn read_source(path: &str, max_bytes: usize) -> Result<String, HostlibError> {
-    let path_buf = PathBuf::from(path);
-    let bytes = match crate::fs::read(&path_buf, None) {
-        Some(result) => result,
-        None => std::fs::read(path),
-    }
-    .map_err(|err| HostlibError::Backend {
-        builtin: BUILTIN,
-        message: format!("read `{path}`: {err}"),
-    })?;
+    let bytes = crate::fs::read_file(BUILTIN, Path::new(path), None)?;
     let slice = if max_bytes == 0 || bytes.len() <= max_bytes {
         &bytes[..]
     } else {

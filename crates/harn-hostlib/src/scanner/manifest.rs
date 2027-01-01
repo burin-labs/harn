@@ -60,7 +60,7 @@ pub fn directory_dependencies(directory: &Path) -> Vec<String> {
     let mut deps: BTreeSet<String> = BTreeSet::new();
     for (manifest_name, _) in PARSERS {
         let path = directory.join(manifest_name);
-        if let Ok(content) = fs::read_to_string(&path) {
+        if let Ok(content) = harn_vm::process_sandbox::read_open_text(&path) {
             deps.extend(parse_manifest(manifest_name, &content));
         }
     }
@@ -70,7 +70,7 @@ pub fn directory_dependencies(directory: &Path) -> Vec<String> {
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if name.ends_with(".csproj") {
-                if let Ok(content) = fs::read_to_string(entry.path()) {
+                if let Ok(content) = harn_vm::process_sandbox::read_open_text(entry.path()) {
                     deps.extend(msbuild_xml(&content));
                 }
             }

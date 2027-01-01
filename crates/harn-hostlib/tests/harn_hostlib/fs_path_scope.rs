@@ -34,7 +34,7 @@ fn registry() -> BuiltinRegistry {
 /// Push a restricted `Worktree` profile scoped to `roots`, returning a
 /// guard that pops the policy (and clears any thread execution context) on
 /// drop so a panicking assertion can't leak policy into a sibling test.
-struct PolicyGuard;
+pub(super) struct PolicyGuard;
 
 impl PolicyGuard {
     fn worktree(roots: &[&Path]) -> Self {
@@ -78,7 +78,7 @@ impl Drop for ExecutionRootGuard {
     }
 }
 
-fn call(
+pub(super) fn call(
     reg: &BuiltinRegistry,
     name: &str,
     entries: &[(&str, VmValue)],
@@ -951,7 +951,7 @@ fn deletes_work_in_a_workspace_opened_through_a_link() {
 
 /// A policy that closes `*.pem` and the folder `denied`, and the files it
 /// leaves in a search for "needle".
-fn partly_closed() -> (TempDir, PolicyGuard) {
+pub(super) fn partly_closed() -> (TempDir, PolicyGuard) {
     let root = TempDir::new().unwrap();
     for name in ["open.rs", "closed.pem.rs", "server.pem", "denied/file.rs"] {
         let path = root.path().join(name);
@@ -978,7 +978,7 @@ fn partly_closed() -> (TempDir, PolicyGuard) {
     (root, PolicyGuard)
 }
 
-fn found(result: &VmValue, list: &str, key: &str) -> Vec<String> {
+pub(super) fn found(result: &VmValue, list: &str, key: &str) -> Vec<String> {
     let VmValue::Dict(result) = result else {
         panic!("a dict");
     };

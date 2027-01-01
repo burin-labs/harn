@@ -64,7 +64,7 @@ impl ToolEffectObserver for TapeEffectObserver {
                         scan.incomplete = true;
                         continue;
                     }
-                    match std::fs::read(full) {
+                    match harn_vm::process_sandbox::read_open_file(full) {
                         Ok(bytes) => scan.changes.push((path, Some(bytes))),
                         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                             scan.changes.push((path, None));

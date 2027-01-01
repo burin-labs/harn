@@ -6,7 +6,9 @@
 
 use std::path::Path;
 
-use harn_vm::process_sandbox::{check_fs_path_scope, FsAccess};
+use harn_vm::process_sandbox::{
+    check_closed_path, check_fs_path_scope, FsAccess, SandboxViolation,
+};
 
 use crate::error::HostlibError;
 
@@ -26,9 +28,18 @@ pub fn enforce_path_scope(
     path: &Path,
     access: FsAccess,
 ) -> Result<(), HostlibError> {
-    check_fs_path_scope(path, access).map_err(|violation| HostlibError::SandboxViolation {
+    check_fs_path_scope(path, access).map_err(|violation| refusal(builtin, violation))
+}
+
+/// Reject `path` when the active policy closes it, wherever it lies.
+pub fn refuse_closed_path(builtin: &'static str, path: &Path) -> Result<(), HostlibError> {
+    check_closed_path(path).map_err(|violation| refusal(builtin, violation))
+}
+
+fn refusal(builtin: &'static str, violation: SandboxViolation) -> HostlibError {
+    HostlibError::SandboxViolation {
         builtin,
         path: violation.attempted.display().to_string(),
         message: violation.message(builtin),
-    })
+    }
 }

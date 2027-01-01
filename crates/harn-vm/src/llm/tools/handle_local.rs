@@ -137,7 +137,7 @@ pub(crate) fn handle_tool_locally(name: &str, args: &serde_json::Value) -> Optio
                 .and_then(|v| v.as_i64())
                 .map(|v| v.clamp(1, 2000) as usize)
                 .unwrap_or(2000);
-            match std::fs::read_to_string(&resolved) {
+            match crate::stdlib::sandbox::read_open_text(&resolved) {
                 Ok(content) => {
                     let lines: Vec<&str> = content.lines().collect();
                     let total_lines = lines.len();

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::{denials::Denials, normalize_for_policy, scope_memo, FsAccess};
+use super::{denials::Denials, normalize_for_policy, scope_memo, FsAccess, SandboxViolation};
 
 /// What a walk below one folder must leave out, worked out once for the walk.
 ///
@@ -75,6 +75,44 @@ impl ClosedPaths {
             _ => normalize_for_policy(path),
         }
     }
+}
+
+/// Refuse to read `path` if the policy closes it. Unlike
+/// [`super::check_fs_path_scope`], this doesn't ask whether the path lies in the
+/// workspace: some builtins read dependencies outside it on purpose.
+pub fn check_closed_path(path: &Path) -> Result<(), SandboxViolation> {
+    let Some(policy) = crate::orchestration::current_execution_policy()
+        .filter(|policy| policy.sandbox_profile.enforces_path_scope())
+    else {
+        return Ok(());
+    };
+    let attempted = normalize_for_policy(path);
+    let roots = scope_memo::scope_roots(&policy, FsAccess::Read);
+    match roots.denials.deny_read(&attempted) {
+        None => Ok(()),
+        denied => Err(SandboxViolation {
+            attempted,
+            roots: roots.workspace.clone(),
+            access: FsAccess::Read,
+            read_only: false,
+            denied,
+        }),
+    }
+}
+
+/// [`std::fs::read`] for a file that a builtin picks itself.
+pub fn read_open_file(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
+    check_closed_path(path.as_ref()).map_err(|violation| {
+        let refusal = violation.message("read");
+        std::io::Error::new(std::io::ErrorKind::PermissionDenied, refusal)
+    })?;
+    std::fs::read(path)
+}
+
+/// [`read_open_file`] for text.
+pub fn read_open_text(path: impl AsRef<Path>) -> std::io::Result<String> {
+    String::from_utf8(read_open_file(path)?)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
 }
 
 #[cfg(test)]

@@ -65,7 +65,7 @@ pub use command_for::{
     tokio_command_for, tokio_command_for_with_env_state,
 };
 mod denials;
-pub use closed_paths::ClosedPaths;
+pub use closed_paths::{check_closed_path, read_open_file, read_open_text, ClosedPaths};
 pub use denials::{denied_pattern_limit, PatternLimit};
 mod developer_git;
 pub mod enforcement;

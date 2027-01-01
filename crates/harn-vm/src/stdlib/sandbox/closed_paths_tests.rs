@@ -83,3 +83,16 @@ fn a_walk_without_a_policy_leaves_nothing_out() {
     let closed = ClosedPaths::below(Path::new("/project"), false);
     assert!(!closed.contains(Path::new("/project/server.pem")));
 }
+
+#[test]
+fn the_built_in_read_file_opens_open_files_only() {
+    in_partly_closed_folder("needle", |root| {
+        for (file, open) in FILES {
+            let arguments = serde_json::json!({ "path": root.join(file) });
+            let answer = crate::llm::tools::handle_tool_locally("read_file", &arguments);
+            let answer = answer.expect("an answer");
+            assert_eq!(answer.contains("needle"), *open, "{answer}");
+            assert_eq!(answer.starts_with("Error: cannot read file"), !open);
+        }
+    });
+}

@@ -284,6 +284,7 @@ pub fn snapshot(
     let mut byte_count = 0u64;
     for raw in paths {
         let path = normalize_logical(Path::new(raw));
+        crate::tools::permissions::refuse_closed_path(SNAPSHOT_BUILTIN, &path)?;
         let added =
             capture_path(bundle, session_id, scope_id, &path, &root).map_err(|message| {
                 HostlibError::Backend {

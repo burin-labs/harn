@@ -338,14 +338,10 @@ fn collect_relevant_files(root: &Path, base_evidence: &VmValue) -> Vec<RelevantF
         push_unique_path(&mut selected, &mut seen, source_file);
     }
 
-    // These files go into a prompt as text, links included.
-    let closed = harn_vm::process_sandbox::ClosedPaths::below(root, true);
-    selected.retain(|name| !closed.contains(&root.join(name)));
-
     let mut total_chars = 0usize;
     for rel_path in selected.into_iter().take(MAX_CONTEXT_FILES) {
         let full_path = root.join(&rel_path);
-        let Ok(content) = std::fs::read_to_string(&full_path) else {
+        let Ok(content) = harn_vm::process_sandbox::read_open_text(&full_path) else {
             continue;
         };
         let truncated = content.chars().count() > MAX_FILE_CHARS;
@@ -609,7 +605,7 @@ fn cache_file_path(
 }
 
 fn read_cached_result(path: &Path) -> Result<Option<CacheRecord>, VmError> {
-    let Ok(content) = std::fs::read_to_string(path) else {
+    let Ok(content) = harn_vm::process_sandbox::read_open_text(path) else {
         return Ok(None);
     };
     serde_json::from_str::<CacheRecord>(&content)

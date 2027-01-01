@@ -7,7 +7,7 @@
 //! op also reads from the capability's `current_agent` slot, but for
 //! every other op the index mutex is the source of truth.
 
-use harn_vm::process_sandbox::ClosedPaths;
+use harn_vm::process_sandbox::{check_closed_path, ClosedPaths};
 use harn_vm::value::VmDictExt as _;
 use harn_vm::VmValue;
 use std::collections::HashSet;
@@ -30,6 +30,7 @@ use crate::tools::args::{
     build_dict, dict_arg, optional_bool, optional_int_list, optional_string, optional_string_list,
     require_string, str_value, to_agent_path, to_agent_path_str,
 };
+use crate::tools::permissions::refuse_closed_path;
 
 /// Shared, mutable cell carrying the (at most one) live workspace index.
 /// `Mutex` rather than `RwLock` because rebuilds flip the slot wholesale
@@ -393,6 +394,7 @@ pub(super) fn run_file_meta(
     let Some(file) = state.files.get(&id) else {
         return Ok(VmValue::Nil);
     };
+    refuse_closed_path(BUILTIN_FILE_META, &state.root.join(&file.relative_path))?;
     let last_edit_seq = state
         .versions
         .last_entry(&file.relative_path)
@@ -423,12 +425,9 @@ pub(super) fn run_file_hash(
     let Some(abs) = state.absolute_path(&path) else {
         return Ok(VmValue::Nil);
     };
-    let bytes = match crate::fs::read(&abs, None) {
-        Some(result) => result,
-        None => std::fs::read(&abs),
-    };
-    match bytes {
+    match crate::fs::read_file(BUILTIN_FILE_HASH, &abs, None) {
         Ok(bytes) => Ok(str_value(fnv1a64(&bytes).to_string())),
+        Err(refused @ HostlibError::SandboxViolation { .. }) => Err(refused),
         Err(_) => Ok(VmValue::Nil),
     }
 }
@@ -542,18 +541,14 @@ pub(super) fn run_read_range_merged(
             }
         };
 
-    let content_result = match crate::fs::read_to_string(&abs, None) {
-        Some(result) => result,
-        None => std::fs::read_to_string(&abs),
+    let missing = || HostlibError::Backend {
+        builtin: BUILTIN_READ_RANGE,
+        message: format!("file not found: {path}"),
     };
-    let content = match content_result {
-        Ok(s) => s,
-        Err(_) => {
-            return Err(HostlibError::Backend {
-                builtin: BUILTIN_READ_RANGE,
-                message: format!("file not found: {path}"),
-            })
-        }
+    let content = match crate::fs::read_file(BUILTIN_READ_RANGE, &abs, None) {
+        Ok(bytes) => String::from_utf8(bytes).map_err(|_| missing())?,
+        Err(refused @ HostlibError::SandboxViolation { .. }) => return Err(refused),
+        Err(_) => return Err(missing()),
     };
 
     if start.is_none() && end.is_none() {
@@ -670,11 +665,23 @@ pub(super) fn run_word_get(index: &SharedIndex, args: &[VmValue]) -> Result<VmVa
     let raw = dict_arg(BUILTIN_WORD_GET, args)?;
     let word = require_string(BUILTIN_WORD_GET, raw.as_ref(), "word")?;
     let guard = index.lock().expect("code_index mutex poisoned");
+    let closed = guard
+        .as_ref()
+        .map(|state| ClosedPaths::below(&state.root, false));
     let hits: Vec<VmValue> = match guard.as_ref() {
         Some(state) => state
             .words
             .get(&word)
             .iter()
+            .filter(|hit| {
+                let path = state
+                    .files
+                    .get(&hit.file)
+                    .map(|file| state.root.join(&file.relative_path));
+                !path
+                    .zip(closed.as_ref())
+                    .is_some_and(|(path, closed)| closed.contains(&path))
+            })
             .map(|h| {
                 build_dict([
                     ("file_id", VmValue::Int(h.file as i64)),
@@ -724,8 +731,12 @@ pub(super) fn run_outline_get(
     let raw = dict_arg(BUILTIN_OUTLINE_GET, args)?;
     let id = require_positive_file_id(BUILTIN_OUTLINE_GET, raw.as_ref(), "file_id")?;
     let guard = index.lock().expect("code_index mutex poisoned");
-    let symbols: Vec<VmValue> = match guard.as_ref().and_then(|s| s.files.get(&id)) {
-        Some(file) => file
+    let found = guard.as_ref().and_then(|s| Some((s, s.files.get(&id)?)));
+    if let Some((state, file)) = found {
+        refuse_closed_path(BUILTIN_OUTLINE_GET, &state.root.join(&file.relative_path))?;
+    }
+    let symbols: Vec<VmValue> = match found {
+        Some((_, file)) => file
             .symbols
             .iter()
             .map(|sym| {
@@ -988,9 +999,13 @@ pub(super) fn run_cypher(index: &SharedIndex, args: &[VmValue]) -> Result<VmValu
     };
 
     let graph = state.overlays.graph(&state.symbols);
-    let rows = super::cypher::execute(&query, graph).map_err(|err| HostlibError::Backend {
-        builtin: BUILTIN_CYPHER,
-        message: err.to_string(),
+    let closed = ClosedPaths::below(&state.root, false);
+    let shown = |path: &str| !closed.contains(&state.root.join(path));
+    let rows = super::cypher::execute_shown(&query, graph, &shown).map_err(|err| {
+        HostlibError::Backend {
+            builtin: BUILTIN_CYPHER,
+            message: err.to_string(),
+        }
     })?;
 
     let rows_vm: Vec<VmValue> = rows
@@ -1109,6 +1124,7 @@ pub(super) fn run_freshness(
     };
 
     let abs = state.root.join(&file.relative_path);
+    refuse_closed_path(BUILTIN_FRESHNESS, &abs)?;
     let (disk_mtime, disk_hash) = match std::fs::read(&abs) {
         Ok(bytes) => {
             let hash = fnv1a64(&bytes);
@@ -1153,13 +1169,18 @@ struct FileHashSnapshotEntry {
 
 fn file_hash_snapshot_entry(state: &IndexState, path: &str) -> FileHashSnapshotEntry {
     let normalized = normalize_relative_path(state, path);
-    let indexed_file = state
-        .lookup_path(&normalized)
-        .and_then(|id| state.files.get(&id));
     let abs = state
         .absolute_path(path)
         .or_else(|| state.absolute_path(&normalized));
+    let closed = abs
+        .as_ref()
+        .is_some_and(|abs| check_closed_path(abs).is_err());
+    let indexed_file = state
+        .lookup_path(&normalized)
+        .filter(|_| !closed)
+        .and_then(|id| state.files.get(&id));
     let (readable, hash, hash_source, disk_size, disk_mtime_ms) = match abs {
+        Some(_) if closed => (false, None, "closed", VmValue::Nil, VmValue::Nil),
         Some(abs) => {
             let metadata = std::fs::metadata(&abs).ok();
             let mtime_ms = metadata
@@ -1183,11 +1204,7 @@ fn file_hash_snapshot_entry(state: &IndexState, path: &str) -> FileHashSnapshotE
                     );
                 }
             }
-            let bytes = match crate::fs::read(&abs, None) {
-                Some(result) => result,
-                None => std::fs::read(&abs),
-            };
-            match bytes {
+            match crate::fs::read_file(BUILTIN_FILE_HASH_SNAPSHOT, &abs, None) {
                 Ok(bytes) => {
                     let hash = fnv1a64(&bytes).to_string();
                     (
@@ -1307,10 +1324,8 @@ fn candidates_for(state: &IndexState, needle: &str) -> Vec<FileId> {
 
 fn read_file_text(root: &std::path::Path, relative: &str) -> Option<String> {
     let path = root.join(relative);
-    match crate::fs::read_to_string(&path, None) {
-        Some(result) => result.ok(),
-        None => std::fs::read_to_string(path).ok(),
-    }
+    let bytes = crate::fs::read_file(BUILTIN_QUERY, &path, None).ok()?;
+    String::from_utf8(bytes).ok()
 }
 
 fn count_matches(haystack: &str, needle: &str, case_sensitive: bool) -> u64 {
