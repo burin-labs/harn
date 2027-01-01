@@ -1221,17 +1221,15 @@ fn commit_entry(state: &SessionState, path: &Path, entry: &StagedEntry) -> Resul
             atomic_write(path, &bytes)
         }
         StagedEntry::Delete { recursive, .. } => match stdfs::symlink_metadata(path) {
-            Ok(metadata) if metadata.is_dir() => {
-                if *recursive {
-                    stdfs::remove_dir_all(path)
-                        .map_err(|err| format!("remove_dir_all {}: {err}", path.display()))
-                } else {
-                    stdfs::remove_dir(path)
-                        .map_err(|err| format!("remove_dir {}: {err}", path.display()))
-                }
-            }
-            Ok(_) => stdfs::remove_file(path)
-                .map_err(|err| format!("remove_file {}: {err}", path.display())),
+            Ok(metadata) => crate::tools::file_io::remove_user_path(
+                COMMIT_BUILTIN,
+                path,
+                &path.display().to_string(),
+                metadata.is_dir(),
+                *recursive,
+                Some(&state.root),
+            )
+            .map_err(|err| err.to_string()),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(err) => Err(format!("stat {}: {err}", path.display())),
         },

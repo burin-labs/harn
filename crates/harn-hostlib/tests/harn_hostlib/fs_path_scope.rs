@@ -838,3 +838,111 @@ fn write_surfaces_respect_symlinked_intermediate_directories() {
         "safe_text_patch must not follow an escaping intermediate symlink"
     );
 }
+
+/// A linked folder inside the workspace passes the scope check, but the file
+/// that would go is not the one the path names.
+#[cfg(unix)]
+#[test]
+fn deletes_follow_no_linked_folder() {
+    use std::os::unix::fs::symlink;
+
+    for scoped in [true, false] {
+        let root = TempDir::new().unwrap();
+        let real = root.path().join("real");
+        fs::create_dir_all(real.join("tree")).unwrap();
+        let kept = real.join("tree/keep.txt");
+        fs::write(&kept, "keep").unwrap();
+        symlink(&real, root.path().join("linked")).unwrap();
+        symlink(&kept, root.path().join("alias")).unwrap();
+        let inside = fs::canonicalize(root.path()).unwrap();
+        let through = inside.join("linked/tree");
+        assert!(fs::canonicalize(&through).unwrap().starts_with(&inside));
+
+        let reg = registry();
+        let session = format!("linked-delete-{scoped}-{}", std::process::id());
+        let in_session = |builtin: &str, more: &[(&str, VmValue)]| {
+            let mut args = vec![("session_id", vm_string(&session))];
+            args.extend_from_slice(more);
+            call(&reg, builtin, &args)
+        };
+        in_session(
+            "hostlib_fs_set_mode",
+            &[
+                ("mode", vm_string("staged")),
+                ("root", vm_string(&path_str(&inside))),
+            ],
+        )
+        .expect("set staged mode");
+        // Staged while `linked` was still a folder.
+        fs::remove_file(inside.join("linked")).unwrap();
+        fs::create_dir_all(&through).unwrap();
+        for path in ["linked/tree", "alias"] {
+            in_session(
+                "hostlib_tools_delete_file",
+                &[
+                    ("path", vm_string(&path_str(&inside.join(path)))),
+                    ("recursive", VmValue::Bool(true)),
+                ],
+            )
+            .expect("stage the delete");
+        }
+        fs::remove_dir_all(inside.join("linked")).unwrap();
+        symlink(&real, inside.join("linked")).unwrap();
+
+        let _guard = scoped.then(|| PolicyGuard::worktree(&[root.path()]));
+        let result = in_session("hostlib_fs_commit_staged", &[]).expect("commit answers");
+
+        assert!(kept.exists(), "scoped {scoped}: removed through the link");
+        assert!(!inside.join("alias").is_symlink(), "a link itself can go");
+        let VmValue::List(failed) = dict_get(&result, "failed_paths_with_reasons") else {
+            panic!("a list of failures");
+        };
+        let VmValue::String(reason) = dict_get(&failed[0], "reason") else {
+            panic!("a reason");
+        };
+        let named = fs::canonicalize(&kept).unwrap();
+        let named = named.parent().unwrap().display().to_string();
+        assert!(
+            reason.contains("is a link") && reason.contains(&named),
+            "{reason}"
+        );
+        in_session("hostlib_fs_discard_staged", &[]).ok();
+
+        if scoped {
+            let target = path_str(&through.join("keep.txt"));
+            let direct = call(
+                &reg,
+                "hostlib_tools_delete_file",
+                &[("path", vm_string(&target))],
+            );
+            assert!(kept.exists(), "deleted through the link");
+            let error = direct.unwrap_err().to_string();
+            assert!(error.contains("is a link"), "{error}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn deletes_work_in_a_workspace_opened_through_a_link() {
+    let home = TempDir::new().unwrap();
+    let real = home.path().join("workspace");
+    fs::create_dir_all(real.join("folder")).unwrap();
+    fs::write(real.join("folder/gone.txt"), "x").unwrap();
+    let opened = home.path().join("opened");
+    std::os::unix::fs::symlink(&real, &opened).unwrap();
+    let reg = registry();
+    let _guard = PolicyGuard::worktree(&[&opened]);
+
+    call(
+        &reg,
+        "hostlib_tools_delete_file",
+        &[(
+            "path",
+            vm_string(&path_str(&opened.join("folder/gone.txt"))),
+        )],
+    )
+    .expect("the workspace's own link does not matter");
+
+    assert!(!real.join("folder/gone.txt").exists());
+}
