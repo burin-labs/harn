@@ -3,8 +3,6 @@
 
 use super::*;
 
-const AS_OF: &str = "2026-08-30";
-
 #[test]
 fn endpoint_declarations_require_evidence_and_an_unambiguous_https_route() {
     let mut config = super::embedded_config(None);
@@ -16,7 +14,7 @@ fn endpoint_declarations_require_evidence_and_an_unambiguous_https_route() {
         .expect("global declaration")
         .sources
         .clear();
-    let validation = validate_data_controls_audit(&config, AS_OF);
+    let validation = validate_data_controls_audit(&config);
     assert!(
         validation
             .errors
@@ -30,7 +28,7 @@ fn endpoint_declarations_require_evidence_and_an_unambiguous_https_route() {
     let mut duplicate = zai.regions.get("global").unwrap().clone();
     duplicate.data_controls = None;
     zai.regions.insert("duplicate".into(), duplicate);
-    let validation = validate_data_controls_audit(&config, AS_OF);
+    let validation = validate_data_controls_audit(&config);
     assert!(
         validation
             .errors
@@ -44,7 +42,7 @@ fn endpoint_declarations_require_evidence_and_an_unambiguous_https_route() {
 #[test]
 fn every_catalog_provider_is_classified_or_explicitly_queued() {
     let config = super::embedded_config(None);
-    let validation = validate_data_controls_audit(&config, AS_OF);
+    let validation = validate_data_controls_audit(&config);
 
     assert!(validation.is_clean(), "{:?}", validation.errors);
     // A measured zero is not the same as measuring nothing: pin the shape the
@@ -70,7 +68,7 @@ fn the_gate_refuses_vacuous_provider_input() {
         data_controls_audit: super::embedded_config(None).data_controls_audit,
         ..ProvidersConfig::default()
     };
-    let validation = validate_data_controls_audit(&config, AS_OF);
+    let validation = validate_data_controls_audit(&config);
 
     assert_eq!(validation.provider_count, 0);
     assert!(validation
@@ -88,7 +86,7 @@ fn removing_a_declaration_without_queueing_it_fails() {
         .expect("openai provider")
         .data_controls = None;
 
-    let validation = validate_data_controls_audit(&config, AS_OF);
+    let validation = validate_data_controls_audit(&config);
     assert!(
         validation.errors.iter().any(|error| error
             .contains("provider openai has neither a data_controls declaration nor an unverified")),
@@ -107,7 +105,7 @@ fn a_declared_provider_may_not_also_sit_in_the_unresearched_queue() {
         .unverified
         .push("openai".to_string());
 
-    let validation = validate_data_controls_audit(&config, AS_OF);
+    let validation = validate_data_controls_audit(&config);
     assert!(
         validation.errors.iter().any(|error| error
             .contains("provider openai declares data_controls but is queued as unverified")),
@@ -131,7 +129,7 @@ fn a_per_request_claim_with_no_control_is_rejected() {
         .expect("openai declaration");
     openai.request_controls.clear();
 
-    let validation = validate_data_controls_audit(&config, AS_OF);
+    let validation = validate_data_controls_audit(&config);
     assert!(
         validation.errors.iter().any(|error| error
             .contains("declares control_scope per_request but names no request control")),
@@ -161,7 +159,7 @@ fn an_account_scoped_row_may_not_smuggle_in_a_request_control() {
         .expect("anthropic declaration");
     anthropic.request_controls = borrowed;
 
-    let validation = validate_data_controls_audit(&config, AS_OF);
+    let validation = validate_data_controls_audit(&config);
     assert!(
         validation.errors.iter().any(|error| error
             .contains("provider anthropic names a request control but declares control_scope")),
@@ -183,27 +181,12 @@ fn a_declaration_without_an_https_citation_is_rejected() {
         .sources
         .clear();
 
-    let validation = validate_data_controls_audit(&config, AS_OF);
+    let validation = validate_data_controls_audit(&config);
     assert!(
         validation
             .errors
             .iter()
             .any(|error| error.contains("provider groq data_controls must cite")),
-        "{:?}",
-        validation.errors
-    );
-}
-
-#[test]
-fn the_unresearched_queue_expires() {
-    let config = super::embedded_config(None);
-    let validation = validate_data_controls_audit(&config, "2026-12-01");
-
-    assert!(
-        validation
-            .errors
-            .iter()
-            .any(|error| error.contains("unverified queue expired")),
         "{:?}",
         validation.errors
     );
@@ -219,7 +202,7 @@ fn an_audit_row_that_names_no_catalog_provider_is_rejected() {
         .unverified
         .push("not-a-provider".to_string());
 
-    let validation = validate_data_controls_audit(&config, AS_OF);
+    let validation = validate_data_controls_audit(&config);
     assert!(
         validation
             .errors

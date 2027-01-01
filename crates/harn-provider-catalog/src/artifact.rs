@@ -81,7 +81,7 @@ pub struct CatalogProvider {
     /// Researched retention/training posture: what this provider lets a caller
     /// decide per request, what happens when Harn sets nothing, and the
     /// documentation behind both. Absent means the provider sits in the
-    /// registry's expiring unresearched queue — which is not the same claim as
+    /// registry's unresearched queue — which is not the same claim as
     /// a declared `control_scope: "none"`. Projecting it here lets a consumer
     /// generate an accurate "what Harn sets per provider" table from the
     /// binary instead of restating prose that drifts.

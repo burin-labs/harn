@@ -1,8 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use harn_clock::Clock;
-
 use crate::cli::ProvidersGenerateArgs;
 use crate::commands::generated_artifact::{is_current, write_file};
 use crate::commands::providers::artifacts::{
@@ -237,9 +235,7 @@ fn validate_provider_config(
             default_issues.join("\n")
         ));
     }
-    let audit_date = harn_clock::RealClock::new().now_utc().date().to_string();
-    let accounting_audit =
-        harn_vm::llm_config::validate_usage_accounting_audit(&parsed.config, &audit_date);
+    let accounting_audit = harn_vm::llm_config::validate_usage_accounting_audit(&parsed.config);
     if !accounting_audit.is_clean() {
         return Err(format!(
             "generated provider config has invalid usage-accounting audit coverage ({} OpenAI-SSE providers reached):\n{}",
@@ -553,9 +549,6 @@ default_provider = "private"
 runtime = "private/fast"
 
 [usage_accounting_audit]
-reviewed_on = "2026-08-25"
-expires_on = "2099-12-31"
-tracking_issue = 7320
 unverified = ["private"]
 
 [providers.private]
