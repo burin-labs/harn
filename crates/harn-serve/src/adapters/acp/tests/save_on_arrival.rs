@@ -430,6 +430,60 @@ async fn only_an_unanswered_prompt_is_named_and_removed() {
     .await;
 }
 
+/// A refused removal must not cost the turn that is running.
+#[tokio::test(flavor = "current_thread")]
+async fn a_removal_during_a_turn_is_refused_and_the_turn_finishes() {
+    let _reset = isolate();
+    harn_clock::test_support::with_local_tasks(async {
+        let mut served = Served::start().await;
+        let request = |id: u64, method: &str, mut params: serde_json::Value| {
+            params["sessionId"] = served.session_id.clone().into();
+            params["messageId"] = "m1".into();
+            let message = serde_json::json!({
+                "jsonrpc": "2.0", "id": id, "method": method, "params": params,
+            });
+            served.request_tx.send(message).expect("send request");
+        };
+        let prompt = [serde_json::json!({"type": "text", "text": "answer me"})];
+        request(
+            50,
+            "session/prompt",
+            serde_json::json!({"prompt": prompt, "saveOnArrival": true}),
+        );
+        // The turn waits for this answer, so it is running until it gets one.
+        let question = loop {
+            let message = recv_json(&mut served.response_rx).await;
+            if message["method"] == "host/capabilities" {
+                break message;
+            }
+            assert_ne!(message["id"], 50, "the turn ended early: {message}");
+        };
+        request(51, "session/truncate", serde_json::json!({}));
+        let refused = loop {
+            let message = recv_json(&mut served.response_rx).await;
+            if message["id"] == 51 {
+                break message;
+            }
+        };
+        let reason = refused["error"]["message"].as_str().unwrap_or_default();
+        assert!(reason.contains("a turn is running"), "{refused}");
+
+        reply_empty_result(&served.request_tx, &question);
+        let answered = loop {
+            let message = recv_json(&mut served.response_rx).await;
+            if message["method"] == "host/capabilities" {
+                reply_empty_result(&served.request_tx, &message);
+            } else if message["id"] == 50 {
+                break message;
+            }
+        };
+        assert_eq!(answered["result"]["stopReason"], "end_turn", "{answered}");
+        assert_eq!(served.stored().await, ["answer me"]);
+        assert_eq!(served.replies().await, 1);
+    })
+    .await;
+}
+
 /// File checkpoints refuse a message id they have seen. A retry carries one.
 #[tokio::test(flavor = "current_thread")]
 async fn a_failed_turn_is_tried_again_under_its_message_id() {

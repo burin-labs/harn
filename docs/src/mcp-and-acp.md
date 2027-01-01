@@ -797,7 +797,9 @@ attachments included. It is an error when no unanswered message has that id.
 The response has `saved: true` and the prompt's `messageIndex`, the number of
 messages before it. `session/truncate` with the prompt's `messageId` in place of
 `keepFirst` takes the prompt back: it leaves the history, and its text stays in
-the store's event log. A prompt that already has a reply is refused.
+the store's event log. A prompt that already has a reply is refused. While a turn
+runs, the request is refused at once and the turn goes on; send `session/cancel`
+first to take back the prompt it is answering.
 
 `session/load` and `session/resume` answer with `unansweredMessageId` when the
 session ends with a prompt that nothing has answered. A client can show that

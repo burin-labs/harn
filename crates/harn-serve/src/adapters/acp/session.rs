@@ -899,7 +899,9 @@ impl AcpServer {
             return;
         };
 
-        cancellation.cancel();
+        if message_id.is_none() {
+            cancellation.cancel();
+        }
         if !harn_vm::agent_sessions::exists(&session_id) {
             if let Err(error) = harn_vm::agent_sessions::open_or_create(Some(session_id.clone())) {
                 self.send_session_open_error(id, &error);
