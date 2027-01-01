@@ -14,8 +14,12 @@ use super::{append_read_denial, sandbox_profile_escape, sandbox_profile_path_ali
 pub(super) fn append(profile: &mut String, denials: &Denials) -> Result<(), PatternLimit> {
     for folder in &denials.folders {
         let all = subpaths(std::slice::from_ref(&folder.path));
-        append_read_denial(profile, &without(&all, &subpaths(&folder.except)));
-        append_change_denial(profile, &without(&all, &subpaths(&folder.workspaces)));
+        for filter in without(&all, &subpaths(&folder.except)) {
+            append_read_denial(profile, &filter);
+        }
+        for filter in without(&all, &subpaths(&folder.workspaces)) {
+            append_change_denial(profile, &filter);
+        }
         // Resolving an excepted path asks about the folders on the way to it.
         for open in &folder.except {
             for step in open.ancestors().skip(1) {
@@ -89,15 +93,14 @@ fn subpaths(paths: &[PathBuf]) -> Vec<String> {
         .collect()
 }
 
-fn without(all: &[String], open: &[String]) -> String {
-    let all = format!("(require-any {})", all.join(" "));
+fn without(all: &[String], open: &[String]) -> Vec<String> {
     if open.is_empty() {
-        return all;
+        return all.to_vec();
     }
-    format!(
-        "(require-all {all} (require-not (require-any {})))",
-        open.join(" ")
-    )
+    let open = open.join(" ");
+    all.iter()
+        .map(|path| format!("(require-all {path} (require-not (require-any {open})))"))
+        .collect()
 }
 
 /// Create and unlink are named because a grant that names them outranks a
