@@ -564,6 +564,7 @@ impl EncodedSnapshot {
         let _phase = super::timing::Phase::start("snapshot.write");
         let path = CodeIndexSnapshot::path_for(workspace_root);
         let parent = path.parent().expect("snapshot path has a parent");
+        refuse_linked_folder(workspace_root, parent)?;
         std::fs::create_dir_all(parent)?;
         let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
         {
@@ -580,10 +581,27 @@ impl EncodedSnapshot {
         #[cfg(test)]
         super::persistence_tests::after_replace(workspace_root);
         // A superseded JSON snapshot is hundreds of megabytes nothing reads.
-        if harn_vm::runtime_paths::linked_state_folder(parent).is_none() {
-            let _ = std::fs::remove_file(parent.join(LEGACY_JSON_SNAPSHOT));
-        }
+        let _ = std::fs::remove_file(parent.join(LEGACY_JSON_SNAPSHOT));
         Ok(())
+    }
+}
+
+/// The snapshot belongs to this workspace. A link between the workspace and
+/// `folder` leads somewhere else, where nothing may be created or removed.
+/// The workspace itself may be reached through a link.
+fn refuse_linked_folder(workspace_root: &Path, folder: &Path) -> io::Result<()> {
+    let link = folder
+        .ancestors()
+        .take_while(|path| *path != workspace_root)
+        .find(|path| {
+            std::fs::symlink_metadata(path).is_ok_and(|found| found.file_type().is_symlink())
+        });
+    match link {
+        Some(link) => Err(io::Error::other(format!(
+            "{} is a link, so the code index is not saved",
+            link.display()
+        ))),
+        None => Ok(()),
     }
 }
 
@@ -907,6 +925,41 @@ mod tests {
         snapshot_for(dir.path()).save(dir.path()).unwrap();
         assert!(!legacy.exists());
         assert!(CodeIndexSnapshot::load(dir.path()).unwrap().is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_does_not_write_or_remove_through_a_linked_folder() {
+        use std::os::unix::fs::symlink;
+        for linked in [".burin", ".burin/index"] {
+            let dir = fixture_tree();
+            let other = tempfile::tempdir().unwrap();
+            fs::create_dir(other.path().join("index")).unwrap();
+            for old in ["snapshot.json", "index/snapshot.json"] {
+                fs::write(other.path().join(old), "keep").unwrap();
+            }
+            let link = dir.path().join(linked);
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            symlink(other.path(), &link).unwrap();
+
+            let error = snapshot_for(dir.path()).save(dir.path()).unwrap_err();
+
+            assert!(error.to_string().contains("is a link"), "{error}");
+            for old in ["snapshot.json", "index/snapshot.json"] {
+                assert!(other.path().join(old).exists(), "{linked}: {old}");
+            }
+            for new in ["snapshot.bin", "index/snapshot.bin"] {
+                assert!(!other.path().join(new).exists(), "{linked}: {new}");
+            }
+        }
+
+        let dir = fixture_tree();
+        let (outer, opened) = (tempfile::tempdir().unwrap(), "opened");
+        symlink(dir.path(), outer.path().join(opened)).unwrap();
+        snapshot_for(dir.path())
+            .save(&outer.path().join(opened))
+            .unwrap();
+        assert!(CodeIndexSnapshot::path_for(dir.path()).exists());
     }
 
     #[test]

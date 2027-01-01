@@ -1,5 +1,6 @@
 //! Symlink-safe file effects and conditional replacement inside sandbox scopes.
 
+use super::paths::{is_standard_io_device_for_access, normalize_io_device_path};
 use super::*;
 #[cfg(unix)]
 use std::io::Write as _;
@@ -93,9 +94,13 @@ pub(crate) fn atomic_replace_scoped_at_open(
     create_parents: bool,
 ) -> io::Result<crate::atomic_io::AtomicWriteReceipt> {
     let Some(target) = scoped_mutation_target(builtin, path, FsAccess::Write)? else {
+        if !is_standard_io_device_for_access(&normalize_io_device_path(path), FsAccess::Write) {
+            refuse_linked_file(path, None)?;
+        }
         crate::conditional_replace::require_parent(path, create_parents)?;
         return crate::atomic_io::atomic_write_with_durability(path, contents, durability);
     };
+    refuse_linked_file(&target.root.join(&target.relative), Some(&target.root))?;
     atomic_replace_scoped_target(&target, contents, durability, create_parents)
 }
 
@@ -108,10 +113,34 @@ pub(crate) fn atomic_replace_scoped_at_open_unlocked(
     create_parents: bool,
 ) -> io::Result<crate::atomic_io::AtomicWriteReceipt> {
     let Some(target) = scoped_mutation_target(builtin, path, FsAccess::Write)? else {
+        if !is_standard_io_device_for_access(&normalize_io_device_path(path), FsAccess::Write) {
+            refuse_linked_file(path, None)?;
+        }
         crate::conditional_replace::require_parent(path, create_parents)?;
         return crate::atomic_io::atomic_write_with_durability_unlocked(path, contents, durability);
     };
+    refuse_linked_file(&target.root.join(&target.relative), Some(&target.root))?;
     atomic_replace_scoped_target_unlocked(&target, contents, durability, create_parents)
+}
+
+/// Replacing a link would leave an ordinary file in its place and the real
+/// file unchanged, so name the real one instead. A link that appears after
+/// this check is replaced, never followed.
+fn refuse_linked_file(path: &Path, workspace: Option<&Path>) -> io::Result<()> {
+    if !std::fs::symlink_metadata(path).is_ok_and(|found| found.file_type().is_symlink()) {
+        return Ok(());
+    }
+    let advice = match std::fs::canonicalize(path) {
+        Ok(real) if workspace.is_none_or(|root| path_is_within(&real, root)) => {
+            format!("write to '{}' instead", real.display())
+        }
+        Ok(_) => "the file it leads to is outside the workspace".to_string(),
+        Err(_) => "the file it leads to does not exist".to_string(),
+    };
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("'{}' is a symbolic link: {advice}", path.display()),
+    ))
 }
 
 pub(crate) fn read_for_replace_scoped_at_open(builtin: &str, path: &Path) -> io::Result<Vec<u8>> {
@@ -288,6 +317,62 @@ pub(super) fn atomic_write_scoped_target(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_file_is_kept_and_the_real_one_is_named() {
+        use crate::orchestration::{pop_execution_policy, push_execution_policy, CapabilityPolicy};
+        use std::os::unix::fs::symlink;
+        let (workspace, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let root = std::fs::canonicalize(workspace.path()).unwrap();
+        std::fs::create_dir(root.join("real")).unwrap();
+        std::fs::write(root.join("real/a.txt"), "before").unwrap();
+        std::fs::write(outside.path().join("b.txt"), "outside").unwrap();
+        symlink("real/a.txt", root.join("inside")).unwrap();
+        symlink(outside.path().join("b.txt"), root.join("out")).unwrap();
+        symlink("missing", root.join("nowhere")).unwrap();
+        symlink("real", root.join("folder")).unwrap();
+        push_execution_policy(CapabilityPolicy {
+            sandbox_profile: SandboxProfile::Worktree,
+            workspace_roots: vec![root.to_string_lossy().into_owned()],
+            ..CapabilityPolicy::default()
+        });
+        let write =
+            |name: &str| atomic_write_scoped_at_open("write_file", &root.join(name), b"new");
+
+        let results = ["inside", "out", "nowhere", "folder/a.txt"].map(write);
+
+        pop_execution_policy();
+        let [inside, out, nowhere, through_folder] = results;
+        let inside = inside.unwrap_err().to_string();
+        let real = root.join("real/a.txt");
+        assert!(
+            inside.contains(&format!("write to '{}' instead", real.display())),
+            "{inside}"
+        );
+        assert!(out.unwrap_err().to_string().contains("outside"));
+        assert!(nowhere.unwrap_err().to_string().contains("does not exist"));
+        for link in ["inside", "out", "nowhere"] {
+            assert!(root.join(link).is_symlink(), "{link}");
+        }
+        assert_eq!(
+            std::fs::read(outside.path().join("b.txt")).unwrap(),
+            b"outside"
+        );
+        // Without a sandbox there is no workspace, and the same answer.
+        let error = write("inside").unwrap_err().to_string();
+        assert!(error.contains(&real.display().to_string()), "{error}");
+        let error = write("out").unwrap_err().to_string();
+        assert!(error.contains("b.txt' instead"), "{error}");
+        assert!(root.join("inside").is_symlink() && root.join("out").is_symlink());
+
+        // A linked folder still leads to the right file.
+        through_folder.unwrap();
+        assert_eq!(std::fs::read(&real).unwrap(), b"new");
+        std::fs::write(&real, "before").unwrap();
+        write("folder/a.txt").unwrap();
+        assert_eq!(std::fs::read(&real).unwrap(), b"new");
+    }
 
     #[test]
     fn disabled_parent_creation_does_not_create_the_parent() {
