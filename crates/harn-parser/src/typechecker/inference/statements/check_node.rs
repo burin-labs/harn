@@ -814,7 +814,7 @@ impl TypeChecker {
                         | BinaryOperator::Gt
                         | BinaryOperator::Lte
                         | BinaryOperator::Gte => {
-                            let comparable = ["int", "float", "string", "decimal"];
+                            let comparable = ["int", "float", "string", "decimal", "duration"];
                             if !comparable.contains(&l.as_str())
                                 || !comparable.contains(&r.as_str())
                             {
@@ -825,13 +825,12 @@ impl TypeChecker {
                                     ),
                                     span,
                                 );
-                            } else if (l == "string") != (r == "string")
-                                || (l == "decimal") != (r == "decimal")
+                            } else if l != r
+                                && [&l, &r]
+                                    .iter()
+                                    .any(|t| !matches!(t.as_str(), "int" | "float"))
                             {
-                                // `decimal` only orders against `decimal` at
-                                // runtime (a decimal-vs-int/float comparison is
-                                // unordered and yields false); flag the mix like
-                                // the string-vs-non-string case.
+                                // Only int and float order against each other.
                                 self.warning_at(Code::InvalidBinaryOperator,
                                     format!(
                                         "Comparing {l} with {r} using '{op}' may give unexpected results"

@@ -362,10 +362,21 @@ fn reject_unchecked_harn_types<'a>(
         return Ok(());
     };
     if let Some(keyword) = keyword {
-        if let Some(kind) = object.get("type").and_then(serde_json::Value::as_str) {
-            if kind != "any" && !is_json_type(&object["type"]) {
-                return Err(format!("{keyword} cannot test the Harn type '{kind}'"));
-            }
+        // Tagged bytes keep a distinct JSON form; the other annotated types
+        // are exported under an ordinary JSON type.
+        let annotated = object.get("x-harn-type").filter(|kind| *kind != "bytes");
+        let declared = match object.get("type") {
+            Some(serde_json::Value::Array(kinds)) => kinds.as_slice(),
+            Some(kind) => std::slice::from_ref(kind),
+            None => &[],
+        };
+        let unchecked = annotated
+            .into_iter()
+            .chain(declared.iter().filter(|kind| !is_json_type(kind)))
+            .filter_map(serde_json::Value::as_str)
+            .find(|kind| *kind != "any");
+        if let Some(kind) = unchecked {
+            return Err(format!("{keyword} cannot test the Harn type '{kind}'"));
         }
         if let Some(pointer) = object.get("$ref").and_then(serde_json::Value::as_str) {
             if seen_refs.insert(pointer) {

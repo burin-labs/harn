@@ -1,6 +1,7 @@
 //! Basic typing: literals, fn / pipeline signatures, generics, type aliases, variance.
 
 use super::*;
+use crate::diagnostic_codes::Code;
 use crate::DiagnosticDetails;
 
 #[rstest::rstest]
@@ -1016,4 +1017,23 @@ fn visit(t: Tree) -> int {
             .any(|error| error.contains("expected int") && error.contains("found string")),
         "expected nested recursive-alias mismatch, got: {errs:?}"
     );
+}
+
+#[test]
+fn ordering_warns_unless_both_sides_share_an_order() {
+    for (left, right, warned) in [
+        ("duration", "duration", false),
+        ("decimal", "decimal", false),
+        ("int", "float", false),
+        ("duration", "int", true),
+        ("decimal", "float", true),
+        ("string", "int", true),
+        ("bool", "bool", true),
+    ] {
+        let source = format!("fn less(a: {left}, b: {right}) -> bool {{ return a < b }}");
+        let flagged = check_source(&source)
+            .iter()
+            .any(|diagnostic| diagnostic.code == Code::InvalidBinaryOperator);
+        assert_eq!(flagged, warned, "{left} < {right}");
+    }
 }

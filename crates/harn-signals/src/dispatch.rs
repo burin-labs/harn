@@ -166,6 +166,9 @@ impl Inbox {
     ) -> Result<DispatchPoll, SignalsError> {
         let lease_for = self.config().lease_for;
         let config = self.config().clone();
+        // An empty poll writes nothing until the gate needs a sign of life: well
+        // before its session counts as quiet, or as dead.
+        let heartbeat = config.stale_after.min(config.retain_for) / 2;
         self.transact(now, |state| {
             let mut ready: Vec<_> = state
                 .signals
@@ -192,7 +195,9 @@ impl Inbox {
             // Wall-clock rollback never advances eligibility. Restart retains
             // this high-water mark instead of reopening a fresh timing window.
             let clock_behind = now < gate.observed_at;
-            gate.observed_at = gate.observed_at.max(now);
+            if now - gate.observed_at >= heartbeat {
+                gate.observed_at = now;
+            }
             if let Some(claim) = &mut gate.claim {
                 if claim.expires_at > now || clock_behind {
                     return Ok(DispatchPoll {
@@ -201,6 +206,7 @@ impl Inbox {
                         next_due_at: Some(claim.expires_at.max(gate.observed_at)),
                     });
                 }
+                gate.observed_at = now;
                 claim.token = uuid::Uuid::new_v4().simple().to_string();
                 claim.expires_at = now + lease_for;
                 return Ok(DispatchPoll {
@@ -221,6 +227,7 @@ impl Inbox {
                     next_due_at: due.map(|due| due.max(gate.observed_at)),
                 });
             }
+            gate.observed_at = now;
             let occurrences = ready.into_iter().cloned().collect();
             let claim = DispatchClaim {
                 batch: DispatchBatch {

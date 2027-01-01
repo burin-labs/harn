@@ -1,0 +1,62 @@
+// A directive pending on a session is for the agent's own turns, whatever
+// purpose name the loop gives them. A call an application makes under its own
+// name acts beside the conversation: it must not receive the directive, and
+// the directive must still reach the agent's next turn.
+import { agent_loop } from "std/agent/loop"
+import { agent_session_inject_reminder } from "std/agent/state"
+import { llm_text, with_llm_script } from "std/testing"
+
+const DIRECTIVE = "Finish the whole migration before you stop."
+
+fn directed(call: dict) -> string {
+  const request = json_stringify(call.messages) + "\n" + to_string(call?.system ?? "")
+  return to_string(contains(request, DIRECTIVE)) + "/"
+    + to_string(contains(request, "context-directives"))
+}
+
+pipeline default(harness: Harness) {
+  const root = harness.fs.mkdtemp_in_workspace("side-call-directives")
+  const session = "named-side-call-directives"
+  harness.agent.open(session)
+  agent_session_inject_reminder(
+    harness.agent,
+    session,
+    {body: DIRECTIVE, authority: "contract", dedupe_key: "saved_goal"},
+  )
+  with_llm_script(
+    harness.llm,
+    [
+      llm_text("A title"),
+      llm_text("<user_response>ready</user_response>\n<done>##DONE##</done>"),
+      llm_text("continued"),
+    ],
+    { ->
+      harness.llm.call(
+        "Write a title.",
+        nil,
+        {provider: "mock", session_id: session, call_role: "application.title"},
+      )
+      const result = agent_loop(
+        harness,
+        "Reply with the single word ready.",
+        nil,
+        {
+          provider: "mock",
+          root: root,
+          session_id: session,
+          call_role: "application.reviewer",
+          loop_until_done: true,
+          max_iterations: 2,
+        },
+      )
+      harness.llm.call("Go on.", nil, {provider: "mock", session_id: session})
+      const calls = harness.llm.mock_calls()
+      require len(calls) == 3, "one side call, one agent turn, one unnamed call"
+      harness.stdio.println(result.status)
+      harness.stdio.println(calls.map({ call -> call.mock_scope }).join(","))
+      harness.stdio.println("named side call directed: " + directed(calls[0]))
+      harness.stdio.println("named agent turn directed: " + directed(calls[1]))
+      harness.stdio.println("unnamed call directed: " + directed(calls[2]))
+    },
+  )
+}

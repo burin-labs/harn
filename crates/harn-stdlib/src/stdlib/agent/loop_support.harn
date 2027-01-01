@@ -261,9 +261,13 @@ pub fn __agent_loop_effective_llm_options(llm: HarnessLlm, opts: dict?) {
     agent_refresh_tool_format_for_route(llm, call_opts),
   )
   const completion = agent_completion_prompt_bindings(llm, call_opts)
+  const role = call_opts?.mock_scope ?? call_opts?.call_role ?? "agent.main"
   return routed
     + {
-      mock_scope: call_opts?.mock_scope ?? call_opts?.call_role ?? "agent.main",
+      mock_scope: role,
+      // Only the loop's own turns continue the conversation. Naming the role
+      // keeps a side call that copies these options from counting as one.
+      _agent_turn: role,
       _done_sentinel: completion.done_sentinel,
       _done_sentinel_form: completion.done_sentinel_form,
     }

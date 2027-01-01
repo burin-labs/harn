@@ -216,11 +216,11 @@ async fn journal_persists_identity_hydrates_and_replays_replacements() {
     enqueue_message_removed(
         &mut journal,
         "event-tool".to_string(),
-        serde_json::json!({
+        Some(serde_json::json!({
             "role": "tool_result",
             "tool_call_id": "tool-1",
             "content": "tool output",
-        }),
+        })),
     );
     install_test_journal(session_id, &mut journal);
     flush(session_id).await.expect("flush durable removal");
@@ -253,7 +253,7 @@ async fn journal_persists_identity_hydrates_and_replays_replacements() {
     enqueue_message_removed(
         &mut journal,
         "new-in-memory-event".to_string(),
-        serde_json::json!({"role": "assistant", "content": "retained turn"}),
+        Some(serde_json::json!({"role": "assistant", "content": "retained turn"})),
     );
     install_test_journal(session_id, &mut journal);
     flush(session_id).await.expect("flush fallback removal");
@@ -632,8 +632,8 @@ pipeline main(harness: Harness) {
             .lines()
             .filter(|line| line.starts_with("directed:"))
             .collect::<Vec<_>>(),
-        vec!["directed:true", "directed:false", "directed:true"],
-        "usage observation must not redefine the existing directive scopes"
+        vec!["directed:false", "directed:false", "directed:true"],
+        "only the agent's own turn receives the session's directives"
     );
     let run = crate::orchestration::project_run_record_from_session(&store, session)
         .await

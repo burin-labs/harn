@@ -137,6 +137,9 @@ fn replacement_system_prompt(
     }
 }
 
+/// The purpose recorded for a call that names none.
+const UNATTRIBUTED_CALL_ROLE: &str = "unattributed";
+
 fn context_call_role(options: Option<&crate::value::DictMap>) -> Result<String, VmError> {
     let parse = |key: &str| -> Result<Option<String>, VmError> {
         let Some(value) = options.and_then(|options| options.get(key)) else {
@@ -166,18 +169,41 @@ fn context_call_role(options: Option<&crate::value::DictMap>) -> Result<String, 
     }
     Ok(declared_role
         .or(fixture_scope)
-        .unwrap_or_else(|| "unattributed".to_string()))
+        .unwrap_or_else(|| UNATTRIBUTED_CALL_ROLE.to_string()))
+}
+
+/// Whether a call with this purpose continues its session's conversation even
+/// outside the agent loop: one that names no purpose, or the agent's own.
+fn continues_conversation(role: &str) -> bool {
+    matches!(
+        role,
+        UNATTRIBUTED_CALL_ROLE
+            | "agent.main"
+            | crate::llm::mock::DEFAULT_MOCK_SCOPE
+            | crate::llm::mock::SHARED_MOCK_SCOPE
+    )
+}
+
+/// Whether the agent loop marked this call as its own turn under `role`. An
+/// agent may give its turns any purpose name, so the name alone cannot tell.
+fn is_agent_turn(options: Option<&crate::value::DictMap>, role: &str) -> bool {
+    matches!(
+        options.and_then(|options| options.get("_agent_turn")),
+        Some(VmValue::String(turn)) if turn.as_str() == role
+    )
 }
 
 /// The agent session whose directive envelope this call continues: the
 /// named `session_id`, else the ambient session. An auxiliary call such as a
-/// completion judge keeps its session for attribution but continues no
-/// conversation, so it receives neither the envelope nor its authority
-/// declaration, and the directives stay pending for the agent's next turn.
+/// completion judge, or one an application makes under its own name, keeps its
+/// session for attribution but continues no conversation, so it receives
+/// neither the envelope nor its authority declaration, and the directives stay
+/// pending for the agent's next turn.
 pub(crate) fn directive_session_id(
     options: Option<&crate::value::DictMap>,
 ) -> Result<Option<String>, VmError> {
-    if crate::llm::mock::is_auxiliary_call_role(&context_call_role(options)?) {
+    let role = context_call_role(options)?;
+    if !continues_conversation(&role) && !is_agent_turn(options, &role) {
         return Ok(None);
     }
     Ok(options

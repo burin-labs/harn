@@ -621,7 +621,7 @@ fn apply_cmp(op: BinOp, a: &VmValue, b: &VmValue) -> VmValue {
         BinOp::Eq => VmValue::Bool(values_equal(a, b)),
         BinOp::Neq => VmValue::Bool(!values_equal(a, b)),
         BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-            let ord = compare(a, b);
+            let ord = crate::value::scalar_ordering(a, b);
             match (op, ord) {
                 (BinOp::Lt, Some(o)) => VmValue::Bool(o == std::cmp::Ordering::Less),
                 (BinOp::Le, Some(o)) => VmValue::Bool(o != std::cmp::Ordering::Greater),
@@ -631,17 +631,6 @@ fn apply_cmp(op: BinOp, a: &VmValue, b: &VmValue) -> VmValue {
             }
         }
         BinOp::And | BinOp::Or => unreachable!(),
-    }
-}
-
-fn compare(a: &VmValue, b: &VmValue) -> Option<std::cmp::Ordering> {
-    match (a, b) {
-        (VmValue::Int(x), VmValue::Int(y)) => Some(x.cmp(y)),
-        (VmValue::Float(x), VmValue::Float(y)) => x.partial_cmp(y),
-        (VmValue::Int(x), VmValue::Float(y)) => (*x as f64).partial_cmp(y),
-        (VmValue::Float(x), VmValue::Int(y)) => x.partial_cmp(&(*y as f64)),
-        (VmValue::String(x), VmValue::String(y)) => Some(x.as_str().cmp(y.as_str())),
-        _ => None,
     }
 }
 

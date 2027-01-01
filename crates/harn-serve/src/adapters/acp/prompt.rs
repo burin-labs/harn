@@ -129,6 +129,11 @@ impl AcpServer {
                 .err(),
             None => inner.await.err(),
         };
+        if let Some(session_id) = params.get("sessionId").and_then(|value| value.as_str()) {
+            if let Err(error) = harn_vm::agent_sessions::settle_saved_prompt(session_id) {
+                harn_vm::events::log_warn("session.prompt", &error);
+            }
+        }
         if let Some(error) = scope_error {
             let session_id = session_id_param(params).unwrap_or_default();
             self.turn_failed(
@@ -165,6 +170,13 @@ impl AcpServer {
             }
         };
         let prompt_text = prompt.text.clone();
+        let save_on_arrival = match save_on_arrival(params, &prompt) {
+            Ok(save) => save,
+            Err(message) => {
+                self.send_prompt_protocol_error(id, &message);
+                return;
+            }
+        };
         if let Some(boundary_id) = prompt.correlation.message_id.as_deref() {
             if let Some(session) = self.sessions.get(&session_id) {
                 if session.workspace_checkpoint {
@@ -263,6 +275,27 @@ impl AcpServer {
                     return;
                 }
             };
+        if let Some((message_id, content)) = save_on_arrival {
+            let saved = store_scope
+                .run(harn_vm::save_prompt_on_arrival(
+                    &session_id,
+                    &message_id,
+                    &content,
+                ))
+                .await;
+            // The agent loop still saves a prompt this step could not.
+            let left = match saved {
+                Ok(harn_vm::PromptSave::Saved | harn_vm::PromptSave::AlreadySaved) => None,
+                Ok(harn_vm::PromptSave::Left(reason)) => Some(reason.to_string()),
+                Err(error) => Some(error.to_string()),
+            };
+            if let Some(reason) = left {
+                harn_vm::events::log_warn(
+                    "session.prompt",
+                    &format!("prompt `{message_id}` was not saved on arrival: {reason}"),
+                );
+            }
+        }
         let host_responder = if let Some(binder) = self.host_responder.clone() {
             let bind_root = project_root.clone();
             let binding =
@@ -817,6 +850,34 @@ impl AcpServer {
             }
         }
     }
+}
+
+/// The message id and content to save before the turn, when the prompt asks for
+/// it. Plain text is saved as text, the way an agent loop adds it.
+fn save_on_arrival(
+    params: &serde_json::Value,
+    prompt: &schema::NormalizedAcpPrompt,
+) -> Result<Option<(String, serde_json::Value)>, String> {
+    match params.get("saveOnArrival") {
+        None | Some(serde_json::Value::Null | serde_json::Value::Bool(false)) => return Ok(None),
+        Some(serde_json::Value::Bool(true)) => {}
+        Some(_) => return Err("session/prompt: saveOnArrival must be a boolean".to_string()),
+    }
+    let message_id = prompt
+        .correlation
+        .message_id
+        .clone()
+        .ok_or("session/prompt: saveOnArrival requires a messageId")?;
+    let only_text = prompt.content.iter().all(|block| block["type"] == "text");
+    let content = if only_text {
+        if prompt.text.trim().is_empty() {
+            return Ok(None);
+        }
+        serde_json::Value::String(prompt.text.clone())
+    } else {
+        serde_json::Value::Array(prompt.content.clone())
+    };
+    Ok(Some((message_id, content)))
 }
 
 /// The prompt result for a turn the user stopped (harn#7581).

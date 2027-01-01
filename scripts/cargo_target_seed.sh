@@ -8,6 +8,8 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+# shellcheck source=scripts/lib/cargo_env.sh
+source "${repo_root}/scripts/lib/cargo_env.sh"
 
 usage() {
   echo "usage: $0 <restore|publish|key> [target-dir storage-root]" >&2
@@ -104,6 +106,27 @@ copy_tree_cow() {
   esac
 }
 
+# List the workspace packages that still have build state in a target directory.
+# A package without a `source` in Cargo.lock is built from a checkout. Cargo
+# keeps its state in `.fingerprint/<name>-<hash>` and `build/<name>-<hash>`, or
+# in `build/<name>` since 1.100.
+remaining_workspace_packages() {
+  local target_dir="$1"
+  local names
+  names="$(awk '
+    function flush() { if (name != "" && !external) print name; name = ""; external = 0 }
+    /^\[\[package\]\]/ { flush() }
+    /^name = / { name = $3; gsub(/"/, "", name) }
+    /^source = / { external = 1 }
+    END { flush() }
+  ' "${repo_root}/Cargo.lock")" || return 1
+  [[ -n "${names}" ]] || return 1
+  find "${target_dir}" -maxdepth 4 -type d \( -path '*/.fingerprint/*' -o -path '*/build/*' \) \
+    | sed -E 's|.*/||; s/-[0-9a-f]{16}$//' \
+    | sort -u \
+    | awk 'NR == FNR { workspace[$0]; next } $0 in workspace' <(printf '%s\n' "${names}") -
+}
+
 clean_workspace_artifacts() {
   local target_dir="$1"
   local cache_tag="${target_dir}/CACHEDIR.TAG"
@@ -136,7 +159,20 @@ clean_workspace_artifacts() {
   (
     cd "${repo_root}"
     cargo clean --workspace --target-dir "${target_dir}" --locked >/dev/null
-  )
+  ) || return 1
+  # Harn's freshness sidecars belong to the removed program.
+  rm -f -- "${target_dir}"/debug/harn.freshness* "${target_dir}"/release/harn.freshness* || return 1
+
+  # Cargo reports success when it finds nothing to remove, which is also what
+  # happens when it looks in another version's layout. A surviving package
+  # looks up to date to a checkout with older source files, so its next build
+  # would run the publisher's code.
+  local remaining
+  remaining="$(remaining_workspace_packages "${target_dir}")" || return 1
+  if [[ -n "${remaining}" ]]; then
+    echo "Cargo left workspace packages in the seed: $(head -n 3 <<< "${remaining}" | paste -sd ' ' -)" >&2
+    return 1
+  fi
 }
 
 cleanup_stage() {
@@ -308,6 +344,13 @@ publish_seed() (
 )
 
 action="${1:-}"
+# The seed's key and its clean-up must come from the Cargo that filled the
+# target. Without that Cargo there is no seed, and the build starts cold.
+if ! harn_require_pinned_rustc "${repo_root}"; then
+  [[ "${action}" != "key" ]] || exit 1
+  echo "Cargo target seed unavailable: the pinned Rust toolchain could not be selected."
+  exit 0
+fi
 case "${action}" in
   key)
     [[ "$#" -eq 1 ]] || usage

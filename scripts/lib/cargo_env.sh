@@ -194,3 +194,43 @@ harn_restore_configured_sccache_wrapper() {
   echo "note: rebuilding the missing rustc wrapper .cargo/config.toml names: $_harn_wrapper" >&2
   harn_build_sccache_wrapper "$_harn_workspace" "$_harn_storage" >/dev/null
 }
+
+# A rustc earlier on PATH than the rustup shim shadows rust-toolchain.toml, so
+# a local gate silently compiles under a different compiler than CI and its
+# green or red is not comparable. Prefer the already-installed pinned rustup
+# toolchain when PATH shadows it; explicit overrides still fail by name.
+# Everything that reads or prunes a target directory has to make the same
+# choice as the build that filled it: Cargo versions differ in target layout.
+harn_require_pinned_rustc() {
+  [ "${HARN_ALLOW_TOOLCHAIN_MISMATCH:-0}" != 1 ] || return 0
+  _harn_pin_file="$1/rust-toolchain.toml"
+  _harn_compiler="${RUSTC:-rustc}"
+  [ -f "$_harn_pin_file" ] || return 0
+  _harn_pinned=$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' "$_harn_pin_file" | head -n 1)
+  # Only an exact version pin is comparable; a channel name resolves per host.
+  printf '%s\n' "$_harn_pinned" | grep -E '^[0-9]+\.[0-9]+(\.[0-9]+)?$' >/dev/null || return 0
+  # A rustc that cannot report a version is Cargo's problem to fail on, loudly
+  # and by itself. This guard only answers "which compiler", never "is there one".
+  _harn_resolved=$("$_harn_compiler" --version 2>/dev/null | awk '{print $2}') || return 0
+  [ -n "$_harn_resolved" ] && [ "$_harn_resolved" != "$_harn_pinned" ] || return 0
+  if [ -z "${RUSTC:-}" ] && [ -z "${RUSTUP_TOOLCHAIN:-}" ] && command -v rustup >/dev/null 2>&1; then
+    # `which` never installs the missing toolchain. Prepending its actual bin
+    # directory selects Cargo and rustc together, including supervised builds.
+    _harn_pinned_rustc=$(rustup which --toolchain "$_harn_pinned" rustc 2>/dev/null) || _harn_pinned_rustc=""
+    if [ -x "$_harn_pinned_rustc" ] &&
+      [ "$("$_harn_pinned_rustc" --version | awk '{print $2}')" = "$_harn_pinned" ]; then
+      PATH="$(dirname "$_harn_pinned_rustc"):$PATH"
+      export PATH
+      return 0
+    fi
+  fi
+  echo "error: rust-toolchain.toml pins rustc $_harn_pinned but $(command -v "$_harn_compiler") resolves to $_harn_resolved" >&2
+  echo "       local results under $_harn_resolved are not comparable to CI" >&2
+  # PATH order is the fix, not RUSTUP_TOOLCHAIN: a shadowing compiler that is
+  # not a rustup shim ignores that variable entirely, so suggesting it first
+  # would send the reader in a circle.
+  echo "       fix: put the rustup shim directory (usually \$HOME/.cargo/bin) ahead of $(dirname "$(command -v rustc)") on PATH" >&2
+  echo "       RUSTUP_TOOLCHAIN=$_harn_pinned only helps once the shim resolves first" >&2
+  echo "       install the pinned toolchain with rustup toolchain install $_harn_pinned, or remove an explicit compiler override" >&2
+  return 1
+}

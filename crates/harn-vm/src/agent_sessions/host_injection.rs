@@ -450,6 +450,7 @@ fn inject_typed_message(
             })
             .unwrap_or(VmValue::Nil);
         apply_transcript_with_budget(state, VmValue::dict(next), "inject_host_event")?;
+        super::saved_prompt::note_follower(state);
         crate::agent_session_journal::enqueue_message(
             &mut state.transcript_journal,
             crate::llm::helpers::vm_value_to_json(&journal_event),

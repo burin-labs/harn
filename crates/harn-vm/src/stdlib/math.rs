@@ -41,8 +41,8 @@ fn max_impl(args: &[VmValue], _out: &mut String) -> Result<VmValue, VmError> {
 }
 
 /// Folds `min`/`max` over the arguments, or over the items of a lone list.
-/// Numbers promote and strings order by code point; values that share no order
-/// are a type error. An empty list yields nil, as `list.min()` does.
+/// Numbers promote, strings order by code point and durations by length; values
+/// that share no order are a type error. An empty list yields nil, as `list.min()` does.
 fn fold_extreme(
     name: &str,
     args: &[VmValue],
@@ -65,10 +65,14 @@ fn fold_extreme(
     let pick_decimal = |x: Decimal, y: Decimal| if x.cmp(&y) == keep { x } else { y };
     if !matches!(
         first,
-        VmValue::Int(_) | VmValue::Float(_) | VmValue::Decimal(_) | VmValue::String(_)
+        VmValue::Int(_)
+            | VmValue::Float(_)
+            | VmValue::Decimal(_)
+            | VmValue::String(_)
+            | VmValue::Duration(_)
     ) {
         return Err(VmError::TypeError(format!(
-            "{name}: expected numbers or strings, got {}",
+            "{name}: expected numbers, strings or durations, got {}",
             first.type_name()
         )));
     }
@@ -86,6 +90,9 @@ fn fold_extreme(
             }
             (VmValue::Int(x), VmValue::Decimal(y)) => {
                 VmValue::decimal(pick_decimal(Decimal::from(*x), **y))
+            }
+            (VmValue::Duration(x), VmValue::Duration(y)) => {
+                VmValue::Duration(if x.cmp(y) == keep { *x } else { *y })
             }
             (VmValue::String(x), VmValue::String(y)) => {
                 if x.cmp(y) == keep {

@@ -759,6 +759,27 @@ NES, document, environment-variable authentication, and model-selection types
 aren't compatibility targets; existing Harn config options retain their own
 contract.
 
+### Saving a prompt when it arrives
+
+`session/prompt` accepts `saveOnArrival: true` together with a `messageId`.
+Harn then writes the prompt to the session's canonical history before it
+compiles the pipeline or prepares the turn, so a process that ends during
+preparation still leaves the prompt behind. Without the field, the agent loop
+writes the prompt when it starts.
+
+The agent loop recognizes the saved prompt by its `messageId` and adds no
+second copy. If the pipeline changed the text, the changed version takes its
+place, as long as no other message follows it.
+
+With this field the sender states that its own checks have already accepted the
+prompt. A prompt that a hook refuses after it was saved leaves the history, but
+its text stays in the store's event log. Harn doesn't save on arrival:
+
+- while a `user_prompt_submit` hook is registered. The hook decides first, and a
+  process that ends during the hook loses the prompt;
+- into a session whose stored history was deleted;
+- for a prompt with `delivery`, which waits for the running turn.
+
 ### Closing and resuming sessions
 
 Disconnecting an ACP transport or shutting down its server cancels its active

@@ -524,7 +524,13 @@ plan = "arc_registry_scope"
 
 [[thread_local]]
 path = "src/orchestration/hooks.rs"
-statics = ["RUNTIME_HOOKS", "FILE_EDIT_QUEUE", "SINGLETON_PRE_TOOL_HOOK"]
+statics = ["RUNTIME_HOOKS", "SINGLETON_PRE_TOOL_HOOK"]
+category = "logical_task"
+plan = "task_local_or_explicit"
+
+[[thread_local]]
+path = "src/orchestration/hooks/file_edits.rs"
+statics = ["FILE_EDIT_QUEUE"]
 category = "logical_task"
 plan = "task_local_or_explicit"
 
