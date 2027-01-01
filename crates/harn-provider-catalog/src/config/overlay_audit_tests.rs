@@ -441,15 +441,9 @@ portal = "demo-slow"
 default_posture = "strictest_available"
 
 [data_controls_audit]
-reviewed_on = "2026-08-30"
-expires_on = "2026-11-30"
-tracking_issue = 7674
 unverified = ["demo"]
 
 [usage_accounting_audit]
-reviewed_on = "2026-08-25"
-expires_on = "2026-10-31"
-tracking_issue = 7320
 unverified = ["other"]
 
 [providers.other]

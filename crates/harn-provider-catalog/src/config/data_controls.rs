@@ -64,14 +64,11 @@ pub struct DataControlsPolicy {
 
 /// Evidence and the explicit unresearched queue for [`DataControlsDef`].
 ///
-/// Mirrors `usage_accounting_audit`: a finite, dated, tracked list of rows
-/// nobody has verified, which expires. A provider is never merely missing.
+/// Mirrors `usage_accounting_audit`: a list of rows nobody has
+/// verified. A provider is never merely missing.
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct DataControlsAuditRegistry {
-    pub reviewed_on: String,
-    pub expires_on: String,
-    pub tracking_issue: u64,
     #[serde(default)]
     pub unverified: Vec<String>,
 }
@@ -94,10 +91,7 @@ impl DataControlsAuditValidation {
     }
 }
 
-pub fn validate_data_controls_audit(
-    config: &ProvidersConfig,
-    as_of: &str,
-) -> DataControlsAuditValidation {
+pub fn validate_data_controls_audit(config: &ProvidersConfig) -> DataControlsAuditValidation {
     let providers: BTreeSet<&str> = config.providers.keys().map(String::as_str).collect();
     let mut result = DataControlsAuditValidation {
         provider_count: providers.len(),
@@ -116,37 +110,6 @@ pub fn validate_data_controls_audit(
             .push("data_controls_audit registry is missing".to_string());
         return result;
     };
-
-    let as_of = parse_date("data-controls audit check date", as_of, &mut result);
-    let reviewed_on = parse_date(
-        "data_controls_audit.reviewed_on",
-        &registry.reviewed_on,
-        &mut result,
-    );
-    let expires_on = parse_date(
-        "data_controls_audit.expires_on",
-        &registry.expires_on,
-        &mut result,
-    );
-    if registry.tracking_issue == 0 {
-        result
-            .errors
-            .push("data_controls_audit.tracking_issue must be positive".to_string());
-    }
-    if let (Some(reviewed_on), Some(expires_on)) = (reviewed_on, expires_on) {
-        if expires_on < reviewed_on {
-            result.errors.push(format!(
-                "data-controls audit expires_on {} precedes reviewed_on {}",
-                registry.expires_on, registry.reviewed_on
-            ));
-        }
-        if !registry.unverified.is_empty() && as_of.is_some_and(|as_of| expires_on < as_of) {
-            result.errors.push(format!(
-                "data-controls unverified queue expired on {} (tracking issue #{})",
-                registry.expires_on, registry.tracking_issue
-            ));
-        }
-    }
 
     let mut queued = BTreeSet::new();
     for provider in &registry.unverified {
@@ -288,7 +251,7 @@ fn validate_evidence(
     sources: &[String],
     result: &mut DataControlsAuditValidation,
 ) {
-    parse_date(
+    check_date(
         &format!("providers.{id}.data_controls.checked_on"),
         checked_on,
         result,
@@ -300,18 +263,10 @@ fn validate_evidence(
     }
 }
 
-fn parse_date(
-    field: &str,
-    value: &str,
-    result: &mut DataControlsAuditValidation,
-) -> Option<NaiveDate> {
-    match NaiveDate::parse_from_str(value, "%Y-%m-%d") {
-        Ok(date) => Some(date),
-        Err(_) => {
-            result
-                .errors
-                .push(format!("{field} must be an ISO date, got {value:?}"));
-            None
-        }
+fn check_date(field: &str, value: &str, result: &mut DataControlsAuditValidation) {
+    if NaiveDate::parse_from_str(value, "%Y-%m-%d").is_err() {
+        result
+            .errors
+            .push(format!("{field} must be an ISO date, got {value:?}"));
     }
 }

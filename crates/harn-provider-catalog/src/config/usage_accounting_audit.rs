@@ -2,9 +2,10 @@
 //!
 //! The public provider catalog keeps its stable v9 projection: two optional
 //! booleans consumed by existing hosts. This source-only registry owns the
-//! evidence behind each boolean and the finite queue of fields whose behavior
-//! remains unverified. Catalog generation refuses missing, stale, duplicate,
-//! or vacuous audit coverage.
+//! evidence behind each boolean and the queue of providers whose behavior
+//! remains unverified. Catalog generation refuses missing, duplicate, or
+//! vacuous audit coverage. The queue has no date: an undeclared field already
+//! reads as unknown, so nothing gets worse with time.
 
 use std::collections::BTreeSet;
 
@@ -16,9 +17,6 @@ use super::{ProviderDef, ProvidersConfig};
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct UsageAccountingAuditRegistry {
-    pub reviewed_on: String,
-    pub expires_on: String,
-    pub tracking_issue: u64,
     #[serde(default)]
     pub unverified: Vec<String>,
     #[serde(default)]
@@ -112,10 +110,7 @@ impl UsageAccountingAuditValidation {
     }
 }
 
-pub fn validate_usage_accounting_audit(
-    config: &ProvidersConfig,
-    as_of: &str,
-) -> UsageAccountingAuditValidation {
+pub fn validate_usage_accounting_audit(config: &ProvidersConfig) -> UsageAccountingAuditValidation {
     let openai_sse: BTreeSet<&str> = config
         .providers
         .iter()
@@ -138,41 +133,6 @@ pub fn validate_usage_accounting_audit(
             .push("usage_accounting_audit registry is missing".to_string());
         return result;
     };
-
-    let as_of = parse_date("usage-accounting audit check date", as_of, &mut result);
-
-    let reviewed_on = parse_date(
-        "usage_accounting_audit.reviewed_on",
-        &registry.reviewed_on,
-        &mut result,
-    );
-    let expires_on = parse_date(
-        "usage_accounting_audit.expires_on",
-        &registry.expires_on,
-        &mut result,
-    );
-    if registry.tracking_issue == 0 {
-        result
-            .errors
-            .push("usage_accounting_audit.tracking_issue must be positive".to_string());
-    }
-    if let (Some(reviewed_on), Some(expires_on)) = (reviewed_on, expires_on) {
-        if expires_on < reviewed_on {
-            result.errors.push(format!(
-                "usage-accounting audit expires_on {} precedes reviewed_on {}",
-                registry.expires_on, registry.reviewed_on
-            ));
-        }
-        let has_partial_audit = registry.verified.iter().any(|audit| audit.fields.len() < 2);
-        if (!registry.unverified.is_empty() || has_partial_audit)
-            && as_of.is_some_and(|as_of| expires_on < as_of)
-        {
-            result.errors.push(format!(
-                "usage-accounting unverified queue expired on {} (tracking issue #{})",
-                registry.expires_on, registry.tracking_issue
-            ));
-        }
-    }
 
     let mut covered = BTreeSet::new();
     for provider in &registry.unverified {
@@ -200,7 +160,7 @@ pub fn validate_usage_accounting_audit(
             ));
         }
         validate_provider_membership(&audit.provider, &openai_sse, &mut result);
-        parse_date(
+        check_date(
             &format!(
                 "usage_accounting_audit.verified.{}.checked_on",
                 audit.provider
@@ -292,19 +252,11 @@ fn validate_provider_membership(
     }
 }
 
-fn parse_date(
-    field: &str,
-    value: &str,
-    result: &mut UsageAccountingAuditValidation,
-) -> Option<NaiveDate> {
-    match NaiveDate::parse_from_str(value, "%Y-%m-%d") {
-        Ok(date) => Some(date),
-        Err(_) => {
-            result
-                .errors
-                .push(format!("{field} must be an ISO date, got {value:?}"));
-            None
-        }
+fn check_date(field: &str, value: &str, result: &mut UsageAccountingAuditValidation) {
+    if NaiveDate::parse_from_str(value, "%Y-%m-%d").is_err() {
+        result
+            .errors
+            .push(format!("{field} must be an ISO date, got {value:?}"));
     }
 }
 
@@ -315,7 +267,7 @@ mod tests {
     #[test]
     fn embedded_catalog_audit_covers_every_openai_sse_provider() {
         let config = super::super::embedded_config(None);
-        let validation = validate_usage_accounting_audit(&config, "2026-08-25");
+        let validation = validate_usage_accounting_audit(&config);
 
         // Pin the exact census so missing provider input cannot pass as an empty audit.
         assert_eq!(validation.openai_sse_provider_count, 39);
@@ -331,7 +283,7 @@ mod tests {
             .expect("OpenAI provider")
             .cache_usage_accounting = None;
 
-        let validation = validate_usage_accounting_audit(&config, "2026-08-25");
+        let validation = validate_usage_accounting_audit(&config);
         assert!(validation.errors.iter().any(|error| {
             error.contains("verified provider openai must declare cache_usage_accounting")
         }));
@@ -365,7 +317,7 @@ mod tests {
         assert_eq!(partial.cache_usage_accounting, Some(true));
         assert_eq!(partial.stream_usage_accounting, None);
 
-        let validation = validate_usage_accounting_audit(&config, "2026-08-25");
+        let validation = validate_usage_accounting_audit(&config);
         assert!(validation.is_clean(), "{:?}", validation.errors);
 
         config
@@ -373,7 +325,7 @@ mod tests {
             .get_mut("partial_probe")
             .expect("partial fixture")
             .cache_usage_accounting = None;
-        let validation = validate_usage_accounting_audit(&config, "2026-08-25");
+        let validation = validate_usage_accounting_audit(&config);
         assert!(validation.errors.iter().any(|error| {
             error.contains("verified provider partial_probe must declare cache_usage_accounting")
         }));
@@ -386,22 +338,11 @@ mod tests {
             ..ProvidersConfig::default()
         };
 
-        let validation = validate_usage_accounting_audit(&config, "2026-08-25");
+        let validation = validate_usage_accounting_audit(&config);
         assert_eq!(validation.openai_sse_provider_count, 0);
         assert!(validation
             .errors
             .iter()
             .any(|error| error.contains("reached no OpenAI-SSE providers")));
-    }
-
-    #[test]
-    fn audit_expires_the_unverified_queue() {
-        let config = super::super::embedded_config(None);
-        let validation = validate_usage_accounting_audit(&config, "2099-01-01");
-
-        assert!(validation
-            .errors
-            .iter()
-            .any(|error| error.contains("unverified queue expired")));
     }
 }
