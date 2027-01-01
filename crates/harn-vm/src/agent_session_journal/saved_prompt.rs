@@ -170,6 +170,12 @@ pub async fn save_prompt_on_arrival(
     Ok(PromptSave::Saved)
 }
 
+/// Take a prompt that a hook refused after it was saved back out of the
+/// session's history.
+pub(crate) fn withdraw_refused_prompt(session_id: &str) {
+    crate::agent_sessions::withdraw_saved_prompt(session_id);
+}
+
 struct StoredPrompt {
     source_event_id: String,
     event_id: u64,

@@ -99,7 +99,7 @@ pub fn settle_saved_prompt(id: &str) -> Result<(), String> {
     let Some(saved) = saved else {
         return Ok(());
     };
-    let message = crate::stdlib::json_to_vm_value(&saved.message);
+    let message = crate::json_to_vm_value(&saved.message);
     super::inject::inject_message_over(id, message, Some(saved)).map(|_| ())
 }
 

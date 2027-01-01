@@ -80,7 +80,7 @@ async fn host_agent_session_init(
             )
             .await?
         {
-            crate::agent_sessions::withdraw_saved_prompt(&prompt_session_id);
+            crate::agent_session_journal::withdraw_refused_prompt(&prompt_session_id);
             let physical_usage = live_transcript_journal::flush_init_terminal(
                 &prompt_session_id,
                 "blocked",
