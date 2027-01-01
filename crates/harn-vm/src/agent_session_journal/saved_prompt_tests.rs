@@ -435,22 +435,40 @@ async fn other_content_under_the_id_of_an_unanswered_prompt_is_its_own_message()
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_prompt_followed_only_by_the_runs_own_hints_is_still_unanswered() {
-    for save_first in [false, true] {
+    enum Again {
+        Saved,
+        Continued,
+        Sent,
+    }
+    for again in [Again::Saved, Again::Continued, Again::Sent] {
         let project = Project::new();
         project.save("m1", "hello").await.unwrap();
         project.open_run("m1", "hello").await;
-        inject(json!({"role": "user", "content": "a hint"}));
+        // As the run adds it, so a change of its role shows here.
+        inject(crate::llm::helpers::tracked_directive_envelope_message(
+            "r1", "a hint",
+        ));
         flush(SESSION).await.unwrap();
+        let before = project.texts().await;
+        assert_eq!(before.len(), 2);
         project.restart().await;
 
-        if save_first {
-            let again = project.save_only("m1", "hello").await.unwrap();
-            assert_eq!(again, PromptSave::AlreadySaved);
+        match again {
+            Again::Saved => {
+                let saved = project.save_only("m1", "hello").await.unwrap();
+                assert_eq!(saved, PromptSave::AlreadySaved);
+            }
+            Again::Continued => {
+                let continued = continue_saved_prompt(SESSION, "m1");
+                let content = project.scope.run(continued).await.unwrap();
+                assert_eq!(content, json!("hello"));
+            }
+            Again::Sent => {}
         }
         project.open_run("m1", "hello").await;
 
-        assert_eq!(project.texts().await, ["hello", "a hint"]);
-        assert_eq!(live_texts(), ["hello", "a hint"]);
+        assert_eq!(project.texts().await, before);
+        assert_eq!(live_texts(), before);
     }
 }
 
