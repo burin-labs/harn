@@ -76,6 +76,7 @@ captured = [
   "ACTIVE_SESSION_RUNTIME",
   "ACTIVE_TRACING_RUNTIME",
   "ACTIVE_AGENT_HOST_SESSION_RUNTIME",
+  "INHERITED_DISPATCH",
 ]
 
 # These ambient-shaped statics have been reviewed but do not cross the child
@@ -259,6 +260,12 @@ path = "src/stdlib/sandbox/path_scope.rs"
 statics = ["PATH_SCOPE_ROOTS"]
 category = "thread_private"
 plan = "thread_private_sync_scope"
+
+[[thread_local]]
+path = "src/llm/agent_host_primitives/tool_tape.rs"
+statics = ["INHERITED_DISPATCH"]
+category = "logical_task"
+plan = "task_local_or_explicit"
 
 [[thread_local]]
 path = "src/llm/agent_session_host.rs"

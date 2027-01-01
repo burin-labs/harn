@@ -24,6 +24,8 @@ command policy cannot rewrite a request's background setting.
 Environment, random, and clock reads inside a tool dispatch or a wrapped host
 command are part of its recorded result. They are not recorded as reads of
 their own, because a branch serves the result without running anything inside.
+The same holds for everything the call starts: tasks, workers, threads, and
+commands they run.
 
 ## Branch execution
 

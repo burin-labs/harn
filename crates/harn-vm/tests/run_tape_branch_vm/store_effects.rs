@@ -138,6 +138,27 @@ pub(super) fn assert_clear_and_delete() {
 /// command. A branch serves the tool whole, so it never makes those reads.
 #[test]
 fn a_served_command_keeps_the_reads_made_inside_its_tool() {
+    assert_served_tool_keeps_its_reads(
+        r#"const seen = [harness.env.get("PATH"), harness.random.uuid(), harness.clock.now_ms()]"#,
+    );
+}
+
+/// What a tool starts in parallel belongs to the tool's recording as well.
+#[test]
+fn a_served_command_keeps_the_reads_made_by_work_its_tool_started() {
+    assert_served_tool_keeps_its_reads(
+        r#"
+        const ids = parallel each [1] { _n ->
+          harness.process.run({program: "true", args: []})
+          harness.random.uuid()
+        }
+        const clock = spawn { harness.clock.now_ms() }
+        const seen = [harness.env.get("PATH"), ids[0], await(clock)]
+        "#,
+    );
+}
+
+fn assert_served_tool_keeps_its_reads(reads: &str) {
     let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
     let dirs = dirs();
     let hook_marker = dirs.markers.join("hook-marker");
@@ -145,15 +166,17 @@ fn a_served_command_keeps_the_reads_made_inside_its_tool() {
     let source = mark_script_with_store_operations(
         &hook_marker,
         &exec_marker,
-        r#"
-        const seen = [harness.env.get("PATH"), harness.random.uuid(), harness.clock.now_ms()]
-        harness.runtime.store_set("tool_key", seen)
-        "#,
+        &format!("{reads}\n        harness.runtime.store_set(\"tool_key\", seen)"),
     );
     record(&source, &dirs.tapes, &dirs.workspace);
     remove_marker(&exec_marker, &dirs.tapes);
     let recorded = store_at(&harn_vm::runtime_paths::state_root(&dirs.workspace));
-    assert_eq!(recorded["tool_key"].as_array().map(Vec::len), Some(3));
+    assert_eq!(
+        recorded["tool_key"].as_array().map(Vec::len),
+        Some(3),
+        "{}",
+        recorded_tool_calls(&dirs.tapes)
+    );
 
     // Everything but the last model call comes from the recording.
     let replay = branch(&source, &dirs.tapes, &dirs.workspace, 1);

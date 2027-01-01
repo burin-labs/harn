@@ -9,6 +9,7 @@ use crate::run_tape::{RecordedToolResult, ToolCallRecording, ToolServe};
 use crate::testbench::tape::CommandEffect;
 use crate::tool_annotations::SideEffectLevel;
 use crate::value::{DictMap, VmError, VmValue};
+use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -16,8 +17,16 @@ tokio::task_local! {
     static IN_RECORDED_DISPATCH: Arc<DispatchEffects>;
 }
 
+thread_local! {
+    /// The dispatch that started the running subtask, thread or blocking job.
+    static INHERITED_DISPATCH: RefCell<RecordedDispatch> = const { RefCell::new(None) };
+}
+
+/// The taped dispatch some work belongs to, if any.
+pub(crate) type RecordedDispatch = Option<Arc<DispatchEffects>>;
+
 #[derive(Default)]
-struct DispatchEffects {
+pub(crate) struct DispatchEffects {
     command_requested: AtomicBool,
     background: AtomicBool,
 }
@@ -75,14 +84,27 @@ async fn run_recorded(
 /// True inside a dispatch that is taped whole. What it reads is part of its
 /// result: a branch serves the result and never makes those reads again.
 pub(crate) fn in_recorded_dispatch() -> bool {
-    IN_RECORDED_DISPATCH.try_with(|_| ()).is_ok()
+    current_dispatch().is_some()
+}
+
+/// The dispatch this work belongs to, which everything it starts inherits.
+pub(crate) fn current_dispatch() -> RecordedDispatch {
+    IN_RECORDED_DISPATCH
+        .try_with(Arc::clone)
+        .ok()
+        .or_else(|| INHERITED_DISPATCH.with_borrow(Clone::clone))
+}
+
+pub(crate) fn swap_inherited_dispatch(dispatch: RecordedDispatch) -> RecordedDispatch {
+    INHERITED_DISPATCH.replace(dispatch)
 }
 
 /// A command started in the foreground outlived its inline window and keeps
 /// running as a handle, so the recorded dispatch around it cannot be replayed.
 pub fn note_command_outlived_dispatch() {
-    let _ =
-        IN_RECORDED_DISPATCH.try_with(|effects| effects.background.store(true, Ordering::Release));
+    if let Some(effects) = current_dispatch() {
+        effects.background.store(true, Ordering::Release);
+    }
 }
 
 /// Record a host command, or serve its result and workspace effects.
@@ -120,8 +142,9 @@ async fn run_command(
     background: bool,
     live: impl std::future::Future<Output = Result<VmValue, VmError>>,
 ) -> Result<VmValue, VmError> {
-    let _ = IN_RECORDED_DISPATCH
-        .try_with(|effects| effects.command_requested.store(true, Ordering::Release));
+    if let Some(effects) = current_dispatch() {
+        effects.command_requested.store(true, Ordering::Release);
+    }
     if background {
         crate::run_tape::refuse_in_prefix(name, "a background command cannot be replayed")?;
         if crate::run_tape::state_branch().is_some_and(|branch| branch.relocated()) {
