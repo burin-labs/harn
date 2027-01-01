@@ -334,6 +334,10 @@ pub struct Vm {
     pub(crate) stopped: bool,
     /// Last source line executed (to detect line changes).
     pub(crate) last_line: usize,
+    /// The last step on `last_line`: how many frames were live, and the
+    /// instruction. It tells another round of a loop, or another call, from
+    /// the rest of the same line.
+    pub(crate) last_step: (usize, usize),
     /// Source directory for resolving imports.
     pub(crate) source_dir: Option<std::path::PathBuf>,
     /// Installed-package identity retained for the active lazy pipeline.
@@ -532,6 +536,7 @@ impl VmBaseline {
             step_frame_depth: 0,
             stopped: false,
             last_line: 0,
+            last_step: (0, 0),
             source_dir: self.source_dir.clone(),
             package_execution_guard: None,
             imported_paths: Vec::new(),
@@ -811,6 +816,7 @@ impl Vm {
             step_frame_depth: 0,
             stopped: false,
             last_line: 0,
+            last_step: (0, 0),
             source_dir: None,
             package_execution_guard: None,
             imported_paths: Vec::new(),
@@ -1077,6 +1083,7 @@ impl Vm {
             step_frame_depth: 0,
             stopped: false,
             last_line: 0,
+            last_step: (0, 0),
             source_dir: self.source_dir.clone(),
             package_execution_guard: self.package_execution_guard.clone(),
             imported_paths: Vec::new(),

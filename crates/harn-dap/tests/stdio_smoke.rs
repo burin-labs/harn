@@ -201,23 +201,12 @@ fn dap_stdio_hits_breakpoint_and_reads_a_local_variable() {
         "must stop for a breakpoint, got: {stopped}"
     );
 
-    // stackTrace: at least one frame, positioned at (or just before) the
-    // breakpoint line. The VM reports the current instruction-pointer line,
-    // which sits on the statement about to execute — so a breakpoint on the
-    // `log(y)` line surfaces the frame on that line or the one above it. We
-    // assert a tolerant band rather than an exact line so a benign IP/line
-    // rounding change doesn't make this smoke test brittle.
     dap.send("stackTrace", json!({ "threadId": 1 }));
     let stack = dap.read_until("stackTrace response", |m| is_response(m, "stackTrace"));
     let frames = stack["body"]["stackFrames"]
         .as_array()
         .expect("stackFrames");
-    assert!(!frames.is_empty(), "expected at least one stack frame");
-    let top_line = frames[0]["line"].as_i64().expect("frame line");
-    assert!(
-        (break_line - 1..=break_line).contains(&top_line),
-        "top frame line {top_line} should be at/just above the breakpoint line {break_line}"
-    );
+    assert_eq!(frames[0]["line"], json!(break_line), "{stack}");
     let frame_id = frames[0]["id"].as_i64().expect("frame id");
 
     // scopes: a Locals scope backed by variablesReference 1.
@@ -289,4 +278,303 @@ fn dap_stdio_keeps_sdk_input_in_vm() {
     assert_eq!(in_process["body"]["category"], "stdout", "{in_process}");
     assert_eq!(in_process["body"]["output"], "[harn] true\n");
     dap.read_until("terminated event", |m| is_event(m, "terminated"));
+}
+
+const MAIN_PROGRAM: &str = "\
+fn twice(value: int) -> int {
+  const result = value * 2
+  return result
+}
+
+fn main(harness: Harness) {
+  const first = 1
+  const second = twice(first)
+  harness.stdio.log(second)
+}
+";
+
+/// Launch `source` with breakpoints. Returns the adapter, and what it answered
+/// for each breakpoint.
+fn launch(
+    dir: &std::path::Path,
+    source: &str,
+    breakpoints: &Value,
+    stop_on_entry: bool,
+) -> (DapClient, Vec<Value>) {
+    let program = dir.join("program.harn");
+    std::fs::write(&program, source).unwrap();
+    let mut dap = DapClient::spawn();
+    dap.send("initialize", json!({ "adapterID": "harn" }));
+    dap.read_until_started("initialize response", |m| is_response(m, "initialize"));
+    dap.send(
+        "setBreakpoints",
+        json!({ "source": { "path": program }, "breakpoints": breakpoints }),
+    );
+    let answer = dap.read_until("setBreakpoints response", |m| {
+        is_response(m, "setBreakpoints")
+    });
+    dap.send(
+        "launch",
+        json!({ "program": program, "stopOnEntry": stop_on_entry }),
+    );
+    dap.read_until("launch response", |m| is_response(m, "launch"));
+    dap.send("configurationDone", Value::Null);
+    let answers = answer["body"]["breakpoints"].as_array().unwrap().clone();
+    (dap, answers)
+}
+
+/// The reason of the next stop, and the line of each frame, innermost first. A
+/// program that ran to its end has the reason "terminated".
+fn next_stop(dap: &mut DapClient) -> (String, Vec<i64>) {
+    let event = dap.read_until("stopped or terminated event", |m| {
+        is_event(m, "stopped") || is_event(m, "terminated")
+    });
+    if is_event(&event, "terminated") {
+        return ("terminated".to_string(), vec![0]);
+    }
+    dap.send("stackTrace", json!({ "threadId": 1 }));
+    let stack = dap.read_until("stackTrace response", |m| is_response(m, "stackTrace"));
+    let lines = stack["body"]["stackFrames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|frame| frame["line"].as_i64().unwrap())
+        .collect();
+    let reason = event["body"]["reason"].as_str().unwrap().to_string();
+    (reason, lines)
+}
+
+#[test]
+fn breakpoints_stop_in_main_and_in_a_function_it_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let breakpoints = json!([{ "line": 3 }, { "line": 8 }]);
+    let (mut dap, answers) = launch(dir.path(), MAIN_PROGRAM, &breakpoints, false);
+    assert!(
+        answers.iter().all(|bp| bp["verified"] == true),
+        "{answers:?}"
+    );
+
+    let (reason, lines) = next_stop(&mut dap);
+    assert_eq!((reason.as_str(), lines[0]), ("breakpoint", 8));
+    dap.send("continue", json!({ "threadId": 1 }));
+    let (reason, lines) = next_stop(&mut dap);
+    assert_eq!((reason.as_str(), &lines[..2]), ("breakpoint", &[3, 8][..]));
+    dap.send("continue", json!({ "threadId": 1 }));
+    assert_eq!(next_stop(&mut dap).0, "terminated");
+}
+
+#[test]
+fn stop_on_entry_stops_at_the_first_line_and_steps_from_there() {
+    let pipeline = "pipeline test(harness: Harness, task: unknown) {\n  const x = 1\n  const y = x + 1\n  harness.stdio.log(y)\n}\n";
+    for (source, first) in [(MAIN_PROGRAM, 7), (pipeline, 1)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut dap, _) = launch(dir.path(), source, &json!([]), true);
+
+        let (reason, lines) = next_stop(&mut dap);
+        assert_eq!((reason.as_str(), lines[0]), ("entry", first));
+        dap.send("next", json!({ "threadId": 1 }));
+        let (reason, lines) = next_stop(&mut dap);
+        assert_eq!((reason.as_str(), lines[0]), ("step", first + 1));
+        dap.send("continue", json!({ "threadId": 1 }));
+        assert_eq!(next_stop(&mut dap).0, "terminated");
+    }
+}
+
+/// The condition is looked up by line, so the stop has to know its own.
+#[test]
+fn a_condition_decides_whether_a_breakpoint_stops() {
+    let pipeline = "pipeline test(harness: Harness, task: unknown) {\n  const first = 1\n  const y = first + 1\n  harness.stdio.log(y)\n}\n";
+    for (source, line) in [(MAIN_PROGRAM, 8), (pipeline, 3)] {
+        for (condition, expected) in [("first == 1", "breakpoint"), ("first == 2", "terminated")] {
+            let dir = tempfile::tempdir().unwrap();
+            let breakpoints = json!([{ "line": line, "condition": condition }]);
+            let (mut dap, _) = launch(dir.path(), source, &breakpoints, false);
+            assert_eq!(next_stop(&mut dap).0, expected, "{condition}");
+        }
+    }
+}
+
+#[test]
+fn a_breakpoint_that_cannot_stop_is_not_verified() {
+    let dir = tempfile::tempdir().unwrap();
+    let breakpoints = json!([{ "line": 5 }, { "line": 8 }, { "line": 400 }]);
+    let (_dap, answers) = launch(dir.path(), MAIN_PROGRAM, &breakpoints, false);
+    let verified: Vec<_> = answers.iter().map(|bp| bp["verified"] == true).collect();
+    assert_eq!(verified, [false, true, false], "{answers:?}");
+    assert!(answers[0]["message"].is_string(), "{answers:?}");
+}
+
+#[test]
+fn function_breakpoints_are_checked_against_the_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("program.harn");
+    std::fs::write(&program, MAIN_PROGRAM).unwrap();
+    let mut dap = DapClient::spawn();
+    dap.send("initialize", json!({ "adapterID": "harn" }));
+    dap.read_until_started("initialize response", |m| is_response(m, "initialize"));
+    dap.send(
+        "setFunctionBreakpoints",
+        json!({ "breakpoints": [{ "name": "twice" }, { "name": "thrice" }] }),
+    );
+    let answer = dap.read_until("setFunctionBreakpoints response", |m| {
+        is_response(m, "setFunctionBreakpoints")
+    });
+    for breakpoint in answer["body"]["breakpoints"].as_array().unwrap() {
+        assert_eq!(breakpoint["verified"], false, "nothing is loaded: {answer}");
+    }
+    dap.send("launch", json!({ "program": program }));
+    for expected in [true, false] {
+        let event = dap.read_until("breakpoint event", |m| is_event(m, "breakpoint"));
+        assert_eq!(event["body"]["breakpoint"]["verified"], expected, "{event}");
+    }
+    dap.send("configurationDone", Value::Null);
+    let (reason, lines) = next_stop(&mut dap);
+    assert_eq!((reason.as_str(), lines[0]), ("function breakpoint", 2));
+}
+
+/// The lines a program stops on with a breakpoint, until it ends.
+fn stops(dap: &mut DapClient) -> Vec<i64> {
+    let mut lines = Vec::new();
+    loop {
+        let (reason, frames) = next_stop(dap);
+        if reason == "terminated" {
+            return lines;
+        }
+        lines.push(frames[0]);
+        assert!(lines.len() < 50, "{lines:?}");
+        dap.send("continue", json!({ "threadId": 1 }));
+    }
+}
+
+#[test]
+fn a_loop_on_one_line_stops_in_every_round() {
+    let source = "\
+fn twice(value: int) -> int {
+  return value * 2
+}
+
+fn main(harness: Harness) {
+  for x in [1, 2, 3] { twice(x) }
+  harness.stdio.log(\"done\")
+}
+";
+    let dir = tempfile::tempdir().unwrap();
+    let (mut dap, _) = launch(dir.path(), source, &json!([{ "line": 6 }]), false);
+    // Three rounds, and the check that ends the loop.
+    assert_eq!(stops(&mut dap), [6; 4]);
+
+    let (mut dap, _) = launch(
+        dir.path(),
+        source,
+        &json!([{ "line": 2 }, { "line": 6 }]),
+        false,
+    );
+    assert_eq!(stops(&mut dap), [6, 2, 6, 2, 6, 2, 6]);
+
+    let without_a_call = "\
+fn main(harness: Harness) {
+  let sum = 0
+  for x in [1, 2, 3] { sum = sum + x }
+  harness.stdio.log(sum)
+}
+";
+    let dir = tempfile::tempdir().unwrap();
+    let (mut dap, _) = launch(dir.path(), without_a_call, &json!([{ "line": 3 }]), false);
+    assert_eq!(stops(&mut dap), [3; 4]);
+}
+
+#[test]
+fn a_recursive_call_stops_in_every_call() {
+    let source = "\
+fn total(value: int) -> int {
+  if value == 0 {
+    return 0
+  }
+  return value + total(value - 1)
+}
+
+fn main(harness: Harness) {
+  harness.stdio.log(total(3))
+}
+";
+    let dir = tempfile::tempdir().unwrap();
+    let (mut dap, _) = launch(dir.path(), source, &json!([{ "line": 5 }]), false);
+    assert_eq!(stops(&mut dap), [5; 3], "once for 3, 2 and 1");
+
+    let on_one_line = "\
+fn total(value: int) -> int { if value == 0 { return 0 }; return value + total(value - 1) }
+
+fn main(harness: Harness) {
+  harness.stdio.log(total(3))
+}
+";
+    let dir = tempfile::tempdir().unwrap();
+    let (mut dap, _) = launch(dir.path(), on_one_line, &json!([{ "line": 1 }]), false);
+    assert_eq!(
+        stops(&mut dap),
+        [1; 5],
+        "the definition, then 3, 2, 1 and 0"
+    );
+}
+
+/// Neither imported file has a `main` or a pipeline.
+fn stops_in_imported_files(opened_as: &std::path::Path, dir: &std::path::Path) {
+    let inner = dir.join("inner.harn");
+    let middle = dir.join("lib").join("middle.harn");
+    std::fs::create_dir(dir.join("lib")).unwrap();
+    let program = dir.join("program.harn");
+    std::fs::write(
+        &inner,
+        "pub fn twice(value: int) -> int {\n  const result = value * 2\n  return result\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &middle,
+        "import { twice } from \"../inner\"\n\npub fn four_times(value: int) -> int {\n  const half = twice(value)\n  return twice(half)\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &program,
+        "import { four_times } from \"./lib/middle\"\n\nfn main(harness: Harness) {\n  harness.stdio.log(four_times(1))\n}\n",
+    )
+    .unwrap();
+    let mut dap = DapClient::spawn();
+    dap.send("initialize", json!({ "adapterID": "harn" }));
+    dap.read_until_started("initialize response", |m| is_response(m, "initialize"));
+    for (file, line) in [("inner.harn", 2), ("lib/middle.harn", 5)] {
+        let file = opened_as.join(file);
+        dap.send(
+            "setBreakpoints",
+            json!({ "source": { "path": file }, "breakpoints": [{ "line": line }] }),
+        );
+        let answer = dap.read_until("setBreakpoints response", |m| {
+            is_response(m, "setBreakpoints")
+        });
+        assert_eq!(
+            answer["body"]["breakpoints"][0]["verified"], true,
+            "{answer}"
+        );
+    }
+    dap.send("launch", json!({ "program": program }));
+    dap.read_until("launch response", |m| is_response(m, "launch"));
+    dap.send("configurationDone", Value::Null);
+    assert_eq!(stops(&mut dap), [2, 5, 2], "{}", opened_as.display());
+}
+
+#[test]
+fn breakpoints_stop_in_imported_files() {
+    let dir = tempfile::tempdir().unwrap();
+    stops_in_imported_files(dir.path(), dir.path());
+}
+
+/// The client opened the folder through a link, and the program runs under its
+/// real path.
+#[cfg(unix)]
+#[test]
+fn breakpoints_stop_in_a_folder_opened_through_a_link() {
+    let dir = tempfile::tempdir().unwrap();
+    let (real, link) = (dir.path().join("real"), dir.path().join("link"));
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    stops_in_imported_files(&link, &real);
 }

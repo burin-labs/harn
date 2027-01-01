@@ -119,12 +119,17 @@ impl Debugger {
         if let Some(args) = &msg.arguments {
             if let Some(program) = args.get("program").and_then(|p| p.as_str()) {
                 self.source_path = Some(program.to_string());
+                self.stop_on_entry = args
+                    .get("stopOnEntry")
+                    .and_then(|stop| stop.as_bool())
+                    .unwrap_or(false);
                 match std::fs::read_to_string(program) {
                     Ok(source) => {
                         self.source_content = Some(source.clone());
                         match self.compile_program(&source) {
                             Ok(()) => {
                                 self.program_state = ProgramState::Running;
+                                responses.extend(self.report_function_breakpoints());
                             }
                             Err(e) => {
                                 let seq = self.next_seq();

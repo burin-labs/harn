@@ -227,6 +227,9 @@ pub struct FunctionBreakpoint {
 pub struct Breakpoint {
     pub id: i64,
     pub verified: bool,
+    /// Why the breakpoint is not verified.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
     pub line: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<Source>,

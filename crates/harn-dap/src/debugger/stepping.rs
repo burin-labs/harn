@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use harn_runtime::register_vm_stdlib;
@@ -24,6 +24,13 @@ fn extract_exception_kind(msg: &str) -> Option<String> {
     Some(kind.to_string())
 }
 
+fn collect_function_names(chunk: &harn_vm::Chunk, names: &mut BTreeSet<String>) {
+    for function in &chunk.functions {
+        names.insert(function.name.to_string());
+        collect_function_names(&function.chunk, names);
+    }
+}
+
 impl Debugger {
     pub(crate) fn compile_program(&mut self, source: &str) -> Result<(), String> {
         let mut chunk = harn_vm::compile_source(source)?;
@@ -37,14 +44,31 @@ impl Debugger {
             })
             .unwrap_or_default();
         self.pending_step_boundary_functions.clear();
+        let mut functions = BTreeSet::new();
+        collect_function_names(&chunk, &mut functions);
+        self.entry_function = harn_parser::parse_source(source)
+            .is_ok_and(|program| {
+                let mut has_main = false;
+                for declaration in &program {
+                    match &harn_parser::peel_attributes(declaration).1.node {
+                        harn_parser::Node::Pipeline { .. } => return false,
+                        harn_parser::Node::FnDecl { name, .. } => has_main |= name == "main",
+                        _ => {}
+                    }
+                }
+                has_main
+            })
+            .then(|| "main".to_string());
+        self.program_functions = Some(functions);
         // Tag the main program's chunk with its source path so
         // `Vm::breakpoint_matches` can match DAP breakpoints keyed by the
         // absolute path the client sent (otherwise `current_source_file()`
         // is `None` for the entry chunk and only wildcard-keyed breakpoints
-        // ever fire). Imported modules already get this via
+        // ever fire). Its functions need the tag as much as its top level:
+        // `fn main` is one. Imported modules already get this via
         // `compile_fn_body`; this covers the entry script too.
         if let Some(ref path) = self.source_path {
-            chunk.source_file = Some(path.clone());
+            chunk.bind_source_file(path);
         }
 
         let mut vm = harn_vm::new_vm();
@@ -146,6 +170,13 @@ impl Debugger {
         // here only, never on a later continue or step.
         self.bp_hit_counts.clear();
         self.armed_breakpoints.clear();
+        if self.stop_on_entry {
+            if self.entry_function.is_some() {
+                self.refresh_vm_function_breakpoints();
+            } else if let Some(vm) = &mut self.vm {
+                vm.set_step_mode(true);
+            }
+        }
         self.enter_running();
         // Emit a progressStart event so the IDE shows "Running..." while
         // the VM works through its first step batch. We end the progress
@@ -417,6 +448,12 @@ impl Debugger {
                     .as_mut()
                     .and_then(|vm| vm.take_pending_function_bp());
                 if let Some(fn_name) = function_bp_name {
+                    let entry_hit =
+                        self.stop_on_entry && self.entry_function.as_ref() == Some(&fn_name);
+                    if entry_hit {
+                        self.stop_on_entry = false;
+                        self.refresh_vm_function_breakpoints();
+                    }
                     let step_boundary_hit = self.pending_step_boundary_functions.contains(&fn_name);
                     if step_boundary_hit {
                         self.pending_step_boundary_functions.clear();
@@ -429,7 +466,7 @@ impl Debugger {
                         .iter()
                         .position(|fb| fb.name == fn_name);
                     let mut should_stop = true;
-                    if !step_boundary_hit {
+                    if !step_boundary_hit && !entry_hit {
                         if let Some(idx) = fb_idx {
                             let fb = self.function_breakpoints[idx].clone();
                             let counter = self.bp_hit_counts.entry(fb.id).or_insert(0);
@@ -474,7 +511,9 @@ impl Debugger {
                     self.flush_output_into(&mut responses);
                     self.end_progress(&mut responses);
                     let seq = self.next_seq();
-                    let reason = if step_boundary_hit {
+                    let reason = if entry_hit {
+                        "entry"
+                    } else if step_boundary_hit {
                         "step"
                     } else {
                         "function breakpoint"
@@ -501,8 +540,12 @@ impl Debugger {
                 // the order VS Code uses. Steps and exceptions bypass
                 // this path entirely because the VM only reports
                 // stopped=true on real breakpoint hits.
+                let entry_hit = self.stop_on_entry && self.entry_function.is_none();
+                if entry_hit {
+                    self.stop_on_entry = false;
+                }
                 let bp_touches_line = self.breakpoints.iter().any(|bp| bp.line == current_line);
-                if bp_touches_line {
+                if bp_touches_line && !entry_hit {
                     match self.classify_breakpoint_hit(current_line, &vars) {
                         BreakpointAction::Stop => {}
                         BreakpointAction::Skip => return responses,
@@ -542,7 +585,9 @@ impl Debugger {
                 // breakpoint, emit reason="step" instead.
                 let step_in_flight = self.step_mode != StepMode::Continue;
                 let line_is_bp = self.breakpoints.iter().any(|bp| bp.line == current_line);
-                let reason = if step_in_flight && !line_is_bp {
+                let reason = if entry_hit {
+                    "entry"
+                } else if step_in_flight && !line_is_bp {
                     "step"
                 } else {
                     "breakpoint"
