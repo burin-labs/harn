@@ -31,7 +31,7 @@ pub use crate::stdlib::sandbox::{
     process_violation_error, push_process_sandbox_scope, render_policy_root, rustc_wrapper,
     scoped_mutation_target, session_std_command, session_tokio_command, std_command_for,
     std_command_for_with_env_state, tokio_command_for, tokio_command_for_with_env_state,
-    validate_command_environment, workspace_local_tmpdir, FsAccess, HostProtectionGap,
+    validate_command_environment, workspace_local_tmpdir, ClosedPaths, FsAccess, HostProtectionGap,
     PatternLimit, ProcessCommandConfig, ProcessSandboxAssessment, ProcessSandboxDenialReporting,
     ProcessSandboxGrants, ProcessSandboxMechanism, ProcessSandboxNetwork, ProcessSandboxOperation,
     ProcessSandboxRefusal, ProcessSandboxReport, ProcessSandboxReportingContext,

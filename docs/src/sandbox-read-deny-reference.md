@@ -26,6 +26,10 @@ or deleting a directory above it. A hard link
 to the same file that already exists under another name is a different path, so
 the denial does not cover it.
 
+Harn's own searches (`find_text`, `find_evidence`, the host library's search,
+project scan and index query) leave denied files out and go on with the rest.
+Evidence from `find_evidence` is then `partial`. Listings still show the names.
+
 Two properties distinguish it from every other field:
 
 - **It beats every grant.** The denial is checked before any preset, any

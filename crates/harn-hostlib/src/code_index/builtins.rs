@@ -7,6 +7,7 @@
 //! op also reads from the capability's `current_agent` slot, but for
 //! every other op the index mutex is the source of truth.
 
+use harn_vm::process_sandbox::ClosedPaths;
 use harn_vm::value::VmDictExt as _;
 use harn_vm::VmValue;
 use std::collections::HashSet;
@@ -156,11 +157,15 @@ fn collect_hits_scoped(
     hits: &mut Vec<Hit>,
 ) {
     let candidate_ids = candidates_for(state, needle);
+    // The index outlives a policy, so what is closed now is asked now.
+    let closed = ClosedPaths::below(&state.root, false);
     for id in candidate_ids {
         let Some(file) = state.files.get(&id) else {
             continue;
         };
-        if !scope_allows(scope, &file.relative_path) {
+        if !scope_allows(scope, &file.relative_path)
+            || closed.contains(&state.root.join(&file.relative_path))
+        {
             continue;
         }
         let Some(text) = read_file_text(&state.root, &file.relative_path) else {

@@ -58,12 +58,14 @@ mod backend;
 mod build_command;
 pub mod child_write;
 pub(crate) use build_command::{build_std_command, build_tokio_command};
+pub(crate) mod closed_paths;
 mod command_for;
 pub use command_for::{
     session_std_command, session_tokio_command, std_command_for, std_command_for_with_env_state,
     tokio_command_for, tokio_command_for_with_env_state,
 };
 mod denials;
+pub use closed_paths::ClosedPaths;
 pub use denials::{denied_pattern_limit, PatternLimit};
 mod developer_git;
 pub mod enforcement;

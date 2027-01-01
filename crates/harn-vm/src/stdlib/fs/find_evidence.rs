@@ -8,6 +8,7 @@ use ignore::WalkBuilder;
 use serde::Serialize;
 
 use crate::stdlib::macros::harn_builtin;
+use crate::stdlib::sandbox::ClosedPaths;
 use crate::value::{VmError, VmValue};
 
 use super::ignore_policy::{self, IgnorePolicy};
@@ -23,6 +24,7 @@ struct LabeledRoot {
     id: String,
     path: PathBuf,
     denied: bool,
+    closed: ClosedPaths,
 }
 
 #[derive(Clone)]
@@ -415,12 +417,22 @@ fn scan_root(
     let mut error_count = 0usize;
     let mut truncated = false;
     let mut cancelled = false;
-    let walker = match walk_builder(&root.path, options) {
+    let mut walker = match walk_builder(&root.path, options) {
         Ok(walker) => walker,
         // Settle the root instead of failing the whole receipt: one
         // unconfigurable root must not erase the evidence gathered elsewhere.
         Err(error) => return failed_root(root.id.clone(), patterns, &error),
     };
+    let closed_folders = Arc::new(AtomicUsize::new(0));
+    walker.filter_entry({
+        let (closed, count) = (root.closed.clone(), Arc::clone(&closed_folders));
+        move |entry| {
+            let enter = !entry.file_type().is_some_and(|kind| kind.is_dir())
+                || !closed.skips_folder(entry.path());
+            count.fetch_add(usize::from(!enter), Ordering::Relaxed);
+            enter
+        }
+    });
     'walk: for entry in walker.build() {
         if cancel.load(Ordering::Acquire) {
             cancelled = true;
@@ -438,6 +450,11 @@ fn scan_root(
         }
         let path = entry.path();
         if !included(&root.path, path, include, exclude) {
+            continue;
+        }
+        if root.closed.contains(path) {
+            files_skipped += 1;
+            error_count += 1;
             continue;
         }
         if options.follow_symlinks
@@ -489,6 +506,8 @@ fn scan_root(
             }
         }
     }
+    // What a closed folder holds is unknown, so the evidence isn't complete.
+    error_count += closed_folders.load(Ordering::Relaxed);
     hits.sort_by(|left, right| {
         patterns[left.pattern]
             .id
@@ -646,19 +665,22 @@ fn parse_request(
 ) -> Result<(Vec<LabeledRoot>, Vec<LabeledPattern>, EvidenceOptions), VmError> {
     let roots = required_labeled_values(args.first(), "roots", "path")?
         .into_iter()
-        .map(|(id, path)| {
-            Ok(LabeledRoot {
-                id,
-                path: resolve_fs_path(&path)?,
-                denied: false,
-            })
-        })
+        .map(|(id, path)| Ok((id, resolve_fs_path(&path)?)))
         .collect::<Result<Vec<_>, VmError>>()?;
     let patterns = required_labeled_values(args.get(1), "patterns", "text")?
         .into_iter()
         .map(|(id, text)| LabeledPattern { id, text })
         .collect::<Vec<_>>();
     let options = parse_options(args, roots.len())?;
+    let roots = roots
+        .into_iter()
+        .map(|(id, path)| LabeledRoot {
+            id,
+            closed: ClosedPaths::below(&path, options.follow_symlinks),
+            path,
+            denied: false,
+        })
+        .collect();
     Ok((roots, patterns, options))
 }
 
@@ -741,6 +763,7 @@ mod tests {
                 id: "repo".to_string(),
                 path: root.path().to_path_buf(),
                 denied: false,
+                closed: ClosedPaths::below(root.path(), false),
             }],
             vec![LabeledPattern {
                 id: "needle".to_string(),

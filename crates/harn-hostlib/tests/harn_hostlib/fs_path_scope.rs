@@ -11,12 +11,14 @@
 use std::fs;
 use std::path::Path;
 
+use harn_hostlib::scanner::{scan_project_with_git, GitCapabilities, ScanProjectOptions};
 use harn_hostlib::{
-    ast::AstCapability, fs::FsCapability, tools::ToolsCapability, BuiltinRegistry, HostlibError,
+    ast::AstCapability, code_index::CodeIndexCapability, fs::FsCapability, tools::ToolsCapability,
+    BuiltinRegistry, HostlibError,
 };
 use harn_vm::orchestration::{
-    pop_execution_policy, push_execution_policy, CapabilityPolicy, RunExecutionRecord,
-    SandboxProfile,
+    pop_execution_policy, push_execution_policy, CapabilityPolicy, DeniedPattern,
+    ProcessSandboxPolicy, RunExecutionRecord, SandboxProfile,
 };
 use harn_vm::stdlib::process::set_thread_execution_context;
 use harn_vm::VmValue;
@@ -945,4 +947,110 @@ fn deletes_work_in_a_workspace_opened_through_a_link() {
     .expect("the workspace's own link does not matter");
 
     assert!(!real.join("folder/gone.txt").exists());
+}
+
+/// A policy that closes `*.pem` and the folder `denied`, and the files it
+/// leaves in a search for "needle".
+fn partly_closed() -> (TempDir, PolicyGuard) {
+    let root = TempDir::new().unwrap();
+    for name in ["open.rs", "closed.pem.rs", "server.pem", "denied/file.rs"] {
+        let path = root.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "pub fn needle_function() {}\n").unwrap();
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("denied/file.rs", root.path().join("link.rs")).unwrap();
+    push_execution_policy(CapabilityPolicy {
+        sandbox_profile: SandboxProfile::Worktree,
+        workspace_roots: vec![path_str(root.path())],
+        process_sandbox: Box::new(ProcessSandboxPolicy {
+            read_deny_roots: vec![path_str(&root.path().join("denied"))],
+            read_deny_patterns: ["*.pem", "*.pem.rs"]
+                .map(|pattern| DeniedPattern {
+                    root: path_str(root.path()),
+                    pattern: pattern.to_string(),
+                })
+                .to_vec(),
+            ..Default::default()
+        }),
+        ..CapabilityPolicy::default()
+    });
+    (root, PolicyGuard)
+}
+
+fn found(result: &VmValue, list: &str, key: &str) -> Vec<String> {
+    let VmValue::Dict(result) = result else {
+        panic!("a dict");
+    };
+    let Some(VmValue::List(rows)) = result.get(list) else {
+        panic!("a list");
+    };
+    let mut names: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            let path = row.as_dict().expect("row")[key].display();
+            let name = Path::new(&path).file_name().expect("name");
+            name.to_string_lossy().into_owned()
+        })
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+#[test]
+fn searching_finds_open_files_and_leaves_out_closed_ones() {
+    let (root, _guard) = partly_closed();
+    let base = path_str(root.path());
+    let args = [("pattern", vm_string("needle")), ("path", vm_string(&base))];
+    let result = call(&registry(), "hostlib_tools_search", &args).expect("search");
+    assert_eq!(found(&result, "matches", "path"), ["open.rs"]);
+}
+
+/// What Git lists, or nothing when the scanner has to walk the folder itself.
+struct Listed(Option<Vec<String>>);
+
+impl GitCapabilities for Listed {
+    fn list_files(&self, _root: &Path) -> Option<Vec<String>> {
+        self.0.clone()
+    }
+
+    fn churn_scores(&self, _root: &Path) -> std::collections::BTreeMap<String, f64> {
+        Default::default()
+    }
+}
+
+#[test]
+fn a_project_scan_reads_open_files_and_leaves_out_closed_ones() {
+    let (root, _guard) = partly_closed();
+    let listed = ["open.rs", "closed.pem.rs", "denied/file.rs", "link.rs"];
+    for git in [Some(listed.map(str::to_string).to_vec()), None].map(Listed) {
+        let result = scan_project_with_git(root.path(), ScanProjectOptions::default(), &git);
+        let files: Vec<_> = result
+            .files
+            .iter()
+            .map(|file| file.relative_path.as_str())
+            .collect();
+        assert_eq!(files, ["open.rs"]);
+        assert!(result
+            .symbols
+            .iter()
+            .any(|symbol| symbol.name == "needle_function"));
+    }
+}
+
+#[test]
+fn an_index_query_finds_open_files_and_leaves_out_closed_ones() {
+    let (root, guard) = partly_closed();
+    let index = registry_with(&[&CodeIndexCapability::new()]);
+    let base = [("root", vm_string(&path_str(root.path())))];
+    call(&index, "hostlib_code_index_rebuild", &base).expect("rebuild");
+    let needle = [("needle", vm_string("needle_function"))];
+    let query = || call(&index, "hostlib_code_index_query", &needle).expect("query");
+    assert_eq!(found(&query(), "results", "path"), ["open.rs"]);
+    drop(guard);
+    assert_eq!(
+        found(&query(), "results", "path"),
+        ["closed.pem.rs", "file.rs", "open.rs"],
+        "without the policy the same index finds all of them"
+    );
 }

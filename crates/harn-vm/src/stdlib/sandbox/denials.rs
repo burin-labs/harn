@@ -268,6 +268,18 @@ impl Denials {
         self.rule(path, |folder| &folder.except)
     }
 
+    /// Drop closed folders that hold nothing below `root`, a folder that may
+    /// itself be read.
+    pub(super) fn keep_below(&mut self, root: &Path) {
+        self.folders.retain(|folder| is_within(&folder.path, root));
+    }
+
+    /// Whether a closed folder leaves a place open at or below `path`.
+    pub(super) fn opens_below(&self, path: &Path) -> bool {
+        let mut open = self.folders.iter().flat_map(|folder| &folder.except);
+        open.any(|open| is_within(open, path))
+    }
+
     /// The denials that also bind Harn's own file functions.
     pub(crate) fn for_files(policy: &CapabilityPolicy, workspaces: &[PathBuf]) -> Self {
         let mut policy = std::borrow::Cow::Borrowed(policy);

@@ -338,6 +338,10 @@ fn collect_relevant_files(root: &Path, base_evidence: &VmValue) -> Vec<RelevantF
         push_unique_path(&mut selected, &mut seen, source_file);
     }
 
+    // These files go into a prompt as text, links included.
+    let closed = harn_vm::process_sandbox::ClosedPaths::below(root, true);
+    selected.retain(|name| !closed.contains(&root.join(name)));
+
     let mut total_chars = 0usize;
     for rel_path in selected.into_iter().take(MAX_CONTEXT_FILES) {
         let full_path = root.join(&rel_path);
@@ -986,6 +990,35 @@ jobs:
         assert!(merge_policy
             .merge_method_hints
             .contains(&"squash".to_string()));
+    }
+
+    #[test]
+    fn relevant_files_leave_out_what_the_policy_closes() {
+        use harn_vm::orchestration::{
+            pop_execution_policy, push_execution_policy, CapabilityPolicy, DeniedPattern,
+            ProcessSandboxPolicy, SandboxProfile,
+        };
+        let dir = temp_dir("closed");
+        write_file(&dir.path().join("README.md"), "open");
+        write_file(&dir.path().join("Makefile"), "closed");
+        let root = dir.path().display().to_string();
+        push_execution_policy(CapabilityPolicy {
+            sandbox_profile: SandboxProfile::Worktree,
+            workspace_roots: vec![root.clone()],
+            process_sandbox: Box::new(ProcessSandboxPolicy {
+                read_deny_patterns: vec![DeniedPattern {
+                    root,
+                    pattern: "Makefile".to_string(),
+                }],
+                ..Default::default()
+            }),
+            ..CapabilityPolicy::default()
+        });
+        let evidence = VmValue::dict(BTreeMap::<String, VmValue>::new());
+        let files = collect_relevant_files(dir.path(), &evidence);
+        pop_execution_policy();
+        let contents: Vec<_> = files.iter().map(|file| file.content.as_str()).collect();
+        assert!(contents.contains(&"open") && !contents.contains(&"closed"));
     }
 
     #[test]
