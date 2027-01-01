@@ -76,14 +76,43 @@ fn session_program(
                 .map(|(_, value)| std::ffi::OsString::from(value)),
             None => std::env::var_os(key),
         };
-        if let Some(git) = super::developer_git::cached_redirect(
+        if let Some(git) = super::developer_git::redirect(
+            program,
             read("PATH").as_deref(),
             read("DEVELOPER_DIR").as_deref(),
+            super::developer_git::INSTALLED,
         ) {
             return Ok(std::borrow::Cow::Owned(git.into_os_string()));
         }
     }
     Ok(std::borrow::Cow::Borrowed(program))
+}
+
+/// The executable a confined command for `program` runs: `resolved`, its first
+/// PATH match, with Apple's Git shim replaced as in [`session_program`]. A
+/// confined child cannot reach the shim's lookup cache. `developer_dir` is the
+/// value this one call sets, which wins over the session's.
+fn confined_program(program: &str, resolved: String, developer_dir: Option<&str>) -> String {
+    #[cfg(target_os = "macos")]
+    if program == "git" && resolved == super::developer_git::SHIM {
+        let developer_dir = developer_dir.map(str::to_string).or_else(|| {
+            match crate::stdlib::process::current_session_environment() {
+                Some(environment) => environment
+                    .launcher_value("DEVELOPER_DIR")
+                    .map(str::to_string),
+                None => crate::test_env::env_var_seamed("DEVELOPER_DIR"),
+            }
+        });
+        if let Some(git) = super::developer_git::installed_git(
+            developer_dir.as_deref().map(std::ffi::OsStr::new),
+            super::developer_git::INSTALLED,
+        ) {
+            return git.to_string_lossy().into_owned();
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (program, developer_dir);
+    resolved
 }
 
 /// Resolve native compiler metadata while composing workspace launch defaults.
@@ -120,7 +149,7 @@ pub fn session_tokio_command(
 }
 
 pub fn std_command_for(program: &str, args: &[String]) -> Result<Command, VmError> {
-    let (mut command, closed) = std_command_for_with_env_state(program, args)?;
+    let (mut command, closed) = std_command_for_with_env_state(program, args, None)?;
     super::validate_command_environment(&mut command, closed)?;
     Ok(command)
 }
@@ -135,12 +164,15 @@ pub fn std_command_for(program: &str, args: &[String]) -> Result<Command, VmErro
 /// Callers that apply overlays must validate the final command environment
 /// with that receipt before spawning; the bare constructor validates its
 /// already-composed environment before returning.
+/// `developer_dir` is the `DEVELOPER_DIR` the caller will overlay, if any.
 pub fn std_command_for_with_env_state(
     program: &str,
     args: &[String],
+    developer_dir: Option<&str>,
 ) -> Result<(Command, bool), VmError> {
     super::replay::check_supported()?;
     let resolved_program = crate::stdlib::process::resolve_program_path_for_spawn(program);
+    let resolved_program = confined_program(program, resolved_program, developer_dir);
     let active = active_sandbox_policy();
     let command = match active.as_ref() {
         Some((policy, profile)) => {
@@ -238,7 +270,7 @@ pub fn tokio_command_for(
     program: &str,
     args: &[String],
 ) -> Result<tokio::process::Command, VmError> {
-    let (mut command, closed) = tokio_command_for_with_env_state(program, args)?;
+    let (mut command, closed) = tokio_command_for_with_env_state(program, args, None)?;
     super::validate_command_environment(command.as_std_mut(), closed)?;
     Ok(command)
 }
@@ -248,9 +280,11 @@ pub fn tokio_command_for(
 pub fn tokio_command_for_with_env_state(
     program: &str,
     args: &[String],
+    developer_dir: Option<&str>,
 ) -> Result<(tokio::process::Command, bool), VmError> {
     super::replay::check_supported()?;
     let resolved_program = crate::stdlib::process::resolve_program_path_for_spawn(program);
+    let resolved_program = confined_program(program, resolved_program, developer_dir);
     let active = active_sandbox_policy();
     let mut command = match active.as_ref() {
         Some((policy, profile)) => {
@@ -276,4 +310,79 @@ fn refuse_unconfined_replay() -> Result<(), VmError> {
         ));
     }
     Ok(())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::{confined_program, std_command_for_with_env_state};
+    use crate::stdlib::sandbox::developer_git::{installed_git, INSTALLED, SHIM};
+
+    #[test]
+    fn confined_git_replaces_only_the_shim_a_path_search_found() {
+        let installed = installed_git(None, INSTALLED).expect("tests need developer tools");
+        let run = |program: &str, resolved: &str| confined_program(program, resolved.into(), None);
+        assert_eq!(std::path::Path::new(&run("git", SHIM)), installed);
+        // A Git ahead of the shim on PATH, and any Git named by its path, is
+        // the user's choice.
+        for (program, resolved) in [
+            ("git", "/opt/homebrew/bin/git"),
+            ("/opt/homebrew/bin/git", "/opt/homebrew/bin/git"),
+            (SHIM, SHIM),
+        ] {
+            assert_eq!(run(program, resolved), resolved);
+        }
+    }
+
+    /// The limits for a folder nobody trusts travel as arguments.
+    #[test]
+    fn confined_git_keeps_the_calls_arguments() {
+        let args = [
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "status",
+        ]
+        .map(str::to_string);
+        let (command, _) = std_command_for_with_env_state("git", &args, None).unwrap();
+        assert_ne!(command.get_program(), SHIM);
+        assert!(command.get_args().eq(args.iter().map(String::as_str)));
+    }
+
+    #[test]
+    fn a_calls_own_developer_dir_selects_its_git() {
+        let temp = tempfile::tempdir().unwrap();
+        let git = temp.path().join("usr/bin/git");
+        std::fs::create_dir_all(git.parent().unwrap()).unwrap();
+        std::fs::copy("/usr/bin/true", &git).unwrap();
+        let chosen = confined_program("git", SHIM.into(), temp.path().to_str());
+        assert_eq!(std::path::Path::new(&chosen), git.canonicalize().unwrap());
+    }
+
+    /// Bypassing the shim must not change a setting, such as the credential
+    /// helper or line endings, or the file it comes from.
+    #[test]
+    fn confined_git_reads_the_same_settings_as_the_shim() {
+        let temp = tempfile::tempdir().unwrap();
+        let (home, cwd) = (temp.path().join("home"), temp.path().join("empty"));
+        std::fs::create_dir(&home).unwrap();
+        std::fs::create_dir(&cwd).unwrap();
+        let settings = |git: &str| {
+            let output = std::process::Command::new(git)
+                .args(["config", "--list", "--show-origin", "--show-scope"])
+                .current_dir(&cwd)
+                .env_clear()
+                .env("HOME", &home)
+                .env("PATH", "/usr/bin:/bin")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{git}: {output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        let chosen = confined_program("git", SHIM.into(), None);
+        assert_ne!(chosen, SHIM);
+        let expected = settings(SHIM);
+        assert!(!expected.is_empty(), "the shim's Git ships settings");
+        assert_eq!(settings(&chosen), expected);
+    }
 }

@@ -513,8 +513,13 @@ pub(crate) fn build_sandboxed_command(
         let _ = verifier;
         (&launch.program, launch.args.as_slice())
     };
+    let developer_dir = launch
+        .env
+        .iter()
+        .rfind(|(key, _)| key == "DEVELOPER_DIR")
+        .map(|(_, value)| value.as_str());
     let (mut cmd, session_closed) =
-        crate::process_sandbox::tokio_command_for_with_env_state(program, args)
+        crate::process_sandbox::tokio_command_for_with_env_state(program, args, developer_dir)
             .map_err(|error| contextualize_process_error(label, "sandbox setup", error))?;
     if let Some(cwd) = launch.cwd {
         cmd.current_dir(cwd);
