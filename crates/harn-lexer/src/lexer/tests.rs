@@ -189,7 +189,7 @@ fn test_int_literal_max_is_exact_and_overflow_is_an_error() {
         assert!(
             matches!(
                 lexer.tokenize(),
-                Err(LexerError::IntegerLiteralOutOfRange(lit, _)) if lit == src
+                Err(LexerError::NumberLiteralOutOfRange(lit, _)) if lit == src
             ),
             "expected out-of-range error for {src}"
         );
@@ -617,4 +617,36 @@ fn test_backslash_newline_in_string_tracks_lines() {
         .find(|t| matches!(t.kind, TokenKind::Const))
         .expect("second `const`");
     assert_eq!(const_y.span.line, 3);
+}
+
+#[test]
+fn exponent_float_literals() {
+    for (source, expected) in [
+        ("1e21", 1e21),
+        ("1E5", 1e5),
+        ("1.5e-7", 1.5e-7),
+        ("2e+3", 2e3),
+    ] {
+        let tokens = Lexer::new(source).tokenize().unwrap();
+        assert_eq!(
+            tokens[0].kind,
+            TokenKind::FloatLiteral(expected),
+            "{source}"
+        );
+        assert_eq!(tokens[1].kind, TokenKind::Eof, "{source}");
+    }
+    // Without an exponent digit the letter starts a name.
+    let tokens = Lexer::new("1e+x").tokenize().unwrap();
+    assert_eq!(tokens[0].kind, TokenKind::IntLiteral(1));
+    assert_eq!(tokens[1].kind, TokenKind::Identifier("e".into()));
+}
+
+#[test]
+fn float_literals_must_be_finite() {
+    let error = Lexer::new("1e999").tokenize().unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Number literal `1e999` is out of range for float (f64) at 1:1"
+    );
+    assert!(Lexer::new("1.7976931348623157e308").tokenize().is_ok());
 }

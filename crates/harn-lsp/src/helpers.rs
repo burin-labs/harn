@@ -424,8 +424,11 @@ pub(crate) fn lexer_error_to_diagnostic(err: &LexerError) -> Diagnostic {
         LexerError::UnexpectedCharacter(ch, _) => format!("Unexpected character '{ch}'"),
         LexerError::UnterminatedString(_) => "Unterminated string".to_string(),
         LexerError::UnterminatedBlockComment(_) => "Unterminated block comment".to_string(),
-        LexerError::IntegerLiteralOutOfRange(lit, _) => {
-            format!("Integer literal `{lit}` is out of range for int (i64)")
+        LexerError::NumberLiteralOutOfRange(lit, _) => {
+            format!(
+                "Number literal `{lit}` is out of range for {}",
+                harn_lexer::number_literal_type(lit)
+            )
         }
     };
     error_diagnostic(&err.span(), diagnostic::lexer_error_code(err), message)

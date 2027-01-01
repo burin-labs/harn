@@ -46,12 +46,12 @@ use harn_vm::VmValue;
 
 use crate::error::HostlibError;
 use crate::host_call::HostCallContext;
-use crate::json::vm_dict_to_json;
 use crate::process::{
     self as process_handle, OwnerDeathPolicy, ProcessHandle, ProcessKiller, SpawnSpec,
 };
 use crate::tools::args::to_agent_path;
 use crate::tools::proc::{self, CaptureConfig, CommandStatus, EnvMode};
+use harn_vm::value::json::vm_value_dict_to_json;
 
 #[path = "long_running_handles.rs"]
 mod handles;
@@ -986,7 +986,10 @@ fn waiter_thread(
         payload.insert("signal".into(), serde_json::Value::Null);
     }
     if let Some(snapshot_binding) = context.snapshot_binding.as_ref() {
-        payload.insert("snapshot_binding".into(), vm_dict_to_json(snapshot_binding));
+        payload.insert(
+            "snapshot_binding".into(),
+            vm_value_dict_to_json(snapshot_binding),
+        );
     }
     if let Some(process_cleanup) = process_cleanup.as_ref() {
         payload.insert(
@@ -1132,7 +1135,7 @@ fn spawn_progress_thread(context: ProgressThreadContext) -> std::thread::JoinHan
             {
                 object.insert(
                     "snapshot_binding".to_string(),
-                    vm_dict_to_json(snapshot_binding),
+                    vm_value_dict_to_json(snapshot_binding),
                 );
             }
             harn_vm::orchestration::agent_inbox::push(

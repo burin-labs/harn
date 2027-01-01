@@ -52,7 +52,7 @@ pub fn is_all_digits(s: string) -> bool {
   }
   const digits = "0123456789"
   for ch in s.split("") {
-    if ch != "" && !digits.contains(ch) {
+    if !digits.contains(ch) {
       return false
     }
   }

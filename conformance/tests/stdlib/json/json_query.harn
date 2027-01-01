@@ -27,4 +27,11 @@ pipeline test(harness: Harness, task: unknown) {
     json_stringify(jq(api, ".users[] | select(.active and .score > 8) | .name")),
   )
   harness.stdio.println(jq_first(api, "true or false and false"))
+  harness.stdio.println(json_stringify(jq(api, ".users[] | select(.active | not) | .name")))
+  harness.stdio.println(json_stringify(jq(api, ".users[0].active | not, not .active")))
+  harness.stdio.println(jq_first("héllo", ".[1:3]") + "|" + jq_first("hello", ".[-2:]"))
+  const nested = try {
+    jq(api, "(".repeat(50000) + "." + ")".repeat(50000))
+  }
+  harness.stdio.println(is_err(nested))
 }

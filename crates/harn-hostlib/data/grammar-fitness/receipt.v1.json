@@ -13,7 +13,7 @@
         "safe_edit"
       ],
       "package": {
-        "artifact_digest": "sha256:d5b36c5ecc2fb10defb643fd1ac24f5635f63fab6f359de1d7b8370077e85cd9",
+        "artifact_digest": "sha256:d74b3459fab0e2f6db29c64539a687219c89d660f2d13fde7125db14136e54e3",
         "checksum": null,
         "name": "tree-sitter-harn",
         "source": "workspace-path",

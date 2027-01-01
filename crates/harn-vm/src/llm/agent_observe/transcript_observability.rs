@@ -263,7 +263,7 @@ pub fn record_template_render(
         "provider": ctx.provider,
         "model": ctx.model,
         "family": ctx.family,
-        "capabilities": vm_value_to_json(&ctx.capabilities),
+        "capabilities": crate::value::json::vm_value_to_json(&ctx.capabilities),
     });
     // Hash the bytes operators are allowed to retain, not pre-redaction input:
     // references then remain stable across writer and reader redaction passes
@@ -310,26 +310,6 @@ pub fn record_template_render(
         serde_json::json!(rendered_bytes),
     );
     append_llm_observability_entry("template.render", fields);
-}
-
-pub(super) fn vm_value_to_json(value: &crate::value::VmValue) -> serde_json::Value {
-    use crate::value::VmValue;
-    match value {
-        VmValue::Nil => serde_json::Value::Null,
-        VmValue::Bool(b) => serde_json::Value::Bool(*b),
-        VmValue::Int(n) => serde_json::json!(*n),
-        VmValue::Float(f) => serde_json::json!(*f),
-        VmValue::String(s) => serde_json::Value::String(s.to_string()),
-        VmValue::List(items) => {
-            serde_json::Value::Array(items.iter().map(vm_value_to_json).collect())
-        }
-        VmValue::Dict(d) => serde_json::Value::Object(
-            d.iter()
-                .map(|(k, v)| (k.to_string(), vm_value_to_json(v)))
-                .collect(),
-        ),
-        other => serde_json::Value::String(other.display()),
-    }
 }
 
 pub(crate) fn append_llm_observability_entry(

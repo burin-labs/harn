@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::value::VmValue;
 
-use super::canonicalize::canonicalize_schema_value;
+use super::canonicalize::{canonicalize_schema_value, SubschemaShape, SUBSCHEMA_KEYWORDS};
 use super::limits::{DEFAULT_SCHEMA_MAX_DEPTH, DEFAULT_SCHEMA_MAX_REF_EXPANSIONS};
 use super::transform::{merge_schema_dicts, schema_partial_dict};
 use super::validate::{validate_schema_value, ValidationOptions};
@@ -1289,4 +1289,59 @@ fn typed_leaf_params_skip_only_a_delegate_that_cannot_reject() {
     ]);
     assert!(schema_assert_param(&make_list(vec![VmValue::Int(1)]), "xs", &ints).is_ok());
     assert!(schema_assert_param(&make_list(vec![s("a")]), "xs", &ints).is_err());
+}
+
+#[test]
+fn parameter_checks_enforce_constraints_beside_composition() {
+    for (schema, good, bad) in [
+        (
+            serde_json::json!({"type": "object", "minProperties": 1}),
+            serde_json::json!({"a": 1}),
+            serde_json::json!({}),
+        ),
+        (
+            serde_json::json!({"type": ["string", "integer"], "anyOf": [{"maximum": 1}, {"minimum": 9}]}),
+            serde_json::json!(9),
+            serde_json::json!(5),
+        ),
+        (
+            serde_json::json!({"allOf": [{"type": "integer"}], "maximum": 3}),
+            serde_json::json!(3),
+            serde_json::json!(4),
+        ),
+        (
+            serde_json::json!({"patternProperties": {"^x": {"type": "integer"}}, "additionalProperties": false}),
+            serde_json::json!({"x": 1}),
+            serde_json::json!({"y": 1}),
+        ),
+    ] {
+        let vm_schema = super::json_to_vm_value(&schema);
+        for (value, expected) in [(good, true), (bad, false)] {
+            let value = super::json_to_vm_value(&value);
+            assert_eq!(
+                schema_assert_param(&value, "input", &vm_schema).is_ok(),
+                expected,
+                "{schema}: {value:?}"
+            );
+            assert_eq!(
+                schema_is_value(&value, &vm_schema).unwrap(),
+                expected,
+                "{schema}: {value:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn reference_cycles_are_rejected_beneath_every_schema_keyword() {
+    for (canonical, json, shape) in SUBSCHEMA_KEYWORDS {
+        let child = match shape {
+            SubschemaShape::Schema => serde_json::json!({"$ref": "#"}),
+            SubschemaShape::List => serde_json::json!([{"$ref": "#"}]),
+            SubschemaShape::Map => serde_json::json!({"child": {"$ref": "#"}}),
+        };
+        let schema = serde_json::json!({*json: child});
+        let error = canonicalize_schema_value(&super::json_to_vm_value(&schema)).unwrap_err();
+        assert!(error.contains("cyclic"), "{canonical}: {error}");
+    }
 }

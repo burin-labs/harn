@@ -1,3 +1,4 @@
+use super::state::MAX_CHAIN_DEPTH;
 use super::{Parser, MAX_NESTING_DEPTH};
 use crate::Node;
 use harn_lexer::Lexer;
@@ -77,6 +78,46 @@ fn expression_stack_budget() {
             "}".repeat(MAX_NESTING_DEPTH - 1)
         );
         accepted_source("dicts in a function return", &source, false);
+    })
+    .join()
+    .unwrap();
+}
+
+fn parse_expression(source: &str) -> Result<crate::SNode, crate::ParserError> {
+    Parser::new(Lexer::new(source).tokenize().unwrap()).parse_single_expression()
+}
+
+#[test]
+fn operator_chains_are_bounded() {
+    crate::runtime_stack::spawn(|| {
+        for (open, link) in [
+            ("1", " + 1"),
+            ("x", " ?? x"),
+            ("x", ".a"),
+            ("x", "?.f()"),
+            ("x", "[0]"),
+            ("f", "()"),
+        ] {
+            let accepted = format!("{open}{}", link.repeat(MAX_CHAIN_DEPTH));
+            parse_expression(&accepted).unwrap();
+            let refused = format!("{open}{}", link.repeat(MAX_CHAIN_DEPTH + 1));
+            let error = parse_expression(&refused).expect_err("chain limit must refuse the source");
+            assert!(error.to_string().contains("chained operators"), "{error}");
+        }
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
+fn chain_limit_counts_depth_rather_than_operators() {
+    crate::runtime_stack::spawn(|| {
+        let half = " + 1".repeat(MAX_CHAIN_DEPTH / 2);
+        // Siblings do not deepen one another.
+        parse_expression(&format!("[1{half}, 1{half}, 1{half}]")).unwrap();
+        // A parenthesized chain sits beneath the links that follow it.
+        parse_expression(&format!("((1{half}){half}){half}")).unwrap_err();
+        parse_expression(&format!("[1{half}, 1][0]{half}")).unwrap_err();
     })
     .join()
     .unwrap();

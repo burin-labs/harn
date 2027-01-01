@@ -111,7 +111,7 @@ The lexer or parser raises these before type checking begins. Harn cannot build 
 | [`HARN-PAR-003`](#harn-par-003) | lexer found an unexpected character | — | — |
 | [`HARN-PAR-004`](#harn-par-004) | string literal is unterminated | — | — |
 | [`HARN-PAR-005`](#harn-par-005) | block comment is unterminated | — | — |
-| [`HARN-PAR-006`](#harn-par-006) | integer literal is out of range for int (i64) | — | — |
+| [`HARN-PAR-006`](#harn-par-006) | number literal is out of range for its type | — | — |
 | [`HARN-PAR-007`](#harn-par-007) | the `start to end` range spelling was removed | — | — |
 
 ## NAM — Naming and resolution
@@ -1023,13 +1023,16 @@ comment)
 
 **Category:** `PAR` (Parser / lexer) &nbsp;·&nbsp; **API stability:** `stable`
 
-integer literal is out of range for int (i64)
+number literal is out of range for its type
 
 An integer literal must fit in a 64-bit signed integer (`int`), i.e. be in the
 range `-9223372036854775808 ..= 9223372036854775807`. Harn does not silently
 widen an out-of-range integer literal to a float, because that would lose both
 the exact value (distinct literals collapse onto the same `float`) and the
 `int` type.
+
+A float literal must be finite. One past about `1.8e308`, such as `1e999`, would
+otherwise read as infinity.
 
 #### How to fix
 

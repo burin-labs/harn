@@ -127,7 +127,7 @@ fn validate_trial(item: Cell) -> nil {
   require if cost == nil {
     observed.cost.total_cost == nil
   } else {
-    observed.cost.total_cost != nil && abs(cost - observed.cost.total_cost) <= 0.000000001
+    observed.cost.total_cost != nil && abs(cost - observed.cost.total_cost) <= 1e-9
   },
     "Classifier and completing-run accounting disagree"
   if item.arm == "legacy_structured" {
@@ -143,7 +143,7 @@ fn validate_trial(item: Cell) -> nil {
     require if cost == nil {
       receipt.cost_usd == nil
     } else {
-      receipt.cost_usd != nil && abs(cost - receipt.cost_usd) <= 0.000000001
+      receipt.cost_usd != nil && abs(cost - receipt.cost_usd) <= 1e-9
     },
       "Receipt and session accounting disagree"
   }

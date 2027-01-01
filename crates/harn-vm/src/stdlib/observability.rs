@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 use crate::stdlib::args::Args;
 use crate::stdlib::json_to_vm_value;
 use crate::stdlib::macros::harn_builtin;
+pub(crate) use crate::value::json::vm_value_to_json;
 use crate::value::{VmError, VmValue};
 
 use super::logging::{vm_build_log_line, VM_MIN_LOG_LEVEL};
@@ -870,36 +871,6 @@ fn maybe_write_pretty(payload: &serde_json::Value) {
         } else {
             eprintln!("{line}");
         }
-    }
-}
-
-pub(crate) fn vm_value_to_json(value: &VmValue) -> serde_json::Value {
-    match value {
-        VmValue::Nil => serde_json::Value::Null,
-        VmValue::Bool(value) => serde_json::json!(value),
-        VmValue::Int(value) => serde_json::json!(value),
-        VmValue::Float(value) => serde_json::json!(value),
-        // Decimal serializes as a string to preserve exact precision.
-        VmValue::Decimal(d) => serde_json::json!(d.to_string()),
-        VmValue::String(value) => serde_json::json!(&**value),
-        VmValue::List(items) => {
-            serde_json::Value::Array(items.iter().map(vm_value_to_json).collect())
-        }
-        VmValue::Dict(map) => {
-            let mut out = serde_json::Map::new();
-            for (key, value) in map.iter() {
-                out.insert(key.to_string(), vm_value_to_json(value));
-            }
-            serde_json::Value::Object(out)
-        }
-        VmValue::StructInstance { .. } => {
-            let mut out = serde_json::Map::new();
-            for (key, value) in value.struct_fields_map().unwrap_or_default().iter() {
-                out.insert(key.to_string(), vm_value_to_json(value));
-            }
-            serde_json::Value::Object(out)
-        }
-        _ => serde_json::json!(value.display()),
     }
 }
 

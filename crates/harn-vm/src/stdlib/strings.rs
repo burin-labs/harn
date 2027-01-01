@@ -133,8 +133,7 @@ fn split_impl(args: &[VmValue], _out: &mut String) -> Result<VmValue, VmError> {
     let Some(sep) = args.get(1).map(|a| a.display()) else {
         return Err(split_separator_required());
     };
-    let parts: Vec<VmValue> = s.split(&sep).map(VmValue::string).collect();
-    Ok(VmValue::list(parts))
+    Ok(crate::value::split_string(&s, &sep))
 }
 
 #[harn_builtin(

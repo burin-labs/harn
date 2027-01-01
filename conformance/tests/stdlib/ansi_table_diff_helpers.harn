@@ -37,4 +37,8 @@ pipeline test(harness: Harness, task: unknown) {
     render_kv_table({name: "harn"}, {key_header: "Setting", value_header: "Meaning"}),
     "Setting | Meaning\n--------+--------\nname    | harn   ",
   )
+  assert_eq(
+    render_table([{k: "a", v: "b"}], {columns: [{key: "k", header: "K"}, {key: "v", header: "V"}]}),
+    "K | V\n--+--\na | b",
+  )
 }

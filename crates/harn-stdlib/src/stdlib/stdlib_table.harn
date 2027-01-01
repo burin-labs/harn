@@ -164,7 +164,7 @@ fn __table_render_row(cells: any, cols: any, widths: list) -> string {
 fn __table_plain_separator(widths: list) -> string {
   let parts = []
   for width in widths {
-    parts.push("-".repeat(max(width, 3)))
+    parts.push("-".repeat(width))
   }
   return join(parts, "-+-")
 }

@@ -722,7 +722,7 @@ print('================ 1 passed in 0.01s ================')
         }));
         let mut result = handle(&[request]).unwrap();
         if background {
-            let response = crate::json::vm_value_to_json(&result);
+            let response = harn_vm::value::json::vm_value_to_json(&result);
             let handle_id = response["handle_id"]
                 .as_str()
                 .expect("actual background handle");
@@ -736,7 +736,7 @@ print('================ 1 passed in 0.01s ================')
             };
             result = terminal;
         }
-        let result = crate::json::vm_value_to_json(&result);
+        let result = harn_vm::value::json::vm_value_to_json(&result);
         assert_eq!(result["exit_code"], 0, "{result}");
         assert_eq!(
             std::fs::read_to_string(root.path().join("verifier.log")).unwrap(),
@@ -765,7 +765,7 @@ print('================ 1 passed in 0.01s ================')
             }));
             let response = crate::tools::read_command_output::handle(&[request])
                 .expect("the native artifact must be admitted by its owning reader");
-            crate::json::vm_value_to_json(&response)
+            harn_vm::value::json::vm_value_to_json(&response)
         };
         assert!(read(&result["output_path"])["content"]
             .as_str()
@@ -796,7 +796,7 @@ print('================ 1 passed in 0.01s ================')
             "timeout_ms": harn_clock::test_support::HANG_CEILING.as_millis() as u64,
             "capture": {"final_stage": true}
         }));
-        let result = crate::json::vm_value_to_json(&handle(&[request]).unwrap());
+        let result = harn_vm::value::json::vm_value_to_json(&handle(&[request]).unwrap());
         assert_eq!(result["exit_code"], 0, "{result}");
         assert!(
             result["stdout"].as_str().unwrap().contains("startup"),
@@ -836,7 +836,7 @@ print('================ 1 passed in 0.01s ================')
                 "background": true, "hard_timeout_ms": harn_clock::test_support::HANG_CEILING.as_millis() as u64,
                 "capture": {"final_stage": true}
             }));
-            let started = crate::json::vm_value_to_json(&handle(&[request]).unwrap());
+            let started = harn_vm::value::json::vm_value_to_json(&handle(&[request]).unwrap());
             let handle_id = started["handle_id"].as_str().unwrap();
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -850,7 +850,7 @@ print('================ 1 passed in 0.01s ================')
                     })),
                 ]))
                 .unwrap();
-            let matched = crate::json::vm_value_to_json(&matched);
+            let matched = harn_vm::value::json::vm_value_to_json(&matched);
             assert_eq!(
                 matched["matched"], true,
                 "live stage bytes must reach the existing matcher: {matched}"
@@ -872,7 +872,7 @@ print('================ 1 passed in 0.01s ================')
             else {
                 panic!("stage command failed to settle");
             };
-            let terminal = crate::json::vm_value_to_json(&terminal);
+            let terminal = harn_vm::value::json::vm_value_to_json(&terminal);
             if cancel {
                 assert_eq!(terminal["stage_output"]["status"], "unmeasured");
                 assert!(!terminal["stdout"].as_str().unwrap().contains("stage-done"));
@@ -972,7 +972,9 @@ print('================ 1 passed in 0.01s ================')
         let mut response = initial_background_snapshot(&info, 500, 200);
         harn_vm::orchestration::pop_execution_policy();
         assert_eq!(
-            crate::json::vm_value_to_json(response.get("sandbox").expect("captured sandbox")),
+            harn_vm::value::json::vm_value_to_json(
+                response.get("sandbox").expect("captured sandbox")
+            ),
             serde_json::to_value(&info.sandbox_report).expect("serializable sandbox report")
         );
         let feedback = select_background_feedback(vec![

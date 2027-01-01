@@ -200,9 +200,7 @@ pub fn control_placeholder() -> string {
 pub fn parse_octal(digits: string) -> int {
   let value = 0
   for d in digits.split("") {
-    if d != "" {
-      value = value * 8 + "01234567".index_of(d)
-    }
+    value = value * 8 + "01234567".index_of(d)
   }
   return value
 }

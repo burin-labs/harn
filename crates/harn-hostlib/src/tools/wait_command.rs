@@ -5,11 +5,11 @@ use std::time::Duration;
 use harn_vm::VmValue;
 
 use crate::error::HostlibError;
-use crate::json::vm_value_to_json;
 use crate::tools::args::to_agent_path;
 use crate::tools::payload::{optional_string, optional_u64, require_dict_arg, require_string};
 use crate::tools::proc;
 use crate::tools::response::ResponseBuilder;
+use harn_vm::value::json::vm_value_to_json;
 
 pub(crate) const NAME: &str = "hostlib_tools_wait_command";
 

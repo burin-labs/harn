@@ -18,8 +18,8 @@ pub enum LexerError {
     UnexpectedCharacter(char, Span),
     UnterminatedString(Span),
     UnterminatedBlockComment(Span),
-    /// An integer literal outside `i64`, reported instead of becoming a lossy float.
-    IntegerLiteralOutOfRange(String, Span),
+    /// A number literal its type cannot hold: an integer outside `i64` or an infinite float.
+    NumberLiteralOutOfRange(String, Span),
 }
 
 impl LexerError {
@@ -30,7 +30,7 @@ impl LexerError {
             LexerError::UnexpectedCharacter(_, span)
             | LexerError::UnterminatedString(span)
             | LexerError::UnterminatedBlockComment(span)
-            | LexerError::IntegerLiteralOutOfRange(_, span) => *span,
+            | LexerError::NumberLiteralOutOfRange(_, span) => *span,
         }
     }
 }
@@ -47,10 +47,11 @@ impl fmt::Display for LexerError {
             LexerError::UnterminatedBlockComment(span) => {
                 write!(f, "Unterminated block comment at {span}")
             }
-            LexerError::IntegerLiteralOutOfRange(lit, span) => {
+            LexerError::NumberLiteralOutOfRange(lit, span) => {
                 write!(
                     f,
-                    "Integer literal `{lit}` is out of range for int (i64) at {span}"
+                    "Number literal `{lit}` is out of range for {} at {span}",
+                    number_literal_type(lit)
                 )
             }
         }
@@ -58,6 +59,15 @@ impl fmt::Display for LexerError {
 }
 
 impl std::error::Error for LexerError {}
+
+/// The type a number literal names: a fraction or an exponent makes a float.
+pub fn number_literal_type(literal: &str) -> &'static str {
+    if literal.contains(['.', 'e', 'E']) {
+        "float (f64)"
+    } else {
+        "int (i64)"
+    }
+}
 
 /// Byte-indexed scanner producing tokens.
 ///
@@ -840,6 +850,20 @@ impl<'src> Lexer<'src> {
             self.column += 1;
         }
 
+        // An exponent needs a digit, so `1em` stays a number and a name.
+        if matches!(self.byte_at(self.pos), Some(b'e' | b'E')) {
+            let signed = matches!(self.byte_at(self.pos + 1), Some(b'+' | b'-'));
+            let mut end = self.pos + 1 + usize::from(signed);
+            if self.byte_at(end).is_some_and(|byte| byte.is_ascii_digit()) {
+                while self.byte_at(end).is_some_and(|byte| byte.is_ascii_digit()) {
+                    end += 1;
+                }
+                self.column += end - self.pos;
+                self.pos = end;
+                is_float = true;
+            }
+        }
+
         let num_str = self.src_slice(num_start, self.pos);
 
         if !is_float {
@@ -854,6 +878,12 @@ impl<'src> Lexer<'src> {
         let span = Span::with_offsets(start_byte, self.byte_pos(), self.line, start_col);
         if is_float {
             let n: f64 = num_str.parse().unwrap_or(0.0);
+            if n.is_infinite() {
+                return Err(LexerError::NumberLiteralOutOfRange(
+                    num_str.to_string(),
+                    span,
+                ));
+            }
             Ok(Token::with_span(TokenKind::FloatLiteral(n), span))
         } else {
             match num_str.parse::<i64>() {
@@ -866,7 +896,7 @@ impl<'src> Lexer<'src> {
                     // (distinct literals collapse onto the same f64) and type.
                     // The sign is applied later by the parser, so the most
                     // negative i64 must be written as e.g. `-9223372036854775807 - 1`.
-                    Err(LexerError::IntegerLiteralOutOfRange(
+                    Err(LexerError::NumberLiteralOutOfRange(
                         num_str.to_string(),
                         span,
                     ))

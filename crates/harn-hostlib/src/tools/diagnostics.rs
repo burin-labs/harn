@@ -30,13 +30,12 @@ pub(crate) struct DecodeResult {
 
 pub(crate) fn handle(args: &[harn_vm::VmValue]) -> Result<harn_vm::VmValue, HostlibError> {
     let map = super::payload::require_dict_arg(NAME, args)?;
-    let request = serde_json::from_value(crate::json::vm_dict_to_json(&map)).map_err(|error| {
-        HostlibError::InvalidParameter {
+    let request = serde_json::from_value(harn_vm::value::json::vm_value_dict_to_json(&map))
+        .map_err(|error| HostlibError::InvalidParameter {
             builtin: NAME,
             param: "request",
             message: error.to_string(),
-        }
-    })?;
+        })?;
     Ok(harn_vm::json_to_vm_value(
         &serde_json::to_value(decode(request)).expect("diagnostic result is serializable"),
     ))

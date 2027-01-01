@@ -60,7 +60,7 @@ pub use sandbox_refusal::{
     ConfinementDimension, HostProtectionGap, SandboxMechanism, SandboxMechanismAvailability,
     SandboxMechanismUnavailable, SandboxRequirement,
 };
-pub use semantics::{char_substring, split_separator_required, string_discriminator};
+pub use semantics::{char_substring, split_separator_required, split_string, string_discriminator};
 pub use set::VmSet;
 pub use storage_json::vm_to_storage_json;
 pub use structural::{

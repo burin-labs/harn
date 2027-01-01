@@ -301,7 +301,7 @@ impl ProviderUsageReceipt {
                     _ => None,
                 }),
             billing: fields.get("billing").and_then(|value| {
-                let json = crate::stdlib::json::vm_value_to_data_value(value);
+                let json = crate::value::json::vm_value_to_json(value);
                 serde_json::from_value(json).ok()
             }),
         })

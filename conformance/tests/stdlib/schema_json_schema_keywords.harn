@@ -1,0 +1,121 @@
+fn check(stdio: HarnessStdio, name: string, schema: dict, good: unknown, bad: unknown) {
+  const accepted = is_ok(schema_check(good, schema))
+  const rejected = is_err(schema_check(bad, schema))
+  stdio.println("${name}: accepts=${accepted} rejects=${rejected}")
+}
+
+/**
+ * Every JSON Schema 2020-12 assertion is enforced: each row pairs a value that satisfies the schema with one that does not.
+ */
+pipeline test(harness: Harness) {
+  const pairs = {
+    if: {properties: {k: {const: "a"}}},
+    then: {required: ["v"]},
+    else: {required: ["w"]},
+  }
+  const closed_pattern = {
+    type: "object",
+    patternProperties: {"^x_": {type: "integer"}},
+    additionalProperties: false,
+  }
+  check(harness.stdio, "exclusiveMinimum", {type: "integer", exclusiveMinimum: 5}, 6, 5)
+  check(harness.stdio, "exclusiveMaximum", {type: "number", exclusiveMaximum: 1.5}, 1.4, 1.5)
+  check(
+    harness.stdio,
+    "openapi exclusiveMinimum",
+    {type: "integer", minimum: 5, exclusiveMinimum: true},
+    6,
+    5,
+  )
+  check(harness.stdio, "minProperties", {minProperties: 1}, {a: 1}, {})
+  check(harness.stdio, "maxProperties", {maxProperties: 1}, {a: 1}, {a: 1, b: 2})
+  check(harness.stdio, "not", {not: {type: "string"}}, 1, "x")
+  check(harness.stdio, "not multipleOf", {not: {multipleOf: 2}}, 3, 4)
+  check(harness.stdio, "patternProperties", closed_pattern, {x_a: 1}, {x_a: "s"})
+  check(harness.stdio, "patternProperties closed", closed_pattern, {x_a: 1}, {y: 1})
+  check(harness.stdio, "propertyNames", {propertyNames: {pattern: "^[a-z]+$"}}, {ok: 1}, {Bad: 1})
+  check(harness.stdio, "dependentRequired", {dependentRequired: {a: ["b"]}}, {a: 1, b: 1}, {a: 1})
+  check(
+    harness.stdio,
+    "dependentSchemas",
+    {dependentSchemas: {a: {required: ["b"]}}},
+    {b: 1},
+    {a: 1},
+  )
+  check(harness.stdio, "if/then", pairs, {k: "a", v: 1}, {k: "a", w: 1})
+  check(harness.stdio, "if/else", pairs, {k: "b", w: 1}, {k: "b", v: 1})
+  check(harness.stdio, "contains", {contains: {type: "string"}}, [1, "a"], [1, 2])
+  check(
+    harness.stdio,
+    "minContains",
+    {contains: {type: "integer"}, minContains: 2},
+    [1, 2],
+    [1, "a"],
+  )
+  check(
+    harness.stdio,
+    "maxContains",
+    {contains: {type: "integer"}, maxContains: 1},
+    [1, "a"],
+    [1, 2],
+  )
+  check(
+    harness.stdio,
+    "prefixItems",
+    {prefixItems: [{type: "string"}], items: {type: "integer"}},
+    ["a", 1],
+    [1, 1],
+  )
+  check(
+    harness.stdio,
+    "prefixItems closed",
+    {prefixItems: [{type: "string"}], items: false},
+    ["a"],
+    ["a", 1],
+  )
+  check(
+    harness.stdio,
+    "unevaluatedProperties",
+    {allOf: [{properties: {a: {type: "integer"}}}], unevaluatedProperties: false},
+    {a: 1},
+    {a: 1, b: 2},
+  )
+  check(
+    harness.stdio,
+    "type list with anyOf",
+    {type: ["string", "integer"], anyOf: [{maximum: 1}, {minimum: 9}]},
+    9,
+    5,
+  )
+  check(harness.stdio, "const keeps literal data", {const: {type: "custom"}}, {type: "custom"}, {})
+  check(harness.stdio, "boolean union branch", {anyOf: [false, {type: "string"}]}, "a", 1)
+  check(harness.stdio, "boolean property", {properties: {gone: false}}, {a: 1}, {gone: 1})
+  const bounds = {type: "integer", exclusiveMinimum: 3, maximum: 9}
+  harness.stdio.println(json_stringify(schema_to_json_schema(bounds)))
+  harness.stdio.println(json_stringify(schema_to_openapi_schema(bounds)))
+  harness.stdio.println(
+    json_stringify(
+      schema_to_openapi_schema({type: ["string", "null"], minLength: 3, description: "d"}),
+    ),
+  )
+  // The JSON form of a value cannot show a Harn-only type, so say so.
+  for schema in [
+    {not: {type: "decimal"}},
+    {contains: {type: "duration"}},
+    {patternProperties: {"^a": {type: "decimal"}}},
+    {"$defs": {d: {type: "decimal"}}, not: {"$ref": "#/$defs/d"}},
+    {patternProperties: {"^z": {}}, additionalProperties: {type: "decimal"}},
+  ] {
+    harness.stdio.println(unwrap_err(schema_check({a: 1}, schema)).message)
+  }
+  const conditional = {
+    properties: {k: {const: 1}, v: {type: "string"}},
+    if: {properties: {k: {const: 1}}, required: ["k"]},
+    then: {required: ["v"]},
+    dependentRequired: {k: ["v"]},
+  }
+  assert(is_err(schema_check({k: 1}, conditional)))
+  assert(is_ok(schema_check({k: 1}, schema_partial(conditional))))
+  assert(is_ok(schema_check({k: 1}, schema_omit(conditional, ["v"]))))
+  assert(is_ok(schema_check({k: 1}, schema_pick(conditional, ["k"]))))
+}

@@ -132,10 +132,12 @@ fn first_param_validation_error_body(
                 return Some(error);
             }
         }
-        return None;
+        if only_constrains(schema, &["all_of"]) {
+            return None;
+        }
     }
     if let Some(VmValue::List(branches)) = schema.get("union") {
-        if branches.iter().filter_map(VmValue::as_dict).any(|branch| {
+        let matched = branches.iter().filter_map(VmValue::as_dict).any(|branch| {
             first_param_validation_error_inner(
                 value,
                 branch,
@@ -145,16 +147,19 @@ fn first_param_validation_error_body(
                 context,
             )
             .is_none()
-        }) {
+        });
+        if !matched {
+            return Some(format!(
+                "parameter '{}' expected {}, got {} ({})",
+                param_name,
+                schema_expected_label(schema),
+                actual_value_type(value),
+                value.display()
+            ));
+        }
+        if only_constrains(schema, &["union"]) {
             return None;
         }
-        return Some(format!(
-            "parameter '{}' expected {}, got {} ({})",
-            param_name,
-            schema_expected_label(schema),
-            actual_value_type(value),
-            value.display()
-        ));
     }
 
     if schema_is_object_like(schema) {
@@ -173,7 +178,16 @@ fn first_param_validation_error_body(
                 ))
             }
         };
-        return first_object_param_error(fields, schema, root_schema, param_name, options, context);
+        let error =
+            first_object_param_error(fields, schema, root_schema, param_name, options, context);
+        if error.is_some()
+            || only_constrains(
+                schema,
+                &["type", "properties", "required", "additional_properties"],
+            )
+        {
+            return error;
+        }
     }
 
     if let Some(expected_type) = schema_type_name(schema) {
@@ -229,10 +243,25 @@ fn type_check_is_complete(value: &VmValue, schema: &crate::value::DictMap) -> bo
         },
         _ => false,
     };
-    tag_is_exact
-        && schema
-            .keys()
-            .all(|key| matches!(key.as_str(), "type" | "nullable" | "description" | "title"))
+    tag_is_exact && only_constrains(schema, &["type"])
+}
+
+/// Whether `keywords` are the only constraints in `schema`, apart from
+/// annotations and the definitions its references resolve against.
+fn only_constrains(schema: &crate::value::DictMap, keywords: &[&str]) -> bool {
+    schema.keys().all(|key| {
+        keywords.contains(&key.as_str())
+            || matches!(
+                key.as_str(),
+                "nullable"
+                    | "description"
+                    | "title"
+                    | "default"
+                    | "definitions"
+                    | "$defs"
+                    | "components"
+            )
+    })
 }
 
 fn first_object_param_error(
@@ -304,6 +333,8 @@ fn first_object_param_error(
     }
 
     match schema.get("additional_properties") {
+        // Only the generic validator matches names against patterns.
+        _ if schema.contains_key("pattern_properties") => {}
         Some(VmValue::Bool(false)) => {
             if let Some(key) = fields.keys().find(|key| !known_keys.contains(*key)) {
                 return Some(format!(

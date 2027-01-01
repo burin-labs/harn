@@ -22,7 +22,7 @@
 //! traffic.
 
 use harn_vm::http::execute_http_request;
-use harn_vm::stdlib::json::vm_value_to_data_value;
+use harn_vm::value::json::vm_value_to_json;
 use harn_vm_core::value::{DictRetain, VmDictExt};
 use harn_vm_core::value::{VmError, VmValue};
 use harn_vm_core::vm::Vm;
@@ -186,7 +186,7 @@ fn build_request_options(
 }
 
 fn encode_envelope(value: &VmValue, builtin: &str) -> Result<String, VmError> {
-    let json = vm_value_to_data_value(value);
+    let json = vm_value_to_json(value);
     serde_json::to_string(&json)
         .map_err(|e| VmError::Thrown(VmValue::string(format!("{builtin}: encode envelope: {e}"))))
 }

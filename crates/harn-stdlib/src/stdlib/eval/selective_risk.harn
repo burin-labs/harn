@@ -109,7 +109,7 @@ fn __error_upper_bound(accepted: int, errors: int, delta: float) -> float {
     }
     iteration = iteration + 1
   }
-  return min(1.0, upper + 0.000000000001)
+  return min(1.0, upper + 1e-12)
 }
 
 /**

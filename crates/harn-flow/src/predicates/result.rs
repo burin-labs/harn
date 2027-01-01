@@ -15,7 +15,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{Atom, AtomId};
-use harn_vm_core::value::VmValue;
+use harn_vm_core::value::{json::vm_value_to_json, VmValue};
 
 /// Predicate result returned by every invariant evaluation attempt.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -125,29 +125,6 @@ impl InvariantResult {
     pub fn from_vm_value(value: &VmValue) -> Result<Self, String> {
         let json = vm_value_to_json(value);
         serde_json::from_value(json).map_err(|error| format!("invalid InvariantResult: {error}"))
-    }
-}
-
-fn vm_value_to_json(value: &VmValue) -> serde_json::Value {
-    match value {
-        VmValue::Nil => serde_json::Value::Null,
-        VmValue::Bool(b) => serde_json::Value::Bool(*b),
-        VmValue::Int(n) => serde_json::Value::from(*n),
-        VmValue::Float(n) => serde_json::Number::from_f64(*n)
-            .map(serde_json::Value::Number)
-            .unwrap_or(serde_json::Value::Null),
-        VmValue::String(s) => serde_json::Value::String(s.to_string()),
-        VmValue::List(items) => {
-            serde_json::Value::Array(items.iter().map(vm_value_to_json).collect())
-        }
-        VmValue::Dict(map) => {
-            let mut object = serde_json::Map::new();
-            for (key, item) in map.iter() {
-                object.insert(key.to_string(), vm_value_to_json(item));
-            }
-            serde_json::Value::Object(object)
-        }
-        other => serde_json::Value::String(other.display()),
     }
 }
 
