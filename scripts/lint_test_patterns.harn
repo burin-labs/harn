@@ -479,6 +479,9 @@ const SHELL_SPAWN_LITERAL_BASELINE = [
 // cleanup under the testbench epic (#1438). Drop entries as call sites
 // migrate to `Arc<dyn Clock>`.
 const NON_TEST_WALL_CLOCK_ALLOWLIST: list<string> = [
+  // A save waits at most three real seconds for another process's lock, which
+  // a virtual clock cannot release.
+  "crates/harn-vm/src/metadata/backend.rs",
   "crates/harn-cli/src/commands/agents_conformance.rs",
   "crates/harn-cli/src/commands/agents_conformance/wire.rs",
   "crates/harn-cli/src/commands/bench.rs",
