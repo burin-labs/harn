@@ -773,7 +773,9 @@ fn enforce_byte_cap(bundle: &mut SessionSnapshots, session_id: &str, protected: 
 
 fn remove_snapshot_dir(state: &SnapshotState) {
     let dir = snapshot_dir(&state.root, &state.session_id, &state.snapshot_id);
-    let _ = stdfs::remove_dir_all(&dir);
+    if harn_vm::runtime_paths::linked_state_folder(&dir).is_none() {
+        let _ = stdfs::remove_dir_all(&dir);
+    }
 }
 
 fn entry_byte_count(state: &SnapshotState) -> u64 {
@@ -954,6 +956,30 @@ mod tests {
         .expect("long-path redo snapshot must write its bodies");
         assert_eq!(result.captured_paths.len(), 1);
         assert_eq!(result.byte_count, 6);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dropping_a_snapshot_removes_nothing_behind_a_link() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("project");
+        stdfs::create_dir(&root).unwrap();
+        let file = root.join("note.txt");
+        stdfs::write(&file, b"v1").unwrap();
+        let session = unique_session("snap-linked-state");
+        let _session_guard = enter_session(&session);
+        let captured = [file.to_string_lossy().into_owned()];
+        snapshot(&session, "scope", &captured, Some(&root)).unwrap();
+        let other = dir.path().join("other");
+        stdfs::rename(root.join(".harn"), &other).unwrap();
+        std::os::unix::fs::symlink(&other, root.join(".harn")).unwrap();
+        let stored = snapshot_dir(&root, &session, "scope");
+        let target = stdfs::canonicalize(&stored).unwrap();
+        assert!(target.starts_with(stdfs::canonicalize(dir.path()).unwrap()));
+
+        assert_eq!(drop_session_snapshots(&session), 1);
+
+        assert!(target.join("manifest.json").exists());
     }
 
     #[test]

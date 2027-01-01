@@ -881,3 +881,23 @@ fn restore_prewrite_failure_changes_no_files_and_final_failure_keeps_receipt() {
     );
     assert!(drop_session(&id).dropped);
 }
+
+#[test]
+fn a_checkpoint_record_behind_a_link_is_not_removed() {
+    let (dir, id) = deleted_in_subdir("linked-state");
+    let root = dir.path();
+    let moved = tempfile::tempdir_in(root).unwrap();
+    let other = moved.path().join("other");
+    stdfs::rename(root.join(".harn"), &other).unwrap();
+    std::os::unix::fs::symlink(&other, root.join(".harn")).unwrap();
+    let record = stdfs::canonicalize(session_dir(root, &id)).unwrap();
+    assert!(record.starts_with(stdfs::canonicalize(root).unwrap()));
+
+    let receipt = drop_session(&id);
+
+    assert!(!receipt.dropped);
+    assert!(receipt
+        .error
+        .is_some_and(|error| error.contains("is a link")));
+    assert!(record.join("index.json").exists());
+}

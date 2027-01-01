@@ -38,6 +38,7 @@ const MANIFEST_VERSION: u32 = 1;
 const STATE_REL: &[&str] = &[".harn", harn_vm::runtime_paths::HOSTLIB_STATE_DIR, "staged"];
 
 pub(crate) mod paths;
+mod retention;
 #[cfg(test)]
 mod tests;
 mod wire;
@@ -49,6 +50,7 @@ use paths::{
     active_session_id, default_root, manifest_path, normalize_logical, not_found, session_dir,
     validate_session_id,
 };
+use retention::{prune_unreferenced_bodies, remove_session_dir};
 use wire::{commit_result_to_value, discard_result_to_value, status_to_value};
 
 /// Hostlib filesystem capability handle.
@@ -445,15 +447,10 @@ pub fn remove_session_state(session_id: &str, root: Option<&Path>) -> Result<(),
             }
         })?,
     };
-    let dir = session_dir(&state.root, &state.session_id);
-    match stdfs::remove_dir_all(&dir) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(HostlibError::Backend {
-            builtin: DISCARD_BUILTIN,
-            message: format!("remove staged session {}: {err}", dir.display()),
-        }),
-    }
+    remove_session_dir(&state).map_err(|message| HostlibError::Backend {
+        builtin: DISCARD_BUILTIN,
+        message,
+    })
 }
 
 pub(crate) fn read(
@@ -1185,27 +1182,6 @@ fn read_body(state: &SessionState, hash: &str) -> std::io::Result<Vec<u8>> {
             .join("bodies")
             .join(hash),
     )
-}
-
-fn prune_unreferenced_bodies(state: &SessionState) {
-    let live: BTreeSet<String> = state
-        .entries
-        .values()
-        .filter_map(|entry| match entry {
-            StagedEntry::Write { body_hash, .. } => Some(body_hash.clone()),
-            StagedEntry::Delete { .. } => None,
-        })
-        .collect();
-    let body_dir = session_dir(&state.root, &state.session_id).join("bodies");
-    let Ok(entries) = stdfs::read_dir(&body_dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !live.contains(&name) {
-            let _ = stdfs::remove_file(entry.path());
-        }
-    }
 }
 
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {

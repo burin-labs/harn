@@ -93,6 +93,17 @@ fn retire_record(session_id: &str, session: &SharedSession) -> DropReceipt {
     tests::retirement_hook();
     let root = lock(session).root.clone();
     let dir = session_dir(&root, session_id);
+    if let Some(link) = harn_vm::runtime_paths::linked_state_folder(&dir) {
+        let error = format!(
+            "the checkpoint record was not removed because {} is a link",
+            link.display()
+        );
+        lock(session).interrupted = Some(error.clone());
+        return DropReceipt {
+            dropped: false,
+            error: Some(error),
+        };
+    }
     let removal = match stdfs::remove_dir_all(&dir) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => e,
         _ => {

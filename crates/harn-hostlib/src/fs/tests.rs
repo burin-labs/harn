@@ -166,3 +166,58 @@ fn session_dir_stays_under_staged_root() {
     staged.extend(STATE_REL);
     assert!(dir.starts_with(&staged), "{dir:?} not under {staged:?}");
 }
+
+fn staged_session(root: &Path, name: &str) -> String {
+    let session_id = format!("{name}-{}", std::process::id());
+    set_mode(&session_id, FsMode::Staged, Some(root)).expect("set staged mode");
+    stage_write_or_none(
+        "test",
+        &root.join("draft.txt"),
+        b"draft",
+        true,
+        true,
+        Some(&session_id),
+    )
+    .expect("stage write")
+    .expect("staged write");
+    session_id
+}
+
+#[test]
+fn discarding_removes_only_bodies_harn_stored() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path().canonicalize().expect("canonical tempdir");
+    let session_id = staged_session(&root, "foreign-body");
+    let bodies = session_dir(&root, &session_id).join("bodies");
+    assert_eq!(std::fs::read_dir(&bodies).expect("bodies").count(), 1);
+    let other = bodies.join("notes.txt");
+    std::fs::write(&other, "mine").expect("other file");
+
+    super::discard_staged(&session_id, &[]).expect("discard");
+
+    assert!(other.exists());
+    assert_eq!(std::fs::read_dir(&bodies).expect("bodies").count(), 1);
+    super::remove_session_state(&session_id, Some(&root)).expect("remove session");
+}
+
+#[cfg(unix)]
+#[test]
+fn staged_state_behind_a_link_is_not_removed() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let temp = dir.path().canonicalize().expect("canonical tempdir");
+    let root = temp.join("project");
+    std::fs::create_dir(&root).expect("project");
+    let session_id = staged_session(&root, "linked-state");
+    let other = temp.join("other");
+    std::fs::rename(root.join(".harn"), &other).expect("move state away");
+    std::os::unix::fs::symlink(&other, root.join(".harn")).expect("link");
+    let bodies = session_dir(&root, &session_id).join("bodies");
+    let target = bodies.canonicalize().expect("target");
+    assert!(target.starts_with(&temp));
+
+    super::discard_staged(&session_id, &[]).expect("discard");
+    let removed = super::remove_session_state(&session_id, Some(&root));
+
+    assert!(removed.is_err());
+    assert_eq!(std::fs::read_dir(&target).expect("bodies").count(), 1);
+}

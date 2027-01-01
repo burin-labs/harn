@@ -33,6 +33,7 @@ mod extensions_connectors;
 mod generations;
 mod git_cwd;
 mod input_policy;
+mod legacy_packages;
 mod lockfile;
 mod manifest;
 mod manifest_search;
@@ -64,6 +65,7 @@ pub use extensions_connectors::{
 pub(crate) use generations::*;
 pub(crate) use git_cwd::Cwd;
 pub use input_policy::should_exclude_package_entry;
+pub(crate) use legacy_packages::*;
 #[cfg(test)]
 pub use lockfile::add_package;
 pub(crate) use lockfile::*;
