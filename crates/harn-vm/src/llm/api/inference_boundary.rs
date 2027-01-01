@@ -233,6 +233,15 @@ pub(crate) fn catalog_evidence(
     })
 }
 
+/// Whether `provider` is a local model server that answers on this computer.
+/// A local provider pointed at another host is not.
+pub(crate) fn runs_on_this_computer(provider: &str) -> bool {
+    crate::llm_config::provider_config(provider).is_some_and(|provider_def| {
+        provider_def.local_runtime.is_some()
+            && is_loopback_endpoint(&crate::llm_config::resolve_base_url(&provider_def))
+    })
+}
+
 fn is_loopback_endpoint(endpoint: &str) -> bool {
     let Ok(url) = url::Url::parse(endpoint) else {
         return false;

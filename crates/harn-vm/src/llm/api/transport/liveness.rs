@@ -23,14 +23,23 @@ impl StreamDeadlinePolicy {
                 .and_then(|value| value.parse::<u64>().ok())
                 .unwrap_or(30)
         });
+        let total_secs = opts.resolve_timeout();
         let first_chunk_secs =
             crate::stdlib::process::session_env_var("HARN_LLM_FIRST_TOKEN_TIMEOUT")
                 .ok()
                 .flatten()
                 .and_then(|value| value.parse::<u64>().ok())
-                .unwrap_or_else(|| idle_secs.saturating_mul(4).max(120));
+                .unwrap_or_else(|| {
+                    // A model on this computer sends nothing while it reads the
+                    // prompt, which can take minutes. Only the total limit ends it.
+                    if super::super::inference_boundary::runs_on_this_computer(&opts.provider) {
+                        total_secs
+                    } else {
+                        idle_secs.saturating_mul(4).max(120)
+                    }
+                });
         Self {
-            total: Duration::from_secs(opts.resolve_timeout()),
+            total: Duration::from_secs(total_secs),
             first_chunk: Duration::from_secs(first_chunk_secs),
             idle: Duration::from_secs(idle_secs),
         }
