@@ -17,6 +17,8 @@ async fn cold_loaded_session_captures_its_next_prompt() {
         std::fs::write(&pipeline, "pipeline default(harness: Harness) { 42 }\n").unwrap();
         git(&["add", "-A"]);
         git(&["commit", "-q", "-m", "init"]);
+        std::fs::write(root.join("open.txt"), "open text").unwrap();
+        std::fs::write(root.join("closed.pem"), "closed text").unwrap();
         std::fs::create_dir(root.join(".harn")).unwrap();
         let session = "loaded-checkpoint-session";
         let store = SqliteSessionStore::open(root.join(".harn/session-store.sqlite")).unwrap();
@@ -30,7 +32,11 @@ async fn cold_loaded_session_captures_its_next_prompt() {
 
         let (request_tx, request_rx) = mpsc::unbounded_channel();
         let (response_tx, mut response_rx) = mpsc::unbounded_channel();
-        let config = AcpServerConfig::for_pipeline(pipeline.to_string_lossy().into_owned());
+        let mut config = AcpServerConfig::for_pipeline(pipeline.to_string_lossy().into_owned());
+        config.sandbox.process.read_deny_patterns = vec![harn_vm::orchestration::DeniedPattern {
+            root: root.display().to_string(),
+            pattern: "*.pem".to_string(),
+        }];
         let _server = tokio::task::spawn_local(super::super::run_acp_channel_server(config, request_rx, response_tx));
         request_tx.send(serde_json::json!({
             "jsonrpc":"2.0", "id":1, "method":"session/load",
@@ -55,6 +61,12 @@ async fn cold_loaded_session_captures_its_next_prompt() {
         assert!(response["error"].is_null(), "{response}");
         let plan = harn_hostlib::workspace_checkpoint::plan(session, "after-load").unwrap();
         assert!(matches!(plan, harn_hostlib::workspace_checkpoint::Outcome::Ready(_)), "{plan:?}");
+        let blobs = root.join(".harn/state/checkpoints").join(session).join("blobs");
+        let copies: Vec<_> = std::fs::read_dir(blobs).unwrap()
+            .map(|blob| std::fs::read_to_string(blob.unwrap().path()).unwrap())
+            .collect();
+        assert!(copies.iter().any(|copy| copy == "open text"), "{copies:?}");
+        assert!(!copies.iter().any(|copy| copy == "closed text"), "{copies:?}");
         harn_hostlib::workspace_checkpoint::drop_session(session);
     }).await;
 }

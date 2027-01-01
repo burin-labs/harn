@@ -210,6 +210,11 @@ fn a_checkpoint_copies_open_files_and_not_closed_ones() {
     std::fs::write(root.path().join("closed.pem.rs"), "closed text").unwrap();
     std::fs::write(root.path().join("open.rs"), "open text").unwrap();
     let registry = indexed(root.path());
+    let made = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .arg(root.path())
+        .status();
+    assert!(made.expect("git").success());
     call(&registry, "hostlib_fs_checkpoint_capture", &arguments).expect("capture");
     let copies: Vec<_> = walkdir::WalkDir::new(root.path().join(".harn"))
         .into_iter()
