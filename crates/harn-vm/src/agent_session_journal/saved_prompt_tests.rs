@@ -49,20 +49,12 @@ impl Project {
         crate::agent_sessions::install_journal(SESSION, prepared.state).expect("install journal");
     }
 
-    /// Drop the live session and load it from the store, as a new process does.
+    /// Drop the live session and load it from the store, as `session/load` does.
     async fn restart(&self) {
         crate::agent_sessions::reset_session_store();
+        crate::agent_sessions::open_or_create_for_test(Some(SESSION.to_string()));
         let history = hydrate_events(self.rows().await);
-        crate::agent_sessions::seed_from_messages(
-            Some(SESSION.to_string()),
-            &history.messages,
-            json!({}),
-            None,
-            None,
-        )
-        .expect("reload session");
-        crate::agent_sessions::restore_message_event_ids(SESSION, &history.source_event_ids)
-            .expect("restore identities");
+        history.restore(SESSION).expect("reload session");
     }
 
     fn store(&self) -> crate::stdlib::canonical_store::CanonicalStore {
@@ -435,6 +427,7 @@ async fn other_content_under_the_id_of_an_unanswered_prompt_is_its_own_message()
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_prompt_followed_only_by_the_runs_own_hints_is_still_unanswered() {
+    #[derive(Debug)]
     enum Again {
         Saved,
         Continued,
@@ -467,8 +460,8 @@ async fn a_prompt_followed_only_by_the_runs_own_hints_is_still_unanswered() {
         }
         project.open_run("m1", "hello").await;
 
-        assert_eq!(project.texts().await, before);
-        assert_eq!(live_texts(), before);
+        assert_eq!(project.texts().await, before, "{again:?}");
+        assert_eq!(live_texts(), before, "{again:?}");
     }
 }
 

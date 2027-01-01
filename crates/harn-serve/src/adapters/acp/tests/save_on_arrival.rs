@@ -13,7 +13,10 @@ pipeline default(harness: Harness) {
   if prompt == "refuse" {
     harness.agent.register_session_hook("user_prompt_submit", { _ -> {block: true, reason: "refused"} })
   }
-  agent_loop(harness, prompt, nil, {provider: "mock", model: "served-proof"})
+  const options = {provider: "mock", model: "served-proof"}
+  const content = harness.runtime.prompt_content()
+  const attached = if len(content) > 1 { {initial_user_content: content} } else { {} }
+  agent_loop(harness, prompt, nil, options + attached)
 }
 "#;
 
