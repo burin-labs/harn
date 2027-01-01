@@ -82,6 +82,25 @@ pub(super) fn save_on_arrival(
     }
 }
 
+/// The saved message a `session/prompt` with an empty `prompt` asks to continue.
+pub(super) fn continued_message_id(params: &serde_json::Value) -> Option<String> {
+    let empty = params["prompt"].as_array().is_some_and(Vec::is_empty);
+    let message_id = params["messageId"].as_str().map(str::trim);
+    message_id
+        .filter(|id| empty && !id.is_empty())
+        .map(str::to_string)
+}
+
+/// Give a continued prompt the content it was saved with.
+pub(super) fn take_content(prompt: &mut schema::NormalizedAcpPrompt, content: serde_json::Value) {
+    prompt.content = match content {
+        serde_json::Value::Array(blocks) => blocks,
+        text => vec![serde_json::json!({"type": "text", "text": text})],
+    };
+    prompt.text = schema::prompt_text_from_content(&prompt.content);
+    prompt.messages = schema::prompt_messages_for_content(&prompt.content, &prompt.correlation);
+}
+
 /// The message id and content to save, or `None` for an empty prompt. Plain text
 /// is saved as text, the way an agent loop adds it.
 fn prompt_to_save(

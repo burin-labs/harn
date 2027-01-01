@@ -63,45 +63,20 @@ pub async fn save_prompt_on_arrival(
     if crate::agent_sessions::held_prompt_says(session_id, message_id, content).is_some() {
         return Ok(PromptSave::AlreadySaved);
     }
-    let Some(facts) = crate::agent_sessions::prompt_save_facts(session_id) else {
-        return Ok(PromptSave::Left("the session is busy or not open"));
+    let target = match open_target(session_id).await? {
+        Ok(target) => target,
+        Err(reason) => return Ok(PromptSave::Left(reason)),
     };
-    let state_dir = match facts.known_store.clone() {
-        Some(dir) => dir,
-        None => session_store::canonical_store_state_dir(None)?,
-    };
-    // Held from the existence check to the append, so a deletion cannot fall
-    // between them and be undone.
-    let _lease = SessionWriteLease::try_acquire(state_dir.as_path(), session_id)
-        .map_err(|error| session_store::session_lease_error("save prompt", error))?;
-    let existing = session_store::describe_closed_checkpoint(&state_dir, session_id).await?;
-    match &existing {
-        Some(meta) => {
-            if matches!(
-                meta.status,
-                SessionStatus::SoftDeleted | SessionStatus::HardDeleted
-            ) {
-                return Ok(PromptSave::Left("the session was deleted"));
-            }
-            crate::agent_sessions::validate_continuation_checkpoint(session_id, meta)
-                .map_err(VmError::Runtime)?;
-        }
-        None if facts.known_store.is_some() || facts.messages > 0 => {
-            return Ok(PromptSave::Left("the session was deleted"));
-        }
-        None => {}
-    }
-    let store = session_store::open_canonical_agent_session(
-        &state_dir,
-        session_id,
-        facts.parent_id,
-        SessionType::User,
-    )
-    .await?;
-    if let Some(meta) = &existing {
+    let store = target.open(session_id).await?;
+    let SaveTarget {
+        state_dir,
+        existing,
+        ..
+    } = &target;
+    if let Some(meta) = existing {
         match find_waiting(&store, session_id, message_id, meta).await? {
             Waiting::Unanswered(saved) => {
-                hold_again(session_id, message_id, saved, state_dir)?;
+                hold_again(session_id, message_id, saved, state_dir.clone())?;
                 return Ok(PromptSave::AlreadySaved);
             }
             Waiting::Answered => {
@@ -152,7 +127,7 @@ pub async fn save_prompt_on_arrival(
             event_id,
             message,
             run: Some((config.run_id, config.turn_id)),
-            state_dir,
+            state_dir: state_dir.clone(),
             has_history: false,
             followers: 0,
         },
@@ -160,6 +135,94 @@ pub async fn save_prompt_on_arrival(
     )
     .map_err(VmError::Runtime)?;
     Ok(PromptSave::Saved)
+}
+
+/// The store of a session no run is writing. The lease is held from the
+/// existence check to the append, so a deletion cannot fall between them and be
+/// undone.
+struct SaveTarget {
+    state_dir: CanonicalStoreDir,
+    existing: Option<SessionMeta>,
+    parent_id: Option<String>,
+    _lease: SessionWriteLease,
+}
+
+impl SaveTarget {
+    /// Open the store, which adds the session when it isn't there yet.
+    async fn open(&self, session_id: &str) -> Result<CanonicalStore, VmError> {
+        session_store::open_canonical_agent_session(
+            &self.state_dir,
+            session_id,
+            self.parent_id.clone(),
+            SessionType::User,
+        )
+        .await
+    }
+}
+
+/// The store to save a session's prompt in, or why the turn has to do it.
+async fn open_target(session_id: &str) -> Result<Result<SaveTarget, &'static str>, VmError> {
+    let Some(facts) = crate::agent_sessions::prompt_save_facts(session_id) else {
+        return Ok(Err("the session is busy or not open"));
+    };
+    let state_dir = match facts.known_store.clone() {
+        Some(dir) => dir,
+        None => session_store::canonical_store_state_dir(None)?,
+    };
+    let lease = SessionWriteLease::try_acquire(state_dir.as_path(), session_id)
+        .map_err(|error| session_store::session_lease_error("save prompt", error))?;
+    let existing = session_store::describe_closed_checkpoint(&state_dir, session_id).await?;
+    match &existing {
+        Some(meta) => {
+            if matches!(
+                meta.status,
+                SessionStatus::SoftDeleted | SessionStatus::HardDeleted
+            ) {
+                return Ok(Err("the session was deleted"));
+            }
+            crate::agent_sessions::validate_continuation_checkpoint(session_id, meta)
+                .map_err(VmError::Runtime)?;
+        }
+        None if facts.known_store.is_some() || facts.messages > 0 => {
+            return Ok(Err("the session was deleted"));
+        }
+        None => {}
+    }
+    Ok(Ok(SaveTarget {
+        state_dir,
+        existing,
+        parent_id: facts.parent_id,
+        _lease: lease,
+    }))
+}
+
+/// The content of the unanswered prompt `message_id`, as it was saved. The turn
+/// that opens next continues it. It is an error when nothing unanswered has
+/// that id, so a retry never starts a turn without its message.
+pub async fn continue_saved_prompt(
+    session_id: &str,
+    message_id: &str,
+) -> Result<serde_json::Value, VmError> {
+    use crate::agent_sessions::{held_prompt_content, settle_saved_prompt};
+    if held_prompt_content(session_id, message_id).is_none() {
+        settle_saved_prompt(session_id).map_err(VmError::Runtime)?;
+        let target = open_target(session_id)
+            .await?
+            .map_err(|reason| VmError::Runtime(reason.into()))?;
+        if let Some(meta) = &target.existing {
+            let store = target.open(session_id).await?;
+            if let Waiting::Unanswered(saved) =
+                find_waiting(&store, session_id, message_id, meta).await?
+            {
+                hold_again(session_id, message_id, saved, target.state_dir.clone())?;
+            }
+        }
+    }
+    held_prompt_content(session_id, message_id).ok_or_else(|| {
+        VmError::Runtime(format!(
+            "no unanswered message `{message_id}` is saved in this session"
+        ))
+    })
 }
 
 /// Save a prompt and start nothing. The turn that later opens with `message_id`

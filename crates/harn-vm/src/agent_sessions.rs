@@ -77,8 +77,9 @@ pub(crate) use journal::{
     record_persisted_journal_events, record_persisted_workspace_directories, with_live_journal,
 };
 pub(crate) use saved_prompt::{
-    adopt_saved_prompt, held_prompt_says, hold_saved_prompt, inject_opening_message,
-    prompt_save_facts, prompt_says, shows_waiting_prompt, waiting_prompt, withdraw_saved_prompt,
+    adopt_saved_prompt, held_prompt_content, held_prompt_says, hold_saved_prompt,
+    inject_opening_message, prompt_save_facts, prompt_says, shows_waiting_prompt, waiting_prompt,
+    withdraw_saved_prompt,
 };
 pub use saved_prompt::{saved_prompt_index, settle_saved_prompt};
 pub use subscribers::{append_subscriber, subscriber_count, subscribers_for, SessionSubscriber};

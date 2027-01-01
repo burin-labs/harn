@@ -90,6 +90,12 @@ pub(crate) fn held_prompt_says(
     Some(prompt_says(held.message, content))
 }
 
+/// The stored content of the prompt held under `message_id`.
+pub(crate) fn held_prompt_content(id: &str, message_id: &str) -> Option<serde_json::Value> {
+    let held = held_prompt(id).filter(|held| held.message_id == message_id)?;
+    Some(held.message["content"].clone())
+}
+
 /// Whether a stored prompt says `content`, as sent or as the store masks it.
 pub(crate) fn prompt_says(stored: serde_json::Value, content: &serde_json::Value) -> bool {
     let stored = plain_text(stored);

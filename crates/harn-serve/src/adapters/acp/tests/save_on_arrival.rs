@@ -27,7 +27,7 @@ struct Served {
 
 impl Served {
     async fn start() -> Self {
-        Self::start_in(tempfile::tempdir().expect("project")).await
+        Self::start_in(tempfile::tempdir().expect("project"), false).await
     }
 
     /// End this server and everything it holds in memory, and open the same
@@ -37,7 +37,7 @@ impl Served {
             dir, session_id, ..
         } = self;
         harn_vm::agent_sessions::reset_session_store();
-        let mut next = Self::start_in(dir).await;
+        let mut next = Self::start_in(dir, false).await;
         let params = serde_json::json!({
             "sessionId": session_id, "cwd": next.dir.path(),
             "environmentPolicy": {"kind": "isolated", "grants": []},
@@ -48,12 +48,15 @@ impl Served {
         next
     }
 
-    async fn start_in(dir: tempfile::TempDir) -> Self {
+    async fn start_in(dir: tempfile::TempDir, checkpoints: bool) -> Self {
         let pipeline = dir.path().join("prompt.harn");
         std::fs::write(&pipeline, PIPELINE).expect("write pipeline");
-        let (request_tx, response_rx, _server, session_id) = start_acp_channel_session_with_config(
+        let (request_tx, response_rx, _server, session_id) = start_acp_channel_session_with_params(
             AcpServerConfig::for_pipeline(pipeline.to_string_lossy().to_string()),
-            serde_json::json!(dir.path()),
+            serde_json::json!({
+                "cwd": dir.path(), "workspaceCheckpoint": checkpoints,
+                "environmentPolicy": {"kind": "isolated", "grants": []},
+            }),
         )
         .await;
         Self {
@@ -113,25 +116,26 @@ impl Served {
         events.iter().filter(is_reply).count()
     }
 
-    /// The text of every stored prompt, oldest first. Messages the harness adds
-    /// itself carry no message id.
+    /// The text of every stored prompt, oldest first.
     async fn stored(&self) -> Vec<String> {
+        let contents = self.stored_contents().await;
+        let text = |content: &serde_json::Value| content.as_str().unwrap_or_default().to_string();
+        contents.iter().map(text).collect()
+    }
+
+    /// The content of every stored prompt. Messages the harness adds itself
+    /// carry no message id.
+    async fn stored_contents(&self) -> Vec<serde_json::Value> {
         let store = harn_vm::open_canonical_store(self.dir.path()).expect("store");
         let Ok(events) = store.read_all(&self.session_id).await else {
             return Vec::new();
         };
         events
             .iter()
-            .filter(|event| {
-                event.kind == SessionEventKind::Message
-                    && event.payload["raw_message"]["messageId"].is_string()
-            })
-            .map(|event| {
-                event.payload["raw_message"]["content"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string()
-            })
+            .filter(|event| event.kind == SessionEventKind::Message)
+            .map(|event| &event.payload["raw_message"])
+            .filter(|message| message["messageId"].is_string())
+            .map(|message| message["content"].clone())
             .collect()
     }
 }
@@ -331,6 +335,63 @@ async fn a_recording_replays_a_saved_prompt_that_never_got_its_turn() {
             replay.send(input.method(), params).await;
         }
         assert_eq!(replay.stored().await, recorded);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_empty_prompt_continues_the_saved_message_with_its_attachment() {
+    let _reset = isolate();
+    harn_clock::test_support::with_local_tasks(async {
+        let mut served = Served::start().await;
+        let blocks = serde_json::json!([
+            {"type": "text", "text": "what is this?"},
+            {"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo="},
+        ]);
+        let params = serde_json::json!({
+            "sessionId": served.session_id, "messageId": "m1", "prompt": blocks,
+        });
+        let saved = served.send("session/save_prompt", params).await;
+        assert_eq!(saved["result"]["saved"], true, "{saved}");
+        let before = served.stored_contents().await;
+        assert_eq!(before[0][1]["type"], "image", "{before:?}");
+
+        let mut served = served.restart().await;
+        let retry = serde_json::json!({
+            "sessionId": served.session_id, "messageId": "m1", "prompt": [],
+        });
+        let answered = served.send("session/prompt", retry.clone()).await;
+        assert_eq!(answered["result"]["stopReason"], "end_turn", "{answered}");
+        assert_eq!(served.stored_contents().await, before);
+        assert_eq!(served.replies().await, 1);
+
+        // It has its reply now, so there is nothing left to continue.
+        let refused = served.send("session/prompt", retry).await;
+        let message = refused["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains("no unanswered message"), "{refused}");
+        assert_eq!(served.replies().await, 1);
+    })
+    .await;
+}
+
+/// File checkpoints refuse a message id they have seen. A retry carries one.
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_turn_is_tried_again_under_its_message_id() {
+    let _reset = isolate();
+    harn_clock::test_support::with_local_tasks(async {
+        let dir = tempfile::tempdir().expect("project");
+        let mut served = Served::start_in(dir, cfg!(feature = "hostlib")).await;
+        let params = serde_json::json!({"messageId": "m1", "saveOnArrival": true});
+        let failed = served.prompt("fail early", params).await;
+        assert!(failed["error"].is_object(), "{failed}");
+
+        let retry = serde_json::json!({
+            "sessionId": served.session_id, "messageId": "m1", "prompt": [],
+        });
+        let again = served.send("session/prompt", retry).await;
+        let message = again["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains("preparation failed"), "{again}");
+        assert_eq!(served.stored().await, ["fail early"]);
     })
     .await;
 }

@@ -162,14 +162,14 @@ impl AcpServer {
             }
         };
 
-        let prompt = match normalize_acp_prompt(params) {
+        let mut prompt = match normalize_acp_prompt(params) {
             Ok(prompt) => prompt,
             Err(message) => {
                 self.send_prompt_protocol_error(id, &message);
                 return;
             }
         };
-        let prompt_text = prompt.text.clone();
+        let continued_id = save_prompt::continued_message_id(params);
         let save_on_arrival = match save_prompt::save_on_arrival(params, &prompt) {
             Ok(save) => save,
             Err(message) => {
@@ -182,6 +182,8 @@ impl AcpServer {
                 if session.workspace_checkpoint {
                     match session.checkpoint_tracking.contains(boundary_id) {
                         Ok(false) => {}
+                        // The boundary before the message's first turn stays.
+                        Ok(true) if continued_id.is_some() => {}
                         Ok(true) => {
                             self.send_prompt_protocol_error(
                                 id,
@@ -275,6 +277,19 @@ impl AcpServer {
                     return;
                 }
             };
+        if let Some(message_id) = &continued_id {
+            let saved = store_scope
+                .run(harn_vm::continue_saved_prompt(&session_id, message_id))
+                .await;
+            match saved {
+                Ok(content) => save_prompt::take_content(&mut prompt, content),
+                Err(error) => {
+                    self.send_prompt_error(id, &error.to_string());
+                    return;
+                }
+            }
+        }
+        let prompt_text = prompt.text.clone();
         if let Some((message_id, content)) = save_on_arrival {
             let saved = store_scope
                 .run(harn_vm::save_prompt_on_arrival(
@@ -419,7 +434,6 @@ impl AcpServer {
             None => (prompt_text.clone(), None),
         };
         let prompt_text = effective_prompt;
-        let mut prompt = prompt;
         if prompt_text != prompt.text {
             retarget_prompt_text(&mut prompt, prompt_text.clone());
         }
@@ -520,6 +534,7 @@ impl AcpServer {
                     .checkpoint_tracking;
                 match tracking.reserve(boundary_id) {
                     Ok(true) => checkpoint_reserved = true,
+                    Ok(false) if continued_id.is_some() => {}
                     Ok(false) => tracking.fail(
                         boundary_id,
                         "messageId was already used by this checkpoint lineage".to_string(),

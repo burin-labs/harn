@@ -691,6 +691,7 @@ The ACP server supports these JSON-RPC methods:
 | `session/fork` | Fork an existing session into an independent branch |
 | `session/list` | List active sessions known to the ACP adapter |
 | `session/prompt` | Send a prompt to the agent for execution; with `delivery`, steer or queue it into a busy session |
+| `session/save_prompt` | Save a prompt to the history without starting its turn |
 | `$/cancel_request` | Cancel the matching admitted prompt request or withdraw an uninserted delivery prompt |
 | `session/remind` | Queue a typed system reminder for the active agent loop |
 | `session/pending_prompts` | List pending delivery prompts and reminders |
@@ -788,6 +789,10 @@ A client that still has work to do before the turn can save the prompt first.
 `session/prompt` that follows with the same `messageId` continues it, also after
 Harn restarted in between. If that turn never comes, the prompt stays in the
 history without a reply.
+
+To answer a saved prompt later, send `session/prompt` with its `messageId` and an
+empty `prompt`. Harn continues the message with the content it was saved with,
+attachments included. It is an error when no unanswered message has that id.
 
 The response has `saved: true` and the prompt's `messageIndex`, the number of
 messages before it. `session/truncate` with that number as `keepFirst` takes the
