@@ -151,7 +151,8 @@ guard_repository_root_of() {
       return 0
     fi
     [[ "$directory" == "/" ]] && return 1
-    directory="$(dirname "$directory")"
+    directory="${directory%/*}"
+    directory="${directory:-/}"
     ((depth += 1))
   done
   return 1
@@ -198,7 +199,12 @@ guard_absolute_paths_in() {
     done
   done < <(sed 's/\\\\ / /g' "$1" | tr -c '[:alnum:]/._@+~ -' '\n')
 }
-if [[ "$harn_mode" == "standalone" || "$harn_runner" != "${HARN_BIN:-}" ]]; then
+# Only git's own children read a repository, so a payload without the word needs no
+# grant. A command that hides the word is refused when git cannot read, never allowed.
+guard_names_git=0
+LC_ALL=C grep -q git "$payload_file" && guard_names_git=1
+if [[ "$guard_names_git" == 1 ]] \
+  && [[ "$harn_mode" == "standalone" || "$harn_runner" != "${HARN_BIN:-}" ]]; then
   guard_read_roots="$(guard_repository_root_of "$PWD" || pwd -P)"
   while IFS= read -r guard_token; do
     guard_candidate="$(guard_repository_root_of "$guard_token" || true)"
@@ -229,6 +235,17 @@ if [[ -f "$guard_repo_root/Makefile" ]]; then
 fi
 export HARN_EXT_SHELL_GUARD_MAKE_TARGETS="$guard_make_targets"
 export HARN_EXT_SHELL_GUARD_MAKE_TARGETS_CHECKED=1
+
+# The commands built into the `git` of the hook's own PATH. Asked here because the
+# first process the interpreter starts under its sandbox costs far more than git
+# does. Always set, so an inherited value never reaches the policy; when empty, the
+# policy applies its own rule for a trusted git. Like that rule, this runs no git
+# while PATH has an empty or relative entry, which could name the command's own.
+guard_git_builtins=""
+if [[ "$guard_names_git" == 1 && ":$PATH:" != *::* && ! ":$PATH" =~ :[^/] ]]; then
+  guard_git_builtins="$(git --list-cmds=builtins 2>/dev/null)" || guard_git_builtins=""
+fi
+export HARN_EXT_SHELL_GUARD_GIT_BUILTINS="$guard_git_builtins"
 
 # A PreToolUse hook holds the agent's shell call open for as long as it runs, so
 # the harness timeout is the wrong backstop: by the time it fires the agent has

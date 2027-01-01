@@ -158,6 +158,20 @@ for cwd_caller in "$cwd_repo" "$cwd_repo/scripts/tests"; do
     exit 1
   fi
 done
+# The adapter measures which commands git builds in. A value inherited from the
+# environment must not turn an alias into one of them.
+inherited_builtins="$(
+  cd "$cwd_repo" && printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git save"}}' \
+    | HARN_EXT_SHELL_GUARD_GIT_BUILTINS=save GIT_CONFIG_COUNT=1 \
+      GIT_CONFIG_KEY_0=alias.save GIT_CONFIG_VALUE_0='stash push' cwd_guard
+)"
+if [[ "$inherited_builtins" != *'"permissionDecision":"deny"'* ]] \
+  || [[ "$inherited_builtins" == *'timed out'* ]]; then
+  echo "adapter trusted an inherited list of git commands" >&2
+  printf '%s\n' "$inherited_builtins" >&2
+  exit 1
+fi
+
 # A lookup git cannot complete is a guard fault, never a stash refusal.
 cwd_fault="$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git -C /nonexistent-guard-target s"}}' | cwd_guard)"
 if [[ "$cwd_fault" != *'"permissionDecision":"deny"'* ]] \
