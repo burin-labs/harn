@@ -817,41 +817,50 @@ async fn sweep_retention_removes_dormant_resumable_and_closed_history() {
 
 #[tokio::test]
 async fn sweep_retention_keeps_a_used_session_with_its_relatives() {
-    run_retention_with_hooks(StoreHooks::default(), |store| async move {
-        let create = |id: &str, parent: Option<&str>| {
-            store.create(CreateSession {
+    let dir = TempDir::new().expect("tempdir");
+    let store = fresh_sqlite_for_maintenance(StoreHooks::default(), &dir);
+    for (id, parent) in [
+        ("used", None),
+        ("part", Some("used")),
+        ("unused", None),
+        ("unused-part", Some("unused")),
+    ] {
+        store
+            .create(CreateSession {
                 id: Some(id.to_string()),
                 parent_session_id: parent.map(str::to_string),
                 ..CreateSession::default()
             })
-        };
-        create("used", None).await.expect("create");
-        create("part", Some("used")).await.expect("create");
-        create("unused", None).await.expect("create");
-        let last = create("unused-part", Some("unused")).await.expect("create");
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        let message = AppendEvent::new(SessionEventKind::Message, json!({"text": "hi"}));
-        store.append("used", message).await.expect("append");
-
-        let policy = RetentionPolicy {
-            max_age_seconds: Some(60),
-            ..RetentionPolicy::default()
-        };
-        store
-            .sweep_retention(&policy, last.updated_at_ms + 60_000)
             .await
-            .expect("sweep");
+            .expect("create");
+    }
+    // All of them are old. One was used just now.
+    let aged = rusqlite::Connection::open(dir.path().join("sessions.sqlite"))
+        .expect("open raw sqlite")
+        .execute(
+            "UPDATE sessions SET created_at_ms = 0, updated_at_ms = 0",
+            [],
+        )
+        .expect("age the sessions");
+    assert_eq!(aged, 4);
+    let message = AppendEvent::new(SessionEventKind::Message, json!({"text": "hi"}));
+    store.append("used", message).await.expect("append");
+    let now_ms = store.describe("used").await.expect("used").updated_at_ms;
 
-        for (id, status) in [
-            ("used", SessionStatus::Open),
-            ("part", SessionStatus::Open),
-            ("unused", SessionStatus::SoftDeleted),
-            ("unused-part", SessionStatus::SoftDeleted),
-        ] {
-            assert_eq!(store.describe(id).await.expect(id).status, status, "{id}");
-        }
-    })
-    .await;
+    let policy = RetentionPolicy {
+        max_age_seconds: Some(60),
+        ..RetentionPolicy::default()
+    };
+    store.sweep_retention(&policy, now_ms).await.expect("sweep");
+
+    for (id, status) in [
+        ("used", SessionStatus::Open),
+        ("part", SessionStatus::Open),
+        ("unused", SessionStatus::SoftDeleted),
+        ("unused-part", SessionStatus::SoftDeleted),
+    ] {
+        assert_eq!(store.describe(id).await.expect(id).status, status, "{id}");
+    }
 }
 
 #[tokio::test]
