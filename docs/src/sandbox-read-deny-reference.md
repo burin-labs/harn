@@ -36,6 +36,41 @@ Two properties distinguish it from every other field:
   and roots to their common set. Narrowing a *denial* would widen authority, so
   a nested policy may add a denial and can never drop one.
 
+## `read_deny_patterns`
+
+Each entry is `{root, pattern}`. The pattern has the meaning of a `path` rule:
+`*` and `?` also match `/`, `**` as a whole segment matches any depth, `{a,b}`
+matches either name, and `\` escapes. A matching file is denied as above, also
+when it is created later.
+
+- **Where it applies.** A pattern that starts with `/` applies to that path. Any
+  other pattern applies below `root` and in every place the command may write. It
+  doesn't apply elsewhere: `*.pem` leaves the system's certificates readable.
+- **Folders.** `**/.env` and `*.pem` leave folders free to move and delete. A
+  pattern that names a folder, such as `Sources/**/Secret.swift`, keeps that
+  folder, and every folder it matches up to the file, from being moved or
+  deleted. Harn's own file functions refuse to delete or move any folder that
+  holds a denied file, or one too large to search in two seconds.
+- **Spelling.** On macOS, upper and lower case count as the same, and so do both
+  forms of an accented letter. `?` matches one byte of the decomposed name.
+- **Limits.** Character sets (`[a-c]`) and a slash inside `{…}` are not supported.
+  A command with such a pattern is refused. Call
+  `process_sandbox::denied_pattern_limit` first to learn the reason.
+
+Linux doesn't hold patterns yet: `os_hardened` refuses to run, other profiles warn,
+and `denied_pattern_limit` says so for every pattern.
+
+## `closed_folders`
+
+Each entry is `{path, except, commands_only}`. The folder is denied as above, except for the
+entries in `except`, which the other grants decide about. They can be read but
+not changed, unless one is or holds a workspace root. Linux treats these like
+patterns.
+
+`commands_only` is false by default. Set it for a folder where the host keeps its
+own records: commands, and everything they start, find it closed, while Harn's own
+file functions can still use it.
+
 ## Default data file
 
 The defaults are the `[credential]` class of the path registry,

@@ -24,6 +24,8 @@ pub(super) fn filesystem_profile(
     handled_access_fs: FsAccess,
     process_scope: ProcessFilesystemScope,
 ) -> Result<FilesystemProfile, VmError> {
+    super::super::denials::refuse_limited_patterns(policy)?;
+    report_unheld_patterns(policy)?;
     let mut profile = FilesystemProfile {
         rules: Vec::new(),
         symlinks: std::collections::BTreeMap::new(),
@@ -184,6 +186,35 @@ pub(super) fn keep_writable_grant(profile: &mut FilesystemProfile, grant: &Path)
         }
     }
     true
+}
+
+/// Neither Linux backend holds a denied pattern or a closed folder.
+fn report_unheld_patterns(policy: &CapabilityPolicy) -> Result<(), VmError> {
+    let process = &policy.process_sandbox;
+    let names: Vec<_> = (process
+        .read_deny_patterns
+        .iter()
+        .map(|denied| &denied.pattern))
+    .chain(process.closed_folders.iter().map(|folder| &folder.path))
+    .map(|name| format!("'{name}'"))
+    .collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let fact = format!(
+        "denied patterns and closed folders are not enforced here: {}",
+        names.join(", ")
+    );
+    if policy.sandbox_profile == SandboxProfile::OsHardened {
+        return Err(sandbox_rejection(format!(
+            "{fact}; the requested sandbox profile requires every denial to hold"
+        )));
+    }
+    warn_once(
+        &format!("sandbox_unheld_patterns:{}", names.join(",")),
+        &fact,
+    );
+    Ok(())
 }
 
 /// An unheld denial refuses an `os_hardened` spawn, as every other requirement

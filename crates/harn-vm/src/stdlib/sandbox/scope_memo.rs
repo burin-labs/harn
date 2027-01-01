@@ -30,7 +30,7 @@ pub(super) const MEMO_TTL: Duration = Duration::from_millis(500);
 pub(super) struct ScopeRoots {
     pub(super) workspace: Vec<PathBuf>,
     pub(super) read_only: Vec<PathBuf>,
-    pub(super) read_deny: Vec<PathBuf>,
+    pub(super) denials: super::denials::Denials,
 }
 
 /// Every input the derivation reads besides the filesystem itself.
@@ -38,7 +38,7 @@ pub(super) struct ScopeRoots {
 struct MemoKey {
     workspace_roots: Vec<String>,
     read_only_roots: Vec<String>,
-    read_deny_roots: Vec<String>,
+    process: crate::orchestration::ProcessSandboxPolicy,
     anchor_roots: Option<Vec<PathBuf>>,
     session_mounts: Vec<crate::workspace_anchor::MountedRoot>,
     project_root: Option<PathBuf>,
@@ -51,7 +51,7 @@ impl MemoKey {
         Self {
             workspace_roots: policy.workspace_roots.clone(),
             read_only_roots: policy.read_only_roots.clone(),
-            read_deny_roots: policy.process_sandbox.read_deny_roots.clone(),
+            process: (*policy.process_sandbox).clone(),
             anchor_roots: super::current_session_anchor_workspace_roots(),
             session_mounts: crate::agent_sessions::current_session_mounts(),
             project_root: super::project_root_workspace_root(),
@@ -77,10 +77,11 @@ fn now_ms() -> i128 {
 fn derive(policy: &CapabilityPolicy) -> Rc<ScopeRoots> {
     #[cfg(test)]
     DERIVATIONS.with(|count| count.set(count.get() + 1));
+    let workspace = super::normalized_workspace_roots(policy);
     Rc::new(ScopeRoots {
-        workspace: super::normalized_workspace_roots(policy),
         read_only: super::normalized_read_only_roots(policy),
-        read_deny: super::process_sandbox_read_deny_roots(policy),
+        denials: super::denials::Denials::for_files(policy, &workspace),
+        workspace,
     })
 }
 

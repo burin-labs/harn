@@ -95,7 +95,13 @@ pub(super) fn nesting(policy: &CapabilityPolicy) -> Nesting {
     }
     // Every credential path is a read-deny root, so probing the denials covers
     // the credential stores the policy must not read.
-    for dir in super::super::process_sandbox_read_deny_roots(policy) {
+    // Nothing can ask the outer profile about every name a pattern matches.
+    if let Some(denied) = policy.process_sandbox.read_deny_patterns.first() {
+        return Nesting::Unenforceable(Narrowing::Read(
+            Path::new(&denied.root).join(&denied.pattern),
+        ));
+    }
+    for dir in denied_folders(policy) {
         if !outer_denies("file-read-data", Some(&dir)) {
             return Nesting::Unenforceable(Narrowing::Read(dir));
         }
@@ -107,7 +113,7 @@ pub(super) fn nesting(policy: &CapabilityPolicy) -> Nesting {
     // whatever the profile says (measured on macOS 27), so an absent denied
     // path cannot be proven safe from a later create-and-rename. Refuse it
     // rather than inherit a profile whose answer for it is unknown.
-    for denied in super::super::process_sandbox_read_deny_roots(policy) {
+    for denied in denied_folders(policy) {
         if !covered(&denied, &writable) {
             continue;
         }
@@ -122,6 +128,13 @@ pub(super) fn nesting(policy: &CapabilityPolicy) -> Nesting {
         }
     }
     Nesting::Inherit
+}
+
+fn denied_folders(policy: &CapabilityPolicy) -> Vec<PathBuf> {
+    let mut denied = super::super::process_sandbox_read_deny_roots(policy);
+    let closed = policy.process_sandbox.closed_folders.iter();
+    denied.extend(closed.map(|folder| super::super::normalize_for_policy(Path::new(&folder.path))));
+    denied
 }
 
 fn observed_existing_path(path: &Path) -> bool {
