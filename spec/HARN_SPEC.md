@@ -3947,7 +3947,8 @@ It evaluates the body and wraps the result in a `Result`:
 ```harn
 const result = try { json_parse(raw_input) }
 // result is Result.Ok(parsed_data) or
-// Result.Err({error: "structured_parse_error", format: "json", kind, message, line, column})
+// Result.Err({error: "structured_parse_error", format: "json",
+//   kind, message, line, column})
 
 const checked = try { schema_check(data, schema) }
 // checked is schema_check's Result directly, not
