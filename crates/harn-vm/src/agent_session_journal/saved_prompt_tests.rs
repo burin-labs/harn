@@ -453,3 +453,23 @@ async fn a_prompt_followed_only_by_the_runs_own_hints_is_still_unanswered() {
         assert_eq!(live_texts(), ["hello", "a hint"]);
     }
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn truncating_to_the_index_of_a_saved_prompt_takes_it_back() {
+    let project = Project::new();
+    project.open_run("m1", "hello").await;
+    inject(json!({"role": "assistant", "content": "the reply"}));
+    flush(SESSION).await.unwrap();
+    crate::agent_sessions::clear_journal(SESSION);
+    project.save_only("m2", "taken back").await.unwrap();
+    assert_eq!(project.texts().await, ["hello", "the reply", "taken back"]);
+
+    let index = crate::agent_sessions::saved_prompt_index(SESSION).expect("held prompt");
+    project.truncate(index).await;
+    assert_eq!(project.texts().await, ["hello", "the reply"]);
+
+    project.open_run("m3", "the changed version").await;
+    let expected = ["hello", "the reply", "the changed version"];
+    assert_eq!(project.texts().await, expected);
+    assert_eq!(live_texts(), expected);
+}

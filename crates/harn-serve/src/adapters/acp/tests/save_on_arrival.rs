@@ -239,6 +239,7 @@ async fn a_prompt_saved_alone_waits_for_its_turn() {
             .request("session/save_prompt", "answer me", params.clone())
             .await;
         assert_eq!(saved["result"]["saved"], true, "{saved}");
+        assert_eq!(saved["result"]["messageIndex"], 0, "{saved}");
         assert_eq!(served.stored().await, ["answer me"]);
         assert_eq!(served.replies().await, 0, "saving starts nothing");
 

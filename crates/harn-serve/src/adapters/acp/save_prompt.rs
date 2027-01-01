@@ -52,6 +52,8 @@ impl AcpServer {
         match saved {
             Ok(harn_vm::PromptSave::Saved | harn_vm::PromptSave::AlreadySaved) => {
                 result["saved"] = true.into();
+                result["messageIndex"] =
+                    harn_vm::agent_sessions::saved_prompt_index(&session_id).into();
             }
             Ok(harn_vm::PromptSave::Left(reason)) => {
                 result["saved"] = false.into();

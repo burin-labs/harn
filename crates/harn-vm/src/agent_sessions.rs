@@ -76,11 +76,11 @@ pub(crate) use journal::{
     journal_sessions_for_task, pending_journal_events, pending_workspace_directories,
     record_persisted_journal_events, record_persisted_workspace_directories, with_live_journal,
 };
-pub use saved_prompt::settle_saved_prompt;
 pub(crate) use saved_prompt::{
     adopt_saved_prompt, held_prompt_says, hold_saved_prompt, inject_opening_message,
     prompt_save_facts, prompt_says, shows_waiting_prompt, waiting_prompt, withdraw_saved_prompt,
 };
+pub use saved_prompt::{saved_prompt_index, settle_saved_prompt};
 pub use subscribers::{append_subscriber, subscriber_count, subscribers_for, SessionSubscriber};
 const LIVE_CLIENT_EVENT_KIND: &str = "live_session_client";
 const LIVE_CLIENT_PERMISSION_EVENT_KIND: &str = "live_session_permission_route";

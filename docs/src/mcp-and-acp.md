@@ -786,12 +786,18 @@ A client that still has work to do before the turn can save the prompt first.
 `session/save_prompt` takes `sessionId`, `messageId` and `prompt`, like
 `session/prompt`, writes the prompt to the history and starts nothing. The
 `session/prompt` that follows with the same `messageId` continues it, also after
-Harn restarted in between. If that turn never comes, the prompt stays in the history without a reply.
+Harn restarted in between. If that turn never comes, the prompt stays in the
+history without a reply.
 
-The response has `saved: true`, or `saved: false` with a `reason` for the cases
-above; the turn then saves the prompt. Saving the same prompt again changes
-nothing. The same `messageId` with other content is an error. The request never
-adds to a turn: behind a running one it waits for that turn to end.
+The response has `saved: true` and the prompt's `messageIndex`, the number of
+messages before it. `session/truncate` with that number as `keepFirst` takes the
+prompt back before its turn: it leaves the history, and its text stays in the
+store's event log.
+
+For the cases above, the response has `saved: false` with a `reason`, and the
+turn saves the prompt. Saving the same prompt again changes nothing. The same
+`messageId` with other content is an error. The request never adds to a turn:
+behind a running one it waits for that turn to end.
 
 ### Closing and resuming sessions
 

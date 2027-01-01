@@ -133,6 +133,18 @@ pub(crate) fn waiting_prompt(
     None
 }
 
+/// How many messages stand before the held prompt. Truncating the session to
+/// that many takes the prompt back.
+pub fn saved_prompt_index(id: &str) -> Option<usize> {
+    SESSIONS.with(|sessions| {
+        let sessions = sessions.borrow();
+        let state = sessions.get(id)?;
+        let followers = state.saved_prompt.as_ref()?.followers;
+        let messages = list_of(state, "messages").map_or(0, |messages| messages.len());
+        Some(messages.saturating_sub(followers))
+    })
+}
+
 pub(super) fn held_prompt(id: &str) -> Option<SavedPrompt> {
     SESSIONS.with(|sessions| sessions.borrow().get(id)?.saved_prompt.clone())
 }
