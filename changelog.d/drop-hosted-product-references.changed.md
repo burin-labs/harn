@@ -1,2 +1,0 @@
-- The bundled agent skills and the docs no longer point at a separate hosted product.
-- The security policy describes best-effort response from one maintainer.
