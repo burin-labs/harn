@@ -26,7 +26,7 @@ fn preflight_reports_malformed_endpoints_before_inference_admission() {
         let policy_only = preview_inference_admission(&route);
         assert_eq!(
             policy_only.governing_rule.as_deref(),
-            Some("inference_boundary.training_unknown")
+            Some("inference_boundary.endpoint_unrecognized")
         );
         let error = crate::llm::api::preflight_inference_admission(&route).unwrap_err();
         assert_eq!(error, expected);
@@ -58,7 +58,7 @@ fn preflight_preserves_valid_route_admission_and_missing_facts() {
         assert_eq!(unknown.status, InferenceAdmissionStatus::Unknown);
         assert_eq!(
             unknown.governing_rule.as_deref(),
-            Some("inference_boundary.training_unknown")
+            Some("inference_boundary.endpoint_unrecognized")
         );
         assert_eq!(unknown.training_default, None);
     }
@@ -125,7 +125,7 @@ fn preflight_uses_the_canonical_endpoint_override_precedence() {
     assert_eq!(runtime.status, InferenceAdmissionStatus::Unknown);
     assert_eq!(
         runtime.governing_rule.as_deref(),
-        Some("inference_boundary.training_unknown")
+        Some("inference_boundary.endpoint_unrecognized")
     );
 }
 
@@ -287,7 +287,7 @@ fn regional_training_fact_does_not_admit_unverified_endpoints() {
         assert_eq!(snapshot.status, InferenceAdmissionStatus::Unknown);
         assert_eq!(
             snapshot.governing_rule.as_deref(),
-            Some("inference_boundary.training_unknown")
+            Some("inference_boundary.endpoint_unrecognized")
         );
     }
 }

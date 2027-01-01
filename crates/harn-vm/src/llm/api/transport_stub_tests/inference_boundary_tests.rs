@@ -357,7 +357,7 @@ fn unverified_endpoint_is_refused_before_transport() {
     assert!(
         error
             .to_string()
-            .contains("inference_boundary.training_unknown"),
+            .contains("inference_boundary.endpoint_unrecognized"),
         "{error}"
     );
     assert_eq!(

@@ -110,6 +110,32 @@ fn model_wire_matches_trusted(
     super::wire_model_id(model) == expected_chat_wire && selected_route_wire == expected_route_wire
 }
 
+fn knows_endpoint(trusted: &ProviderDef, base_url: &str) -> bool {
+    base_url == trusted.base_url
+        || trusted
+            .regions
+            .values()
+            .any(|region| region.base_url == base_url)
+}
+
+/// Whether requests to `provider` go to an address the trusted catalog lists.
+/// Names the reason for a refusal; it never admits a route. True when there is
+/// no known address to compare with: a provider outside the catalog, or one
+/// whose listed address is a per-account template such as `https://{resource}`.
+pub(crate) fn endpoint_recognized(provider: &str) -> bool {
+    let config = super::trusted_policy_config();
+    match (
+        config.providers.get(provider),
+        super::provider_config(provider),
+    ) {
+        (Some(trusted), Some(selected)) => {
+            trusted.base_url.contains('{')
+                || knows_endpoint(trusted, &super::resolve_base_url(&selected))
+        }
+        _ => true,
+    }
+}
+
 /// Bind host privacy facts to the actual endpoint without trusting a package overlay.
 pub(crate) fn trusted_data_controls(provider: &str, model: &str) -> TrustedDataControls {
     let config = super::trusted_policy_config();
@@ -122,13 +148,7 @@ pub(crate) fn trusted_data_controls(provider: &str, model: &str) -> TrustedDataC
         (Some(trusted), Some(selected)) => {
             let selected_url = super::resolve_base_url(selected);
             match endpoint_data_controls(trusted, &selected_url) {
-                EndpointDataControls::Unscoped
-                    if selected_url != trusted.base_url
-                        && !trusted
-                            .regions
-                            .values()
-                            .any(|region| region.base_url == selected_url) =>
-                {
+                EndpointDataControls::Unscoped if !knows_endpoint(trusted, &selected_url) => {
                     EndpointDataControls::Unverified
                 }
                 scope => scope,

@@ -260,9 +260,9 @@ pub fn preview_inference_admission(
         Err(denial) => {
             snapshot.governing_rule = Some(denial.rule.as_str().into());
             snapshot.status = match denial.rule {
-                DenialRule::TrainingUnknown | DenialRule::UnknownProvider => {
-                    InferenceAdmissionStatus::Unknown
-                }
+                DenialRule::TrainingUnknown
+                | DenialRule::EndpointUnrecognized
+                | DenialRule::UnknownProvider => InferenceAdmissionStatus::Unknown,
                 DenialRule::HostedOpenWeight if evidence.open_weight.is_none() => {
                     InferenceAdmissionStatus::Unknown
                 }

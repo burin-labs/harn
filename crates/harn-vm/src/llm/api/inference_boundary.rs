@@ -24,6 +24,7 @@ enum DenialRule {
     HostedOpenWeight,
     TrainingDefault,
     TrainingUnknown,
+    EndpointUnrecognized,
     UnknownProvider,
     UntrustedLocalEndpoint,
     WireRouteChanged,
@@ -36,6 +37,7 @@ impl DenialRule {
             Self::HostedOpenWeight => "inference_boundary.hosted_open_weight",
             Self::TrainingDefault => "inference_boundary.training_default",
             Self::TrainingUnknown => "inference_boundary.training_unknown",
+            Self::EndpointUnrecognized => "inference_boundary.endpoint_unrecognized",
             Self::UnknownProvider => "inference_boundary.catalog_provider_unknown",
             Self::UntrustedLocalEndpoint => "inference_boundary.local_endpoint_untrusted",
             Self::WireRouteChanged => "inference_boundary.wire_route_changed",
@@ -192,7 +194,9 @@ pub(crate) fn governing_rule(
             .any(|control| control.effect == "training"),
     };
     decide(boundary, provider, model, facts).map_err(|mut denial| {
-        if let (DenialRule::TrainingUnknown, Some(note)) = (denial.rule, &controls.note) {
+        if let (DenialRule::TrainingUnknown | DenialRule::EndpointUnrecognized, Some(note)) =
+            (denial.rule, &controls.note)
+        {
             denial.message.push_str(". ");
             denial.message.push_str(note);
         }
@@ -292,6 +296,13 @@ fn decide(
         Some(TrainingDefault::Trains) => Err(DenialRule::TrainingDefault.refuse(format!(
             "{provider}/{model} trains on API traffic without an applied training control"
         ))),
+        // No training fact holds for an address Harn does not know, so the
+        // address is the reason the caller can act on.
+        _ if !crate::llm_config::endpoint_recognized(provider) => {
+            Err(DenialRule::EndpointUnrecognized.refuse(format!(
+                "the configured endpoint for {provider} is not one Harn knows, so Harn cannot confirm a no-training fact for {provider}/{model}"
+            )))
+        }
         _ => Err(DenialRule::TrainingUnknown.refuse(format!(
             "Harn cannot confirm a no-training fact for {provider}/{model}"
         ))),
