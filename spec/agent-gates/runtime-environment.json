@@ -106,19 +106,14 @@
     "verdict": "DELETE"
   },
   {
-    "default": "120 seconds",
+    "default": "120 seconds, 30 minutes for a model on this computer",
     "evidence": "Structural environment access/declaration at crates/harn-vm/src/llm/api/options.rs:1283; canonical headless use is not observed by a source scan.",
     "expiry": "2026-09-13",
     "kind": "environment input",
     "layer": "runner",
     "name": "HARN_LLM_TIMEOUT",
     "reachability": "unknown",
-    "readers": [
-      {
-        "file": "crates/harn-vm/src/llm/api/options.rs",
-        "reader": "std::env::var"
-      }
-    ],
+    "readers": [],
     "reason": "The environment registry retains ownership of name/value validation. Keep this consumer input until the corresponding typed configuration boundary is reviewed.",
     "verdict": "KEEP-with-expiry"
   },
