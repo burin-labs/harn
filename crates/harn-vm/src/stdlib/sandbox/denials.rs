@@ -5,6 +5,7 @@
 //! rules. [`name_regex`] turns the expression that matcher compiles into the
 //! dialect a macOS profile reads, so neither side has a parser of its own.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -139,12 +140,31 @@ fn comparable(name: &str) -> String {
     if !cfg!(target_os = "macos") {
         return name.to_string();
     }
+    if name.is_ascii() {
+        return name.to_ascii_lowercase();
+    }
     use unicode_normalization::UnicodeNormalization;
     name.nfd()
         .flat_map(char::to_uppercase)
         .flat_map(char::to_lowercase)
         .nfd()
         .collect()
+}
+
+/// [`path_is_within`], with names compared as a profile compares them. What
+/// doesn't exist yet has no spelling on disk to go by.
+fn is_within(path: &Path, root: &Path) -> bool {
+    if !cfg!(target_os = "macos") {
+        return path_is_within(path, root);
+    }
+    let same = |name: &OsStr, wanted: &OsStr| {
+        let (name, wanted) = (name.to_string_lossy(), wanted.to_string_lossy());
+        name.eq_ignore_ascii_case(&wanted)
+            || !(name.is_ascii() && wanted.is_ascii()) && comparable(&name) == comparable(&wanted)
+    };
+    let mut names = path.components();
+    (root.components())
+        .all(|wanted| (names.next()).is_some_and(|name| same(name.as_os_str(), wanted.as_os_str())))
 }
 
 #[cfg(target_os = "macos")]
@@ -170,6 +190,26 @@ pub(super) struct ScopedPattern {
     /// What a pattern that doesn't start with `/` is relative to.
     pub(super) root: PathBuf,
     pub(super) pattern: String,
+    /// Both as [`comparable`] names, made once: a check runs for every file.
+    wanted_root: String,
+    wanted: String,
+}
+
+impl ScopedPattern {
+    fn new(root: PathBuf, pattern: &str) -> Self {
+        Self {
+            wanted_root: comparable(root.to_string_lossy().trim_end_matches('/')),
+            wanted: comparable(pattern),
+            pattern: pattern.to_string(),
+            root,
+        }
+    }
+}
+
+/// A path as the patterns see it.
+struct Asked {
+    names: Vec<String>,
+    in_reach: bool,
 }
 
 /// Every denial of one policy.
@@ -204,7 +244,7 @@ impl Denials {
             let path = normalize(&folder.path);
             let except: Vec<_> = folder.except.iter().map(normalize).collect();
             let opened = |root: &&PathBuf| {
-                path_is_within(root, &path) && except.iter().any(|open| path_is_within(root, open))
+                is_within(root, &path) && except.iter().any(|open| is_within(root, open))
             };
             ClosedFolder {
                 workspaces: workspaces.iter().filter(opened).cloned().collect(),
@@ -215,10 +255,7 @@ impl Denials {
         let patterns = process
             .read_deny_patterns
             .iter()
-            .map(|denied| ScopedPattern {
-                root: normalize(&denied.root),
-                pattern: denied.pattern.clone(),
-            });
+            .map(|denied| ScopedPattern::new(normalize(&denied.root), &denied.pattern));
         Self {
             folders: whole.chain(folders).collect(),
             patterns: patterns.collect(),
@@ -247,47 +284,43 @@ impl Denials {
 
     fn rule(&self, path: &Path, open: fn(&ClosedFolder) -> &Vec<PathBuf>) -> Option<String> {
         let folder = self.folders.iter().find(|folder| {
-            path_is_within(path, &folder.path) && !super::path_is_denied(path, open(folder))
+            is_within(path, &folder.path) && !open(folder).iter().any(|open| is_within(path, open))
         });
-        folder
-            .map(|folder| folder.path.display().to_string())
-            .or_else(|| {
-                let matches = |denied: &&ScopedPattern| self.matches(denied, &denied.pattern, path);
-                let denied = self.patterns.iter().find(matches)?;
-                Some(denied.pattern.clone())
-            })
+        if let Some(folder) = folder {
+            return Some(folder.path.display().to_string());
+        }
+        if self.patterns.is_empty() {
+            return None;
+        }
+        let asked = self.asked(path);
+        let denied = (self.patterns.iter()).find(|denied| asked.matches(denied, &denied.wanted))?;
+        Some(denied.pattern.clone())
     }
 
-    fn matches(&self, denied: &ScopedPattern, pattern: &str, path: &Path) -> bool {
-        let wanted = comparable(pattern);
-        let hit = |name: &str| harn_glob::match_name(&wanted, &comparable(name));
-        let whole = || {
-            spellings(&path.to_string_lossy())
-                .iter()
-                .any(|name| hit(name))
-        };
-        if pattern.starts_with('/') {
-            return whole();
+    fn asked(&self, path: &Path) -> Asked {
+        Asked {
+            names: (spellings(&path.to_string_lossy()).iter())
+                .map(|name| comparable(name))
+                .collect(),
+            in_reach: self.reach.iter().any(|root| is_within(path, root)),
         }
-        let inside = path.strip_prefix(&denied.root).ok();
-        inside.is_some_and(|rest| !rest.as_os_str().is_empty() && hit(&rest.to_string_lossy()))
-            || (self.reach.iter().any(|root| path_is_within(path, root)) && whole())
     }
 
     /// The rule that deleting or moving `path` would break, for the path itself
     /// or for something inside it.
     pub(crate) fn deny_removal(&self, path: &Path) -> Option<String> {
-        let above = |denied: &Path| path_is_within(denied, path);
+        let above = |denied: &Path| is_within(denied, path);
         let folder = self.folders.iter().find(|folder| above(&folder.path));
         let inside = folder.map(|folder| folder.path.display().to_string());
         let found = self.deny_change(path).or(inside);
         if found.is_some() || self.patterns.is_empty() || !path.is_dir() || path.is_symlink() {
             return found;
         }
+        let asked = self.asked(path);
         let named = self.patterns.iter().find(|denied| {
             above(&denied.root)
-                || named_folders(&denied.pattern)
-                    .is_ok_and(|all| all.iter().any(|folder| self.matches(denied, folder, path)))
+                || named_folders(&denied.wanted)
+                    .is_ok_and(|all| all.iter().any(|folder| asked.matches(denied, folder)))
         });
         if let Some(denied) = named {
             return Some(denied.pattern.clone());
@@ -305,6 +338,23 @@ impl Denials {
             }
         }
         None
+    }
+}
+
+impl Asked {
+    /// Whether `wanted`, which is the pattern of `denied` or a folder it names,
+    /// is this path.
+    fn matches(&self, denied: &ScopedPattern, wanted: &str) -> bool {
+        let whole = || (self.names.iter()).any(|name| harn_glob::match_name(wanted, name));
+        if wanted.starts_with('/') {
+            return whole();
+        }
+        let inside = (self.names.iter()).find_map(|name| {
+            name.strip_prefix(&denied.wanted_root)?
+                .strip_prefix(std::path::is_separator)
+        });
+        inside.is_some_and(|rest| !rest.is_empty() && harn_glob::match_name(wanted, rest))
+            || (self.in_reach && whole())
     }
 }
 

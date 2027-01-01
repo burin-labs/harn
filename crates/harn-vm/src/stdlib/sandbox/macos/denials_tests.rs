@@ -385,6 +385,64 @@ fn a_closed_folder_keeps_only_its_exceptions_open() {
     assert!(home.exists());
 }
 
+/// A volume that ignores case takes any spelling, also for a folder that
+/// doesn't exist yet. Harn's own functions and a command get the same answer.
+#[test]
+fn a_denied_folder_is_denied_in_every_spelling() {
+    let fixture = fixture();
+    let text = |name: &str| fixture.project.join(name).display().to_string();
+    write(&fixture.project.join("Exists/a"));
+    write(&fixture.project.join("Neighbour/a"));
+    for closed in [false, true] {
+        let names = ["Exists", "Later", "F\u{fc}r"].map(text);
+        let folder = |path: &String| ClosedFolder {
+            path: path.clone(),
+            except: vec![format!("{path}/Open")],
+            commands_only: false,
+        };
+        let process = if closed {
+            ProcessSandboxPolicy {
+                closed_folders: names.iter().map(folder).collect(),
+                ..Default::default()
+            }
+        } else {
+            ProcessSandboxPolicy {
+                read_deny_roots: names.to_vec(),
+                ..Default::default()
+            }
+        };
+        let mut policy = policy(&fixture, process);
+        policy.process_sandbox.allow_child_workspace_write = true;
+        for (name, denied) in [
+            ("Exists/a", true),
+            ("exists/a", true),
+            ("EXISTS", true),
+            ("Later/a", true),
+            ("later/a", true),
+            ("LATER", true),
+            ("fu\u{308}R/a", true),
+            ("later.txt", false),
+            ("neighbour/a", false),
+            ("exists/open/a", !closed),
+            ("later/OPEN/a", !closed),
+        ] {
+            let path = fixture.project.join(name);
+            crate::orchestration::push_execution_policy(policy.clone());
+            let read = check_fs_path_scope(&path, FsAccess::Read);
+            let changes = [FsAccess::Write, FsAccess::Delete]
+                .map(|access| check_fs_path_scope(&path, access).is_err());
+            crate::orchestration::pop_execution_policy();
+            assert_eq!(read.is_err(), denied, "Harn reads {name}");
+            let kept = denied || name.to_lowercase().contains("open");
+            assert_eq!(changes, [kept; 2], "Harn changes {name}");
+        }
+        let script = "cat exists/a; mkdir later; echo x > later; cat neighbour/a";
+        let stdout = run(&policy, &fixture.project, script, &[]);
+        assert_eq!(stdout, SECRET, "only the neighbour is readable");
+        assert!(!fixture.project.join("later").exists());
+    }
+}
+
 /// The host's own records: a command reads and writes none of them, while the
 /// host keeps writing through Harn's file functions. Without `commands_only`
 /// the same folder is closed to both.

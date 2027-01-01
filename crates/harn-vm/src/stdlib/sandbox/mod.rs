@@ -153,6 +153,7 @@ mod replace;
 /// other backends put theirs in the spawn's argv, which survives on its own.
 #[cfg(target_os = "linux")]
 pub use linux::{decode_seccomp_hex, transferable_confinement, TransferableConfinement};
+pub(crate) use refusal::process_sandbox_read_deny_roots;
 pub(crate) use refusal::unavailable;
 pub use refusal::{
     infer_process_sandbox_mechanism, is_process_sandbox_signal, process_violation_error,
@@ -161,7 +162,6 @@ pub use refusal::{
     ProcessSandboxRefusal, ProcessSandboxReport, ProcessSandboxReportingContext, SandboxMechanism,
     SandboxMechanismAvailability, SandboxMechanismUnavailable, SandboxRequirement,
 };
-pub(crate) use refusal::{path_is_denied, process_sandbox_read_deny_roots};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod toolchain_cache;
 #[cfg(any(target_os = "linux", target_os = "macos"))]

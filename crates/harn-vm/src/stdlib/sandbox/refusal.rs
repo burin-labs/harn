@@ -14,9 +14,9 @@ use crate::orchestration::{CapabilityPolicy, SandboxProfile};
 use crate::value::{VmError, VmValue};
 
 use super::{
-    effective_fallback, normalize_for_policy, path_is_within, sandbox_denial_error,
-    sandbox_signal_status, sandbox_user_home_dir, warn_once, ActiveBackend, PrepareOutcome,
-    SandboxBackend, SandboxFallback,
+    effective_fallback, normalize_for_policy, sandbox_denial_error, sandbox_signal_status,
+    sandbox_user_home_dir, warn_once, ActiveBackend, PrepareOutcome, SandboxBackend,
+    SandboxFallback,
 };
 
 #[path = "refusal_mechanism.rs"]
@@ -430,11 +430,6 @@ pub(crate) fn process_sandbox_read_deny_roots(policy: &CapabilityPolicy) -> Vec<
         }
     }
     denied
-}
-
-/// True when `candidate` is inside any denied subtree.
-pub(crate) fn path_is_denied(candidate: &Path, denied: &[PathBuf]) -> bool {
-    denied.iter().any(|root| path_is_within(candidate, root))
 }
 
 pub use crate::value::{
