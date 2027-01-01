@@ -2,7 +2,7 @@
 //! how the agent loop's opening message continues the stored row.
 
 use super::{SessionState, SESSIONS};
-use crate::agent_session_journal::{CanonicalStoreDir, JournalState, SavedPrompt};
+use crate::agent_session_journal::{CanonicalStoreDir, SavedPrompt};
 use crate::llm::helpers::vm_value_to_json;
 use crate::value::{VmDictExt, VmValue};
 
@@ -10,6 +10,7 @@ pub(crate) struct PromptSaveFacts {
     /// The store that holds this session's history, once anything was written.
     pub known_store: Option<CanonicalStoreDir>,
     pub messages: usize,
+    pub events: usize,
     pub newest_message_id: Option<String>,
     pub parent_id: Option<String>,
 }
@@ -27,10 +28,12 @@ pub(crate) fn prompt_save_facts(id: &str) -> Option<PromptSaveFacts> {
         {
             return None;
         }
-        let messages = messages_of(state);
+        let messages = list_of(state, "messages").unwrap_or_default();
+        let events = list_of(state, "events");
         Some(PromptSaveFacts {
             known_store: state.canonical_store_dir.clone(),
             messages: messages.len(),
+            events: events.map_or(messages.len(), |events| events.len()),
             newest_message_id: messages.last().and_then(message_id_of),
             parent_id: state.parent_id.clone(),
         })
@@ -112,30 +115,21 @@ pub(crate) fn withdraw_saved_prompt(id: &str) {
     });
 }
 
-/// What the opening message means for the row already in the store.
-pub(super) enum StoredRow {
-    Kept { source_event_id: String },
-    Replaced { source_event_id: String },
+/// How a message continues the row already in the store.
+pub(super) struct StoredRow {
+    pub source_event_id: String,
+    /// The message is a changed version: the row is withdrawn and the caller
+    /// appends the message after it. One flush writes both.
+    pub replaced: bool,
+    pub message_index: usize,
+    pub event_index: usize,
 }
 
-impl StoredRow {
-    /// Withdraw a replaced row; the caller appends the new message after it,
-    /// and one flush writes both.
-    pub(super) fn record(&self, journal: &mut Option<JournalState>) {
-        if let Self::Replaced { source_event_id } = self {
-            crate::agent_session_journal::enqueue_message_removed(
-                journal,
-                source_event_id.clone(),
-                None,
-            );
-        }
-    }
-}
-
-/// Decide whether the stored row already is the opening message, or a changed
-/// version replaces it. Only the newest message may be replaced. A history
-/// reloaded from the store already ends with the row, so that copy is dropped
-/// here and the caller adds the message once.
+/// Decide whether the stored row already is `message`, or a changed version
+/// replaces it. Only the newest message may be replaced. A kept row goes where
+/// the store has it, ahead of messages that followed it, so the live order and
+/// a later reload agree. A history reloaded from the store already holds the
+/// row, so that copy is dropped here and the caller adds the message once.
 pub(super) fn continue_row(
     saved: SavedPrompt,
     message: &VmValue,
@@ -143,20 +137,30 @@ pub(super) fn continue_row(
     events: &mut Vec<VmValue>,
 ) -> StoredRow {
     let source_event_id = saved.source_event_id;
-    let is_row = |event: &VmValue| text_field(event, "id").as_ref() == Some(&source_event_id);
-    if events.iter().any(is_row) {
-        let copy = messages
-            .iter()
-            .rposition(|message| message_id_of(message).as_ref() == Some(&saved.message_id));
-        if let Some(index) = copy {
-            messages.remove(index);
-            events.retain(|event| !is_row(event));
-        }
+    let mut event_index = saved.event_position;
+    let row = events
+        .iter()
+        .position(|event| text_field(event, "id").as_ref() == Some(&source_event_id));
+    let copy = messages
+        .iter()
+        .rposition(|message| message_id_of(message).as_ref() == Some(&saved.message_id));
+    if let (Some(row), Some(copy)) = (row, copy) {
+        events.remove(row);
+        messages.remove(copy);
+        event_index = row;
     }
-    if vm_value_to_json(message) == saved.message {
-        return StoredRow::Kept { source_event_id };
+    let unchanged = vm_value_to_json(message) == saved.message;
+    let followed = messages.len() != saved.position;
+    if !unchanged && !followed {
+        return StoredRow {
+            source_event_id,
+            replaced: true,
+            message_index: messages.len(),
+            event_index: events.len(),
+        };
     }
-    if messages.len() != saved.position {
+    if !unchanged {
+        // This run answers the changed text. A reload brings back the stored one.
         crate::events::log_error(
             "agent.saved_prompt",
             &format!(
@@ -164,9 +168,13 @@ pub(super) fn continue_row(
                 saved.message_id
             ),
         );
-        return StoredRow::Kept { source_event_id };
     }
-    StoredRow::Replaced { source_event_id }
+    StoredRow {
+        source_event_id,
+        replaced: false,
+        message_index: saved.position.min(messages.len()),
+        event_index: event_index.min(events.len()),
+    }
 }
 
 pub(super) fn with_event_id(event: VmValue, id: &str) -> VmValue {
@@ -175,14 +183,10 @@ pub(super) fn with_event_id(event: VmValue, id: &str) -> VmValue {
     VmValue::dict(event)
 }
 
-fn messages_of(state: &SessionState) -> Vec<VmValue> {
-    match state
-        .transcript
-        .as_dict()
-        .and_then(|transcript| transcript.get("messages"))
-    {
-        Some(VmValue::List(messages)) => messages.iter().cloned().collect(),
-        _ => Vec::new(),
+fn list_of(state: &SessionState, key: &str) -> Option<Vec<VmValue>> {
+    match state.transcript.as_dict()?.get(key)? {
+        VmValue::List(items) => Some(items.iter().cloned().collect()),
+        _ => None,
     }
 }
 

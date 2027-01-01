@@ -1344,21 +1344,22 @@ fn inject_message_over(
         let stored = saved.map(|saved| {
             saved_prompt::continue_row(saved, &new_message, &mut messages, &mut events)
         });
-        let message_index = messages.len();
+        let (message_index, event_index) = match &stored {
+            Some(row) => (row.message_index, row.event_index),
+            None => (messages.len(), events.len()),
+        };
+        let kept = stored.as_ref().filter(|row| !row.replaced);
         let mut transcript_event = crate::llm::helpers::transcript_event_from_message(&new_message);
-        if let Some(saved_prompt::StoredRow::Kept {
-            source_event_id, ..
-        }) = &stored
-        {
-            transcript_event = saved_prompt::with_event_id(transcript_event, source_event_id);
+        if let Some(row) = kept {
+            transcript_event = saved_prompt::with_event_id(transcript_event, &row.source_event_id);
         }
         let source_event_id = transcript_event
             .as_dict()
             .and_then(|event| event.get("id"))
             .map(VmValue::display)
             .ok_or_else(|| "injected transcript event has no source identity".to_string())?;
-        events.push(transcript_event.clone());
-        messages.push(new_message);
+        events.insert(event_index, transcript_event.clone());
+        messages.insert(message_index, new_message);
         let mut next = dict;
         next.put("events", VmValue::List(std::sync::Arc::new(events)));
         next.put("messages", VmValue::List(std::sync::Arc::new(messages)));
@@ -1370,10 +1371,14 @@ fn inject_message_over(
             })
             .unwrap_or(VmValue::Nil);
         apply_transcript_with_budget(state, VmValue::dict(next), "inject_message")?;
-        if let Some(stored) = &stored {
-            stored.record(&mut state.transcript_journal);
+        if let Some(row) = stored.as_ref().filter(|row| row.replaced) {
+            crate::agent_session_journal::enqueue_message_removed(
+                &mut state.transcript_journal,
+                row.source_event_id.clone(),
+                None,
+            );
         }
-        if !matches!(stored, Some(saved_prompt::StoredRow::Kept { .. })) {
+        if kept.is_none() {
             crate::agent_session_journal::enqueue_message(
                 &mut state.transcript_journal,
                 crate::llm::helpers::vm_value_to_json(&transcript_event),

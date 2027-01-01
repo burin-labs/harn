@@ -150,6 +150,7 @@ async fn a_saved_prompt_is_never_replaced_once_a_message_follows_it() {
     inject_opening("m1", "something else");
     flush(SESSION).await.unwrap();
     assert_eq!(project.texts().await, ["hello", "already answering"]);
+    assert_eq!(live_texts(), ["something else", "already answering"]);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -157,7 +158,20 @@ async fn a_message_with_another_id_leaves_the_saved_prompt_alone() {
     let project = Project::new();
     project.save("m1", "hello").await.unwrap();
     project.open_run("m2", "another task").await;
-    assert_eq!(project.texts().await, ["hello", "another task"]);
+    inject(json!({"role": "assistant", "content": "the reply"}));
+    flush(SESSION).await.unwrap();
+
+    crate::agent_sessions::settle_saved_prompt(SESSION).unwrap();
+
+    assert_eq!(
+        project.texts().await,
+        ["hello", "another task", "the reply"]
+    );
+    assert_eq!(
+        live_texts(),
+        project.texts().await,
+        "a reload changes nothing"
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]

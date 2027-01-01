@@ -30,6 +30,8 @@ pub(crate) struct SavedPrompt {
     pub state_dir: CanonicalStoreDir,
     /// Messages the live transcript held ahead of this prompt.
     pub position: usize,
+    /// Transcript events the live transcript held ahead of it.
+    pub event_position: usize,
 }
 
 /// What became of a request to save a prompt on arrival.
@@ -105,6 +107,7 @@ pub async fn save_prompt_on_arrival(
                         run: None,
                         state_dir,
                         position: facts.messages - loaded,
+                        event_position: facts.events,
                     },
                     None,
                 );
@@ -160,6 +163,7 @@ pub async fn save_prompt_on_arrival(
             run: Some((config.run_id, config.turn_id)),
             state_dir,
             position: facts.messages,
+            event_position: facts.events,
         },
         Some(&meta),
     );
