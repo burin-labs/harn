@@ -284,6 +284,7 @@ pub fn values_equal(a: &VmValue, b: &VmValue) -> bool {
         | (VmValue::BuiltinRefId(y), VmValue::BuiltinRef(x)) => x.as_str() == y.name.as_str(),
         (VmValue::Bool(x), VmValue::Bool(y)) => x == y,
         (VmValue::Nil, VmValue::Nil) => true,
+        (VmValue::Duration(x), VmValue::Duration(y)) => x == y,
         (VmValue::Int(x), VmValue::Float(y)) => (*x as f64) == *y,
         (VmValue::Float(x), VmValue::Int(y)) => *x == (*y as f64),
         (VmValue::TaskHandle(a), VmValue::TaskHandle(b)) => a == b,
@@ -451,6 +452,7 @@ pub fn try_compare_values(a: &VmValue, b: &VmValue) -> Option<i32> {
         (VmValue::Decimal(_), VmValue::Int(_) | VmValue::Float(_))
         | (VmValue::Int(_) | VmValue::Float(_), VmValue::Decimal(_)) => None,
         (VmValue::String(x), VmValue::String(y)) => Some(x.cmp(y) as i32),
+        (VmValue::Duration(x), VmValue::Duration(y)) => Some(x.cmp(y) as i32),
         (VmValue::Pair(x), VmValue::Pair(y)) => guard_recursion(|| {
             let c = try_compare_values(&x.0, &y.0)?;
             if c != 0 {

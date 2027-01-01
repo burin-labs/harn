@@ -101,6 +101,8 @@ pipeline test(harness: Harness) {
   // The JSON form of a value cannot show a Harn-only type, so say so.
   for schema in [
     {not: {type: "decimal"}},
+    {not: {type: "decimal", nullable: true}},
+    {not: {type: "closure"}},
     {contains: {type: "duration"}},
     {patternProperties: {"^a": {type: "decimal"}}},
     {"$defs": {d: {type: "decimal"}}, not: {"$ref": "#/$defs/d"}},
@@ -118,4 +120,7 @@ pipeline test(harness: Harness) {
   assert(is_ok(schema_check({k: 1}, schema_partial(conditional))))
   assert(is_ok(schema_check({k: 1}, schema_omit(conditional, ["v"]))))
   assert(is_ok(schema_check({k: 1}, schema_pick(conditional, ["k"]))))
+  const capped = {contains: {type: "object", required: ["x"]}, maxContains: 1}
+  assert(is_ok(schema_check([{x: 1}, {}], capped)))
+  assert(is_ok(schema_check([{x: 1}, {}], schema_partial(capped))))
 }

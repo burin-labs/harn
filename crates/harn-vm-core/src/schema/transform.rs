@@ -46,8 +46,9 @@ fn map_subschemas(
 }
 
 /// Drop every demand that a field be present. `not` and `if` keep theirs:
-/// loosening a negation or a condition would tighten the schema. Definitions
-/// stay as declared, since a reference may mean the full type.
+/// loosening a negation or a condition would tighten the schema, and so would
+/// letting more items count toward `maxContains`. Definitions stay as declared,
+/// since a reference may mean the full type.
 pub(crate) fn schema_partial_dict(schema: &crate::value::DictMap) -> crate::value::DictMap {
     let mut partial = schema.clone();
     for keyword in ["required", "dependent_required", "min_properties"] {
@@ -55,7 +56,11 @@ pub(crate) fn schema_partial_dict(schema: &crate::value::DictMap) -> crate::valu
     }
     map_subschemas(
         &mut partial,
-        |name| !matches!(name, "not" | "if" | "definitions" | "$defs"),
+        |name| match name {
+            "not" | "if" | "definitions" | "$defs" => false,
+            "contains" => !schema.contains_key("max_contains"),
+            _ => true,
+        },
         schema_partial_dict,
     );
     partial

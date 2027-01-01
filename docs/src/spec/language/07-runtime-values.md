@@ -51,9 +51,9 @@ Values are equal if they have the same type and same contents, with these except
 
 ### Comparison
 
-`int`, `float`, `decimal`, and `string` support ordering (`<`, `>`, `<=`,
-`>=`). `int` and `float` order numerically against each other; `decimal`
-orders only against `decimal`. Two compound values order structurally:
+`int`, `float`, `decimal`, `string`, and `duration` support ordering (`<`, `>`,
+`<=`, `>=`). `int` and `float` order numerically against each other; `decimal`
+orders only against `decimal`, and `duration` only against `duration`. Two compound values order structurally:
 
 - `Pair` compares `.first`, then `.second` on a tie.
 - `list` compares lexicographically, element by element; if one list is a
