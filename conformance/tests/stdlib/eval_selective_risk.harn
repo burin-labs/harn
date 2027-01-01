@@ -37,8 +37,8 @@ pipeline main(harness: Harness, task: unknown) {
   assert_eq(group.recommendation.errors, 0)
   assert_eq(group.recommendation.coverage, 0.5)
   // Independent 60-digit Decimal/binomial-sum inversion reference values.
-  assert_eq(abs(group.candidates[0].error_upper_bound - 0.5771788333678562) < 0.00000000001, true)
-  assert_eq(abs(group.candidates[1].error_upper_bound - 0.04011658597799618) < 0.00000000001, true)
+  assert_eq(abs(group.candidates[0].error_upper_bound - 0.5771788333678562) < 1e-11, true)
+  assert_eq(abs(group.candidates[1].error_upper_bound - 0.04011658597799618) < 1e-11, true)
   assert_eq(group.candidates[2].accepted, 0)
   assert_eq(group.candidates[2].certified, false)
   assert_eq(group.candidates[2].error_upper_bound, 1.0)
@@ -56,7 +56,7 @@ pipeline main(harness: Harness, task: unknown) {
   assert_eq(insufficient.groups[0].recommendation.reason, "risk_not_certified")
   const interior = selective_risk_report(corpus(95, 5, 0.9), {thresholds: [0.5], target_error: 0.2})
   assert_eq(
-    abs(interior.groups[0].candidates[0].error_upper_bound - 0.10225337764327451) < 0.00000000001,
+    abs(interior.groups[0].candidates[0].error_upper_bound - 0.10225337764327451) < 1e-11,
     true,
   )
   const wide = selective_risk_report(
