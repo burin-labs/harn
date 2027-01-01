@@ -458,7 +458,9 @@ pub fn normalize_lexical(path: &str) -> String {
     }
 }
 
-fn normalize_host_path(path: &Path) -> String {
+/// The spelling of a host path in [`WorkspacePathInfo`]: lexically normal,
+/// with forward slashes.
+pub fn normalize_host_path(path: &Path) -> String {
     normalize_lexical(&path.to_string_lossy())
 }
 

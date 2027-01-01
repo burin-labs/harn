@@ -92,7 +92,7 @@ impl LiteralResourceIdentity {
         let mut paths = context
             .path_entries
             .iter()
-            .map(|entry| entry.policy_candidates())
+            .map(super::path_inputs::rule_names)
             .collect::<Vec<_>>();
         for path in &context.path_candidates {
             if !paths.iter().any(|aliases| aliases.contains(path)) {

@@ -265,6 +265,31 @@ fn physical_for_branch(branch: &super::BranchHandle) -> ReplayWorkspaceProjectio
     .with_sources(branch.sources().physical())
 }
 
+/// The names a file in a branch's workspace had while it was recorded, the
+/// recording's own first. Empty outside a branch and for any other path.
+pub(crate) fn recorded_names(path: &str) -> Vec<String> {
+    let Some(branch) = super::scope::state_branch() else {
+        return Vec::new();
+    };
+    let Some(relative) = super::scope::workspace_relative(Path::new(path), branch.workspace())
+    else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    for root in branch
+        .recorded_workspace()
+        .map(Path::to_path_buf)
+        .into_iter()
+        .chain(branch.recorded_workspaces())
+    {
+        let name = crate::workspace_path::normalize_host_path(&root.join(relative));
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
 pub(crate) fn project_json(value: &mut Value) {
     if let Some(projection) = current_projection() {
         projection.json(value);

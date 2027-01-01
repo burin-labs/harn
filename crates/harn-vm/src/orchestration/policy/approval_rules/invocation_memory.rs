@@ -31,6 +31,15 @@ pub(in crate::orchestration::policy) fn evaluate_dispatch(
     (decision, identity)
 }
 
+/// A replay works in a copy of the recorded workspace. Decisions remembered
+/// for the recording name its own paths, so the fingerprint keeps them.
+fn recorded_name(path: String) -> String {
+    crate::run_tape::workspace::recorded_names(&path)
+        .into_iter()
+        .next()
+        .unwrap_or(path)
+}
+
 pub(super) fn digest(
     context: &EvaluationContext,
     arguments: &JsonValue,
@@ -46,13 +55,17 @@ pub(super) fn digest(
     let mut paths = context
         .path_entries
         .iter()
-        .map(|path| crate::canonical_json::to_vec(&json!(path)))
+        .map(|path| {
+            let mut path = path.clone();
+            path.host_path = path.host_path.map(recorded_name);
+            crate::canonical_json::to_vec(&json!(path))
+        })
         .collect::<Vec<_>>();
     paths.sort();
     paths.dedup();
     Some(super::stable_json_digest(&json!({
         "schema": "harn.remembered_invocation.v1",
-        "workspace": root,
+        "workspace": recorded_name(root.display().to_string()),
         "tool": context.tool_name,
         "arguments": arguments,
         "constraints": context.invocation_constraints(),

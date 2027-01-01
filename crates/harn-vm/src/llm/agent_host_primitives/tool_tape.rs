@@ -72,6 +72,12 @@ async fn run_recorded(
     result
 }
 
+/// True inside a dispatch that is taped whole. What it reads is part of its
+/// result: a branch serves the result and never makes those reads again.
+pub(crate) fn in_recorded_dispatch() -> bool {
+    IN_RECORDED_DISPATCH.try_with(|_| ()).is_ok()
+}
+
 /// A command started in the foreground outlived its inline window and keeps
 /// running as a handle, so the recorded dispatch around it cannot be replayed.
 pub fn note_command_outlived_dispatch() {
@@ -87,7 +93,7 @@ pub async fn taped_command_run(
     background: bool,
     live: impl std::future::Future<Output = Result<VmValue, VmError>>,
 ) -> Result<VmValue, VmError> {
-    if IN_RECORDED_DISPATCH.try_with(|_| ()).is_ok() {
+    if in_recorded_dispatch() {
         return run_command(name, background, live)
             .await
             .map(crate::run_tape::workspace::project_value);

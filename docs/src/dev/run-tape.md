@@ -21,6 +21,10 @@ an agent tool dispatch belong to that dispatch's recording and are not recorded
 again. The host identifies background requests before entering the wrapper;
 command policy cannot rewrite a request's background setting.
 
+Environment, random, and clock reads inside a tool dispatch or a wrapped host
+command are part of its recorded result. They are not recorded as reads of
+their own, because a branch serves the result without running anything inside.
+
 ## Branch execution
 
 `start_branch` takes the tape, the number of model calls to serve, a
@@ -140,6 +144,11 @@ absolute path is not edited: accessing the recorded tree or a peer is denied.
 Declared path grants retain recorded alias names even after unlinking, then
 resolve filesystem aliases before the final physical projection. Explicit
 denials retain both their original and mapped locations.
+
+An approval request's `workspace_boundary` resolves to the branch's working
+copy, as its paths do. Approval rules also match a file by the names it had in
+the recording, and a remembered decision keeps its recorded fingerprint, so a
+call refused while recording stays refused in the branch.
 
 ## Prompt source edits
 
