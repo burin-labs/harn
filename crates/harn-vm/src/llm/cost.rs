@@ -147,11 +147,14 @@ pub(crate) enum BudgetLimitKind {
     TotalCost,
     InputTokens,
     OutputTokens,
+    /// The execution tree's input + output ceiling, named as hosts set it.
+    TotalTokens,
 }
 
 impl BudgetLimitKind {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
+            BudgetLimitKind::TotalTokens => "llm_tokens",
             BudgetLimitKind::PerCallCost => "max_cost_usd",
             BudgetLimitKind::TotalCost => "total_budget_usd",
             BudgetLimitKind::InputTokens => "max_input_tokens",
@@ -400,35 +403,45 @@ pub(crate) fn budget_exceeded_error(
     }
     dict.put_str("provider", projection.provider.clone());
     dict.put_str("model", projection.model.clone());
-    dict.put_str(
-        "message",
+    let projected = |amount: String| {
         format!(
-            "LLM budget exceeded before provider call: {} would exceed {}",
-            match limit_kind {
-                BudgetLimitKind::PerCallCost =>
-                    format!("projected cost ${:.6}", projection.projected_cost_usd),
-                BudgetLimitKind::TotalCost => format!(
-                    "projected session cost ${:.6} (spent ${:.6} of ${:.6}; next call projected \
-                     at ${:.6}, {} basis)",
-                    projection.session_cost_usd + projection.projected_cost_usd,
-                    projection.session_cost_usd,
-                    limit_value,
-                    projection.projected_cost_usd,
-                    projection.basis.as_str(),
-                ),
-                BudgetLimitKind::InputTokens => format!(
-                    "projected input tokens {}",
-                    projection.projected_input_tokens
-                ),
-                BudgetLimitKind::OutputTokens => format!(
-                    "projected output tokens {}",
-                    projection.projected_output_tokens
-                ),
-            },
+            "LLM budget exceeded before provider call: {amount} would exceed {}",
             limit_kind.as_str(),
-        ),
-    );
+        )
+    };
+    let message = match limit_kind {
+        BudgetLimitKind::PerCallCost => projected(format!(
+            "projected cost ${:.6}",
+            projection.projected_cost_usd
+        )),
+        BudgetLimitKind::TotalCost => projected(format!(
+            "projected session cost ${:.6} (spent ${:.6} of ${:.6}; next call projected \
+             at ${:.6}, {} basis)",
+            projection.session_cost_usd + projection.projected_cost_usd,
+            projection.session_cost_usd,
+            limit_value,
+            projection.projected_cost_usd,
+            projection.basis.as_str(),
+        )),
+        BudgetLimitKind::InputTokens => projected(format!(
+            "projected input tokens {}",
+            projection.projected_input_tokens
+        )),
+        BudgetLimitKind::OutputTokens => projected(format!(
+            "projected output tokens {}",
+            projection.projected_output_tokens
+        )),
+        // Already spent, not projected: the same sentence a completed call gets.
+        BudgetLimitKind::TotalTokens => {
+            token_budget_exceeded_message(peek_total_tokens(), limit_value as u64)
+        }
+    };
+    dict.put_str("message", message);
     VmError::Thrown(VmValue::dict(dict))
+}
+
+fn token_budget_exceeded_message(spent: u64, max: u64) -> String {
+    format!("LLM token budget exceeded: spent {spent} of {max} tokens")
 }
 
 pub(crate) fn budget_exceeded_limit(
@@ -468,7 +481,23 @@ pub(crate) fn check_budget_envelope(
     Ok(())
 }
 
-#[cfg(test)]
+/// The token ceiling once nothing is left under it. Unlike the cost check this
+/// needs no projection: any call spends at least a token.
+pub(crate) fn spent_token_ceiling() -> Option<u64> {
+    with_token_budget(|budget| budget.max.filter(|max| budget.spent >= *max))
+}
+
+/// The execution-tree ceiling that completed calls have crossed, and its value.
+/// Tokens come first, matching the order [`accumulate_llm_usage`] reports.
+pub(crate) fn crossed_session_ceiling() -> Option<(BudgetLimitKind, f64)> {
+    with_token_budget(|budget| budget.max.filter(|max| budget.spent > *max))
+        .map(|max| (BudgetLimitKind::TotalTokens, max as f64))
+        .or_else(|| {
+            with_cost_budget(|budget| budget.max.filter(|max| budget.spent > *max))
+                .map(|max| (BudgetLimitKind::TotalCost, max))
+        })
+}
+
 pub(crate) fn check_llm_preflight_budget(
     opts: &super::api::LlmCallOptions,
 ) -> Result<LlmBudgetProjection, VmError> {
@@ -486,6 +515,13 @@ pub(crate) fn check_llm_preflight_budget_for(
 ) -> Result<LlmBudgetProjection, VmError> {
     let session_cost_usd = peek_total_cost();
     let projection = project_llm_call_cost_for(opts, tokens, session_cost_usd);
+    if let Some(max) = spent_token_ceiling() {
+        return Err(budget_exceeded_error(
+            &projection,
+            BudgetLimitKind::TotalTokens,
+            max as f64,
+        ));
+    }
     if let Some(envelope) = opts.budget.as_ref() {
         check_budget_envelope(envelope, &projection)?;
     }
@@ -681,7 +717,7 @@ pub(crate) fn accumulate_llm_usage(
                 let total = budget.spent;
                 if total > max {
                     return Err(categorized_error(
-                        format!("LLM token budget exceeded: spent {total} of {max} tokens"),
+                        token_budget_exceeded_message(total, max),
                         ErrorCategory::BudgetExceeded,
                     ));
                 }

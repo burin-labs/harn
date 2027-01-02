@@ -11,12 +11,22 @@ use super::*;
 const CALL_COST_USD: f64 = 0.02;
 const CAP_USD: f64 = 0.03;
 
-struct MockModeGuard;
+pub(super) struct MockModeGuard;
 
 impl Drop for MockModeGuard {
     fn drop(&mut self) {
         harn_vm::llm::clear_cli_llm_mock_mode();
     }
+}
+
+pub(super) fn install_mocks<'a>(
+    replies: impl Iterator<Item = &'a serde_json::Value>,
+) -> MockModeGuard {
+    let mocks = replies
+        .map(|reply| harn_vm::llm::parse_llm_mock_value(reply).expect("mock fixture"))
+        .collect();
+    harn_vm::llm::install_cli_llm_mocks(mocks);
+    MockModeGuard
 }
 
 /// Each model call costs exactly `CALL_COST_USD`, so the arithmetic is the
@@ -68,7 +78,7 @@ fn capped_config(pipeline: &Path) -> AcpServerConfig {
 }
 
 /// Run one prompt and return what the pipeline printed.
-async fn run_prompt(
+pub(super) async fn run_prompt(
     request_tx: &mpsc::UnboundedSender<serde_json::Value>,
     response_rx: &mut mpsc::UnboundedReceiver<String>,
     session_id: &str,
@@ -412,7 +422,7 @@ pipeline main(harness: Harness) {
 
 /// The ACP host's `llm_tokens` ceiling is the execution-wide token cap. A run
 /// that crosses it ends `budget_exhausted` and emits the one `budget_exhausted`
-/// event; the same run under a ceiling it never reaches goes on to its
+/// event, both naming that ceiling; the same run under a ceiling it never reaches goes on to its
 /// iteration cap, so the first case cannot pass without the ceiling.
 async fn run_under_token_ceiling(ceiling: u64) -> String {
     harn_vm::reset_thread_local_state();
@@ -441,10 +451,7 @@ async fn run_under_token_ceiling(ceiling: u64) -> String {
 async fn the_llm_tokens_ceiling_ends_a_run_with_the_budget_exhausted_message() {
     let _reset = ResetActiveEventLog;
     let capped = run_under_token_ceiling(CALL_TOKENS as u64 + 1).await;
-    assert_eq!(
-        capped,
-        "budget_exhausted budget_exhausted 1 budget_exhausted"
-    );
+    assert_eq!(capped, "budget_exhausted llm_tokens 1 llm_tokens");
     let roomy = run_under_token_ceiling(100_000).await;
     assert_eq!(roomy, "budget_exhausted max_iterations 1 max_iterations");
 }

@@ -1127,6 +1127,7 @@ mod session_recap;
 mod session_restore;
 mod session_spend;
 mod sessions;
+mod spent_ceiling;
 mod stable_compaction;
 mod stable_usage;
 #[cfg(feature = "hostlib")]

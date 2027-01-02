@@ -303,6 +303,19 @@ pub(crate) fn settlement_stop_error(stop: &VmError, result: &LlmResult) -> VmErr
         return stop.clone();
     };
     let mut dict = dict.as_ref().clone();
+    // A ceiling this call crossed is named here the way a refusal before the
+    // next call names it. Admission stops arrive already typed.
+    if let VmError::CategorizedError {
+        category: ErrorCategory::BudgetExceeded,
+        ..
+    } = stop
+    {
+        if let Some((limit, max)) = super::cost::crossed_session_ceiling() {
+            dict.put_str("reason", "budget_exceeded");
+            dict.put_str("limit", limit.as_str());
+            dict.put("limit_value", VmValue::Float(max));
+        }
+    }
     let mut call = std::collections::BTreeMap::new();
     call.put_str("provider", &result.provider);
     call.put_str("model", &result.model);

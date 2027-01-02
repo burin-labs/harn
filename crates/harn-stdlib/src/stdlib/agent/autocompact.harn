@@ -489,7 +489,19 @@ pub fn agent_autocompact_if_needed(agent: HarnessAgent, session: dict, opts: any
     return nil
   }
   const effective = __apply_pre_compact_modify(compact_opts, pre_control)
-  const compact_result = agent.transcript_auto_compact(messages, effective.options)
+  const attempted = try {
+    agent.transcript_auto_compact(messages, effective.options)
+  }
+  if is_err(attempted) {
+    const failure = unwrap_err(attempted)
+    // A summary refused by a spent limit leaves the transcript as it was. The
+    // turn's own call meets the same limit and ends the run naming it.
+    if type_of(failure) == "dict" && to_string(failure?.category ?? "") == "budget_exceeded" {
+      return nil
+    }
+    throw failure
+  }
+  const compact_result = unwrap(attempted)
   const compacted = compact_result.messages
   // Trust the engine's archived count, not a length delta: when exactly one
   // message is archived and one summary is inserted, len(before) == len(after),

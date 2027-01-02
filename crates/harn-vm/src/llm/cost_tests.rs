@@ -524,6 +524,12 @@ fn token_budget_raises_categorized_error_when_exhausted() {
         Err(VmError::CategorizedError { category, message }) => {
             assert_eq!(category, ErrorCategory::BudgetExceeded);
             assert!(message.contains("token budget"), "got: {message}");
+            // "token ... exceeded" is also how providers word a full context.
+            let classified = crate::llm::api::classify_llm_error(category, &message);
+            assert_ne!(
+                classified.reason,
+                crate::llm::api::LlmErrorReason::ContextOverflow
+            );
         }
         other => panic!("expected BudgetExceeded, got {other:?}"),
     }
@@ -533,6 +539,16 @@ fn token_budget_raises_categorized_error_when_exhausted() {
         0.003,
         "the completed response remains charged"
     );
+
+    // Nothing is left, so the next call is refused before it is made, until
+    // the host raises the ceiling.
+    let opts = long_transcript_opts(1_000.0);
+    let refused = check_llm_preflight_budget(&opts).expect_err("a spent ceiling refuses");
+    let dict = thrown_dict(refused);
+    assert_eq!(dict_str(&dict, "reason"), "budget_exceeded");
+    assert_eq!(dict_str(&dict, "limit"), "llm_tokens");
+    set_llm_token_budget(Some(14));
+    check_llm_preflight_budget(&opts).expect("a raised ceiling admits the next call");
 
     reset_cost_state();
 }
