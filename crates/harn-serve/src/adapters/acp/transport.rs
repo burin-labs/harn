@@ -642,6 +642,7 @@ impl RouterLane {
         if preempt_session_interruption(&self.cancellations, controls, &msg)
             || controls.preempt_active_hitl_response(&msg, output).await
             || controls.preempt_active_live_client_operation(&msg, output)
+            || controls.refuse_removal_during_turn(&msg, output)
             || controls.preempt_active_tool_call_cancel(&msg, output)
             || controls.preempt_active_session_inputs(&msg, output)
             || controls.preempt_active_session_remind(&msg, output).await

@@ -21,13 +21,19 @@ an agent tool dispatch belong to that dispatch's recording and are not recorded
 again. The host identifies background requests before entering the wrapper;
 command policy cannot rewrite a request's background setting.
 
+Environment, random, and clock reads inside a tool dispatch or a wrapped host
+command are part of its recorded result. They are not recorded as reads of
+their own, because a branch serves the result without running anything inside.
+The same holds for everything the call starts: tasks, workers, threads, and
+commands they run.
+
 The check of a self-hosted model server's tool support is recorded each time a
-model call needs it: whether it succeeded and what the server supports, without
-its address. A branch takes that answer in the prefix and keeps it for its live
-calls, so the server isn't asked again. The answer stays in the process: a host
-that starts ordinary runs after a branch must start them in a new process. A
-recording without these answers has to be made again to replay a self-hosted
-model.
+model call outside such a dispatch or command needs it: whether it succeeded and
+what the server supports, without its address. A branch takes that answer in the
+prefix and keeps it for its live calls, so the server isn't asked again. The
+answer stays in the process: a host that starts ordinary runs after a branch must
+start them in a new process. A recording without these answers has to be made
+again to replay a self-hosted model.
 
 ## Branch execution
 
@@ -152,6 +158,11 @@ absolute path is not edited: accessing the recorded tree or a peer is denied.
 Declared path grants retain recorded alias names even after unlinking, then
 resolve filesystem aliases before the final physical projection. Explicit
 denials retain both their original and mapped locations.
+
+An approval request's `workspace_boundary` resolves to the branch's working
+copy, as its paths do. Approval rules also match a file by the names it had in
+the recording, and a remembered decision keeps its recorded fingerprint, so a
+call refused while recording stays refused in the branch.
 
 ## Prompt source edits
 

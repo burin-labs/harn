@@ -11,11 +11,13 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
 use harn_builtin_meta::{CapabilityId, EffectAccess, EffectKind, EffectSpec, ResourceSelector};
 
 use super::{
-    process_tape, recorded_lookup, BranchState, RecordingLevel, TapeRecordKind, RECORDING_FULL,
+    process_tape, recorded_lookup, BranchState, ProcessTape, RecordingLevel, TapeRecordKind,
+    RECORDING_FULL,
 };
 use crate::value::{VmError, VmValue};
 
@@ -345,6 +347,15 @@ fn serve_read_in_prefix(
     }
 }
 
+/// The full tape that keeps reads made here. Inside a tool dispatch or host
+/// command there is none: those are served whole, so a branch could never
+/// consume a read recorded from within.
+pub(super) fn read_tape() -> Option<Arc<ProcessTape>> {
+    process_tape()
+        .filter(|tape| tape.level == RecordingLevel::Full)
+        .filter(|_| !crate::llm::agent_host_primitives::tool_tape::in_recorded_dispatch())
+}
+
 /// Record a clock, random, env or workspace-location read, if a full tape
 /// is recording. A failed read is not recorded, so a branch reaching it
 /// diverges instead of inventing an answer.
@@ -376,7 +387,7 @@ fn record_read_on_tape(
     if !matches!(verdict(owner, effects), Verdict::Serve) {
         return;
     }
-    let Some(tape) = process_tape().filter(|tape| tape.level == RecordingLevel::Full) else {
+    let Some(tape) = read_tape() else {
         return;
     };
     let mut json = crate::llm::helpers::vm_value_to_json(value);

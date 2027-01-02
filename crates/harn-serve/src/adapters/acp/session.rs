@@ -875,16 +875,21 @@ impl AcpServer {
         };
         let keep_first =
             match nonnegative_usize_param(params, &["keepFirst", "keep_first"], "keepFirst") {
-                Ok(Some(value)) => value,
-                Ok(None) => {
-                    self.send_error(id, -32602, "Missing keepFirst");
-                    return;
-                }
+                Ok(value) => value,
                 Err(message) => {
                     self.send_error(id, -32602, &message);
                     return;
                 }
             };
+        let message_id = params.get("messageId").and_then(|value| value.as_str());
+        if keep_first.is_some() == message_id.is_some() {
+            let message = match keep_first {
+                Some(_) => "Pass either keepFirst or messageId, not both",
+                None => "Missing keepFirst or messageId",
+            };
+            self.send_error(id, -32602, message);
+            return;
+        }
         let Some(cancellation) = self
             .sessions
             .get(&session_id)
@@ -894,7 +899,9 @@ impl AcpServer {
             return;
         };
 
-        cancellation.cancel();
+        if message_id.is_none() {
+            cancellation.cancel();
+        }
         if !harn_vm::agent_sessions::exists(&session_id) {
             if let Err(error) = harn_vm::agent_sessions::open_or_create(Some(session_id.clone())) {
                 self.send_session_open_error(id, &error);
@@ -926,14 +933,27 @@ impl AcpServer {
             );
             return;
         };
-        let result = match harn_vm::agent_sessions::truncate_canonical(
-            &store,
-            store_dir,
-            &session_id,
-            keep_first,
-        )
-        .await
-        {
+        let truncated = match message_id {
+            Some(message_id) => {
+                harn_vm::agent_sessions::remove_unanswered_prompt(
+                    &store,
+                    store_dir,
+                    &session_id,
+                    message_id,
+                )
+                .await
+            }
+            None => {
+                harn_vm::agent_sessions::truncate_canonical(
+                    &store,
+                    store_dir,
+                    &session_id,
+                    keep_first.unwrap_or_default(),
+                )
+                .await
+            }
+        };
+        let result = match truncated {
             Ok(Some(result)) => result,
             Ok(None) => {
                 self.send_error(

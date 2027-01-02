@@ -10,6 +10,33 @@ pub async fn truncate_canonical(
     id: &str,
     keep_first: usize,
 ) -> Result<Option<SessionTruncateResult>, crate::value::VmError> {
+    truncate_canonical_to(store, store_dir, id, || Ok(keep_first)).await
+}
+
+/// Remove the unanswered prompt `message_id` from the stored history. A prompt
+/// that has its reply, or that isn't there, is refused and nothing changes.
+pub async fn remove_unanswered_prompt(
+    store: &dyn harn_session_store::SessionStore,
+    store_dir: &Path,
+    id: &str,
+    message_id: &str,
+) -> Result<Option<SessionTruncateResult>, crate::value::VmError> {
+    truncate_canonical_to(store, store_dir, id, || {
+        saved_prompt::unanswered_place(id)
+            .filter(|(_, unanswered)| unanswered == message_id)
+            .map(|(before, _)| before)
+            .ok_or_else(|| format!("no unanswered message `{message_id}` is saved in this session"))
+    })
+    .await
+}
+
+/// `keep_first` is asked once the live transcript is the one to be shortened.
+async fn truncate_canonical_to(
+    store: &dyn harn_session_store::SessionStore,
+    store_dir: &Path,
+    id: &str,
+    keep_first: impl Fn() -> Result<usize, String>,
+) -> Result<Option<SessionTruncateResult>, crate::value::VmError> {
     use crate::value::VmError;
     use harn_session_store::{SessionWriteLease, StoreError};
 
@@ -18,12 +45,13 @@ pub async fn truncate_canonical(
     }
     let _writer = SessionWriteLease::try_acquire(store_dir, id)
         .map_err(|error| VmError::Runtime(format!("canonical session truncate: {error}")))?;
+    let only_live = || truncate(id, keep_first()?);
     match store.describe(id).await {
         Ok(meta) if !meta.has_canonical_journal() => {
-            return truncate(id, keep_first).map_err(VmError::Runtime);
+            return only_live().map_err(VmError::Runtime);
         }
         Ok(_) => {}
-        Err(StoreError::NotFound(_)) => return truncate(id, keep_first).map_err(VmError::Runtime),
+        Err(StoreError::NotFound(_)) => return only_live().map_err(VmError::Runtime),
         Err(error) => {
             return Err(VmError::Runtime(format!(
                 "canonical session truncate: {error}"
@@ -41,11 +69,18 @@ pub async fn truncate_canonical(
     hydrated.restore(id).map_err(VmError::Runtime)?;
     let previous =
         snapshot(id).ok_or_else(|| VmError::Runtime(format!("unknown session '{id}'")))?;
-    let outcome = truncate_outcome(id, keep_first).map_err(VmError::Runtime)?;
     let hold_again = || match held {
         Some(saved) => hold_saved_prompt(id, saved, None).map_err(VmError::Runtime),
         None => Ok(()),
     };
+    let keep_first = match keep_first() {
+        Ok(keep_first) => keep_first,
+        Err(refused) => {
+            hold_again()?;
+            return Err(VmError::Runtime(refused));
+        }
+    };
+    let outcome = truncate_outcome(id, keep_first).map_err(VmError::Runtime)?;
     if let Some(outcome) = &outcome {
         let result = &outcome.result;
         if result.removed_turn_count > 0 {

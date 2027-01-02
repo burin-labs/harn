@@ -119,6 +119,145 @@ fn tool_permission_paths_follow_the_branch_workspace_before_execution() {
     assert!(escape.is_deny(), "branch symlink escape: {escape:?}");
 }
 
+/// A host names the project folder together with the path. Both mean the
+/// branch's copy, and what was refused for the recording stays refused.
+#[test]
+fn a_named_project_folder_follows_the_branch_and_keeps_every_refusal() {
+    use harn_vm::orchestration::{
+        PolicyAction, ToolApprovalPolicy, ToolApprovalRequest, ToolApprovalWorkspaceBoundary,
+    };
+
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let recorded = dirs();
+    let isolated = dirs();
+    let outside = dirs();
+    record(&source("once"), &recorded.tapes, &recorded.workspace);
+    for workspace in [&recorded.workspace, &isolated.workspace] {
+        for name in ["input.txt", "secret.txt", ".env"] {
+            std::fs::write(workspace.join(name), name).unwrap();
+        }
+        std::os::unix::fs::symlink(workspace.join("secret.txt"), workspace.join("link")).unwrap();
+        std::os::unix::fs::symlink(&outside.workspace, workspace.join("escape")).unwrap();
+    }
+    std::fs::write(outside.workspace.join("input.txt"), "outside").unwrap();
+    let request = |file: PathBuf, root: &Path| ToolApprovalRequest {
+        tool_name: "look".into(),
+        arguments: serde_json::json!({"file": file}),
+        workspace_boundary: Some(ToolApprovalWorkspaceBoundary {
+            root: root.display().to_string(),
+        }),
+        tool_annotations: Some(
+            serde_json::from_value(serde_json::json!({
+                "kind": "read", "side_effect_level": "read_only",
+                "arg_schema": {"path_params": ["file"]},
+            }))
+            .unwrap(),
+        ),
+        ..Default::default()
+    };
+    let plain = ToolApprovalPolicy::default();
+    let policy = |rule: serde_json::Value| {
+        ToolApprovalPolicy::from_host_json(serde_json::json!({"rules": [rule]})).unwrap()
+    };
+    // A rule on the file's own recorded path, as a person would write it, and
+    // a decision remembered for exactly this call.
+    let by_path = policy(serde_json::json!({
+        "deny": {"path": recorded.workspace.canonicalize().unwrap().join("secret.txt")},
+    }));
+    let remembered = request(recorded.workspace.join("input.txt"), &recorded.workspace)
+        .capture_decision(PolicyAction::Deny)
+        .unwrap();
+    let by_call = policy(serde_json::to_value(remembered).unwrap());
+    let remembered = request("input.txt".into(), &recorded.workspace)
+        .capture_decision(PolicyAction::Deny)
+        .unwrap();
+    let by_relative_call = policy(serde_json::to_value(remembered).unwrap());
+
+    let root = &recorded.workspace;
+    let cases = [
+        ("a file", &plain, root.join("input.txt"), root, true),
+        ("a relative name", &plain, "input.txt".into(), root, true),
+        ("another file", &by_path, root.join("input.txt"), root, true),
+        (
+            "another call",
+            &by_call,
+            root.join("secret.txt"),
+            root,
+            true,
+        ),
+        ("a rule", &by_path, root.join("secret.txt"), root, false),
+        (
+            "a rule, relative",
+            &by_path,
+            "secret.txt".into(),
+            root,
+            false,
+        ),
+        ("a rule, by link", &by_path, root.join("link"), root, false),
+        (
+            "a remembered call",
+            &by_call,
+            root.join("input.txt"),
+            root,
+            false,
+        ),
+        (
+            "a remembered call, relative",
+            &by_relative_call,
+            "input.txt".into(),
+            root,
+            false,
+        ),
+        ("a secret file", &plain, root.join(".env"), root, false),
+        (
+            "a link out",
+            &plain,
+            root.join("escape/input.txt"),
+            root,
+            false,
+        ),
+        (
+            "outside",
+            &plain,
+            outside.workspace.join("input.txt"),
+            root,
+            false,
+        ),
+        (
+            "another root",
+            &plain,
+            root.join("input.txt"),
+            &outside.workspace,
+            false,
+        ),
+    ];
+    let check = |stage: &str| {
+        for (case, policy, file, root, allowed) in &cases {
+            let result = policy.evaluate_request(&request(file.clone(), root));
+            assert_eq!(result.is_allow(), *allowed, "{stage}, {case}: {result:?}");
+        }
+    };
+    enter_run(&recorded.workspace, &recorded.workspace, &[], &[]);
+    check("recorded");
+    leave_run();
+
+    let branch = start_branch(BranchPlan {
+        tape: EventTape::load(&recorded.tapes.join(TAPE_FILE_NAME)).unwrap(),
+        live_after_calls: 0,
+        workspace: location(&isolated.workspace),
+        state_root: isolated.markers.join("boundary-state"),
+        host_state_roots: Vec::new(),
+        prompt_edits: Vec::new(),
+    })
+    .unwrap();
+    let scope = branch.scope().enter();
+    enter_run(&isolated.workspace, &isolated.workspace, &[], &[]);
+    check("replayed");
+    leave_run();
+    drop(scope);
+    branch.finish();
+}
+
 fn source(scope: &str) -> String {
     r#"
 import { agent_loop } from "std/agent/loop"

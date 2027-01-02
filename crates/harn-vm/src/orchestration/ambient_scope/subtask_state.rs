@@ -82,6 +82,7 @@ pub(super) const CAPTURED_THREAD_LOCAL_PROJECTION: &[&str] = &[
     "ACTIVE_SESSION_RUNTIME",
     "ACTIVE_TRACING_RUNTIME",
     "ACTIVE_AGENT_HOST_SESSION_RUNTIME",
+    "INHERITED_DISPATCH",
 ];
 
 /// One structural contract for state that must cross a subtask thread boundary.
@@ -109,6 +110,8 @@ pub(super) struct SubtaskAmbientState {
     session_runtime: Arc<crate::agent_sessions::AgentSessionRuntime>,
     tracing_runtime: Arc<crate::tracing::TracingRuntime>,
     agent_host_session_runtime: Arc<crate::llm::agent_session_host::AgentHostSessionRuntime>,
+    /// Work a taped tool call starts is part of that call's recording.
+    recorded_dispatch: crate::llm::agent_host_primitives::tool_tape::RecordedDispatch,
 }
 
 impl SubtaskAmbientState {
@@ -143,6 +146,7 @@ impl SubtaskAmbientState {
             agent_host_session_runtime: clone_via_swap(
                 crate::llm::agent_session_host::swap_active_agent_host_session_runtime,
             ),
+            recorded_dispatch: crate::llm::agent_host_primitives::tool_tape::current_dispatch(),
         }
     }
 
@@ -262,6 +266,10 @@ impl SubtaskAmbientState {
         swap_slot(
             &mut self.agent_host_session_runtime,
             crate::llm::agent_session_host::swap_active_agent_host_session_runtime,
+        );
+        swap_slot(
+            &mut self.recorded_dispatch,
+            crate::llm::agent_host_primitives::tool_tape::swap_inherited_dispatch,
         );
     }
 }

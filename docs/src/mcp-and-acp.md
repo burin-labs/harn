@@ -698,7 +698,7 @@ The ACP server supports these JSON-RPC methods:
 | `session/revoke_reminder` | Revoke a pending bridge reminder before delivery |
 | `session/cancel` | Cancel the currently running prompt |
 | `session/cancel_tool_call` | Cancel a tool call or its background command without tearing down the session |
-| `session/truncate` | Truncate the session transcript to a requested prefix |
+| `session/truncate` | Truncate the session transcript to a requested prefix, or remove its unanswered last prompt |
 | `session/rollback` | Roll back the last completed prompt turn, including tracked filesystem pre-images |
 | `session/redo` | Reapply the most recent rollback while the redo stack is still valid |
 | `session/close` | Close a session and cancel any active prompt |
@@ -795,9 +795,15 @@ empty `prompt`. Harn continues the message with the content it was saved with,
 attachments included. It is an error when no unanswered message has that id.
 
 The response has `saved: true` and the prompt's `messageIndex`, the number of
-messages before it. `session/truncate` with that number as `keepFirst` takes the
-prompt back before its turn: it leaves the history, and its text stays in the
-store's event log.
+messages before it. `session/truncate` with the prompt's `messageId` in place of
+`keepFirst` takes the prompt back: it leaves the history, and its text stays in
+the store's event log. A prompt that already has a reply is refused. While a turn
+runs, the request is refused at once and the turn goes on; send `session/cancel`
+first to take back the prompt it is answering.
+
+`session/load` and `session/resume` answer with `unansweredMessageId` when the
+session ends with a prompt that nothing has answered. A client can show that
+prompt as unanswered, continue it or remove it.
 
 For the cases above, the response has `saved: false` with a `reason`, and the
 turn saves the prompt. Saving the same prompt again changes nothing. The same

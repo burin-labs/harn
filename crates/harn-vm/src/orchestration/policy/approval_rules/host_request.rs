@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::{
     evaluate_tool_approval_request, first_string, EvaluationContext, PolicyAction,
@@ -85,7 +85,7 @@ impl ToolApprovalRequest {
         if let Some(boundary) = &self.workspace_boundary {
             if boundary.root.contains('\0')
                 || !Path::new(&boundary.root).is_absolute()
-                || !Path::new(&boundary.root).is_dir()
+                || !self.workspace_root().is_some_and(|root| root.is_dir())
             {
                 return Err(
                     "workspace_boundary.root must name an existing absolute directory".into(),
@@ -93,6 +93,13 @@ impl ToolApprovalRequest {
             }
         }
         Ok(())
+    }
+
+    /// The directory the boundary stands for: in a replay, the copy of the
+    /// recorded workspace, which the request's paths resolve into as well.
+    fn workspace_root(&self) -> Option<PathBuf> {
+        let boundary = self.workspace_boundary.as_ref()?;
+        crate::run_tape::workspace_path(PathBuf::from(&boundary.root)).ok()
     }
 
     fn path_parameters(&self) -> Vec<String> {
@@ -165,16 +172,13 @@ pub(super) fn request_context(request: &ToolApprovalRequest) -> EvaluationContex
         .tool_annotations
         .as_ref()
         .map(|value| value.arg_schema.path_params.as_slice());
-    let owned_paths = request.workspace_boundary.as_ref().map(|boundary| {
+    let workspace = request.workspace_root();
+    let owned_paths = workspace.as_deref().map(|workspace| {
         let annotations = request
             .tool_annotations
             .clone()
             .or_else(|| super::super::current_tool_annotations(&request.tool_name));
-        super::path_inputs::classify(
-            &request.arguments,
-            annotations.as_ref(),
-            Path::new(&boundary.root),
-        )
+        super::path_inputs::classify(&request.arguments, annotations.as_ref(), workspace)
     });
     if let Some(annotations) = &request.tool_annotations {
         set_owned_annotations(&mut context, annotations);
@@ -189,8 +193,8 @@ pub(super) fn request_context(request: &ToolApprovalRequest) -> EvaluationContex
     }
     // Capture only current arguments and host-owned facts. Historical receipt
     // aliases absorbed below cannot enlarge a remembered invocation.
-    context.invocation_sha256 = request.workspace_boundary.as_ref().and_then(|boundary| {
-        super::invocation_memory::digest(&context, &request.arguments, Path::new(&boundary.root))
+    context.invocation_sha256 = workspace.as_deref().and_then(|workspace| {
+        super::invocation_memory::digest(&context, &request.arguments, workspace)
     });
     context.absorb_host_value(&request.arguments);
     let policy_context = request
@@ -287,7 +291,7 @@ fn set_owned_paths(
     context.path_entries = paths.to_vec();
     context.path_candidates = paths
         .iter()
-        .flat_map(|path| path.policy_candidates())
+        .flat_map(super::path_inputs::rule_names)
         .collect();
     super::dedup(&mut context.path_candidates);
 }

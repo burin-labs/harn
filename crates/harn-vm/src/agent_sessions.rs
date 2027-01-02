@@ -81,7 +81,7 @@ pub(crate) use saved_prompt::{
     inject_opening_message, prompt_save_facts, prompt_says, shows_waiting_prompt, waiting_prompt,
     withdraw_saved_prompt,
 };
-pub use saved_prompt::{saved_prompt_index, settle_saved_prompt};
+pub use saved_prompt::{saved_prompt_index, settle_saved_prompt, unanswered_prompt};
 pub use subscribers::{append_subscriber, subscriber_count, subscribers_for, SessionSubscriber};
 const LIVE_CLIENT_EVENT_KIND: &str = "live_session_client";
 const LIVE_CLIENT_PERMISSION_EVENT_KIND: &str = "live_session_permission_route";
@@ -1277,7 +1277,7 @@ pub use durable_fork::{
     fork_canonical, fork_canonical_retained, CanonicalForkError, CanonicalForkResult,
 };
 use truncation::truncate_state;
-pub use truncation::{trim, truncate, truncate_canonical};
+pub use truncation::{remove_unanswered_prompt, trim, truncate, truncate_canonical};
 
 mod pop_last_assistant;
 pub use pop_last_assistant::pop_last_if_assistant;
