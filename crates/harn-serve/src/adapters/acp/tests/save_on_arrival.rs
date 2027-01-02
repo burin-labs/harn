@@ -565,11 +565,9 @@ async fn a_prompt_saved_ahead_reaches_the_model_like_an_ordinary_one() {
 }
 
 /// Answer `blocks` in a project of its own. Returns what the model was given
-/// and the stored prompts.
-async fn turn(
-    blocks: &[serde_json::Value],
-    way: &str,
-) -> (serde_json::Value, Vec<serde_json::Value>) {
+/// and the stored prompts. The project's path and the random value Harn puts
+/// into its own messages differ between any two turns, so they are left out.
+async fn turn(blocks: &[serde_json::Value], way: &str) -> (String, Vec<serde_json::Value>) {
     let mut served = Served::start().await;
     let mut params = serde_json::json!({"messageId": "m1", "prompt": blocks});
     if way == "on arrival" {
@@ -600,5 +598,12 @@ async fn turn(
         serde_json::json!([]),
         "the model was given the prompt"
     );
+    let project = served.dir.path().to_string_lossy();
+    let given = given.to_string().replace(project.as_ref(), "project");
+    let mut parts = given.split(r#"nonce=\""#);
+    let first = parts.next().unwrap_or_default().to_string();
+    let given = parts.fold(first, |text, part| {
+        text + part.trim_start_matches(|c: char| c != '\\')
+    });
     (given, served.stored_contents().await)
 }
