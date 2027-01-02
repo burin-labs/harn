@@ -72,6 +72,10 @@ impl SandboxBackend for Backend {
         nested::process_is_sandboxed()
     }
 
+    fn admits_own_servers_behind_proxy() -> bool {
+        own_listeners::admitted()
+    }
+
     fn filesystem_available() -> bool {
         Self::available() && parent_environment::available()
     }

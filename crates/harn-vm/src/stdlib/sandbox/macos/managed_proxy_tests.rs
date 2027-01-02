@@ -6,6 +6,7 @@
 //! the host's other IPv4 addresses.
 
 use super::*;
+use crate::stdlib::sandbox::{ProcessSandboxDenialReporting, ProcessSandboxNetwork};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::time::Duration;
@@ -87,6 +88,33 @@ fn earlier_server() {
     let _ = std::io::Read::read(&mut std::io::stdin(), &mut [0u8; 1]);
 }
 
+/// Run [`earlier_server`] in its own process. With `marked` it carries this
+/// run's lineage marker, as every child behind the proxy does.
+fn start_server(marked: bool) -> (std::process::Child, u16, u16) {
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command
+        .args([NAME, "--exact", "--nocapture", "--test-threads=1"])
+        .env(EARLIER, "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped());
+    if marked {
+        command.env(
+            crate::stdlib::sandbox::process_output::CHILD_LINEAGE_ENV,
+            crate::stdlib::sandbox::process_output::child_lineage(),
+        );
+    }
+    let mut server = command.spawn().unwrap();
+    let (own, shared) =
+        std::io::BufRead::lines(std::io::BufReader::new(server.stdout.take().unwrap()))
+            .map_while(Result::ok)
+            .find_map(|line| {
+                let (own, shared) = line.strip_prefix("EARLIER_PORT ")?.trim().split_once(' ')?;
+                Some((own.parse().ok()?, shared.parse().ok()?))
+            })
+            .expect("the server reports its ports");
+    (server, own, shared)
+}
+
 #[test]
 fn managed_proxy_is_the_only_destination() {
     if std::env::var_os(EARLIER).is_some() {
@@ -145,26 +173,13 @@ fn managed_proxy_is_the_only_destination() {
     }
 
     let executable = std::env::current_exe().unwrap();
-    // Carries this run's lineage marker, as every child behind the proxy does.
-    let mut earlier = std::process::Command::new(&executable)
-        .args([NAME, "--exact", "--nocapture", "--test-threads=1"])
-        .env(EARLIER, "1")
-        .env(
-            crate::stdlib::sandbox::process_output::CHILD_LINEAGE_ENV,
-            crate::stdlib::sandbox::process_output::child_lineage(),
-        )
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let (earlier_port, shared_port): (u16, u16) =
-        std::io::BufRead::lines(std::io::BufReader::new(earlier.stdout.take().unwrap()))
-            .map_while(Result::ok)
-            .find_map(|line| {
-                let (own, shared) = line.strip_prefix("EARLIER_PORT ")?.trim().split_once(' ')?;
-                Some((own.parse().ok()?, shared.parse().ok()?))
-            })
-            .expect("the earlier server reports its ports");
+    let (mut earlier, earlier_port, shared_port) = start_server(true);
+    // Another program's server, where `unrelated` is one this process holds.
+    let (mut foreign, foreign_port, _) = start_server(false);
+    targets.insert(
+        "another_process_server".into(),
+        SocketAddr::from(([127, 0, 0, 1], foreign_port)),
+    );
     targets.insert(
         "earlier_command_server".into(),
         SocketAddr::from(([127, 0, 0, 1], earlier_port)),
@@ -184,6 +199,7 @@ fn managed_proxy_is_the_only_destination() {
         ..Default::default()
     };
     let mut measured = BTreeMap::new();
+    let mut reported = BTreeMap::new();
     for loopback in [true, false] {
         let mut policy = macos_policy_with_workspace_ops(&["read_text"]);
         policy.side_effect_level = Some("network".into());
@@ -191,6 +207,11 @@ fn managed_proxy_is_the_only_destination() {
         policy.read_only_roots = vec![executable.parent().unwrap().display().to_string()];
         policy.process_sandbox.allow_tcp_loopback = loopback;
         policy.process_network_proxy = Some(endpoints);
+        let report = ProcessSandboxNetwork::capture(
+            ProcessSandboxDenialReporting::InferredOnly,
+            Some(&policy),
+            false,
+        );
         let output = Backend::run_to_output(
             &executable.display().to_string(),
             &strings([NAME, "--exact", "--nocapture", "--test-threads=1"]),
@@ -211,24 +232,39 @@ fn managed_proxy_is_the_only_destination() {
         // A datagram is reached only if it arrived.
         let mut buffer = [0u8; 16];
         result.insert("udp_same_port".into(), udp.recv_from(&mut buffer).is_ok());
-        measured.insert(if loopback { "loopback" } else { "public" }, result);
+        let grant = if loopback { "loopback" } else { "public" };
+        measured.insert(grant, result);
+        reported.insert(grant, report);
     }
     drop(proxy);
-    drop(earlier.stdin.take());
-    earlier.wait().unwrap();
+    for server in [&mut earlier, &mut foreign] {
+        drop(server.stdin.take());
+        server.wait().unwrap();
+    }
 
+    // Under the strict profile a command reaches only the proxy. Which profile
+    // it got is measured, and the report must agree.
+    let reaches_own_servers = measured["loopback"]["own_listener_connect"];
+    eprintln!("own servers reachable behind the proxy: {reaches_own_servers}");
     let expected = |loopback: bool| {
         let mut expected = BTreeMap::from([
             ("proxy_http".to_string(), true),
             ("proxy_socks".to_string(), true),
             ("unrelated_loopback".to_string(), false),
+            ("another_process_server".to_string(), false),
             ("ipv6_same_port".to_string(), false),
             ("udp_same_port".to_string(), false),
             // A loopback grant reaches the run's own servers directly: one
             // the command opened, and one an earlier command left running.
             ("own_listener_bind".to_string(), loopback),
-            ("own_listener_connect".to_string(), loopback),
-            ("earlier_command_server".to_string(), loopback),
+            (
+                "own_listener_connect".to_string(),
+                loopback && reaches_own_servers,
+            ),
+            (
+                "earlier_command_server".to_string(),
+                loopback && reaches_own_servers,
+            ),
             ("own_port_shared_with_foreign".to_string(), false),
         ]);
         if lan.is_some() {
@@ -242,6 +278,17 @@ fn managed_proxy_is_the_only_destination() {
         (expected, false, lan.map(|_| false)),
         "lan={lan:?} targets={targets:?}"
     );
+    for (grant, tcp_loopback) in [("loopback", reaches_own_servers), ("public", false)] {
+        assert_eq!(
+            reported[grant],
+            ProcessSandboxNetwork::Policy {
+                direct_network: false,
+                tcp_loopback,
+                managed_proxy: true,
+            },
+            "{grant}"
+        );
+    }
 }
 
 /// Ports with no live proxy behind them name whatever listens there, so the

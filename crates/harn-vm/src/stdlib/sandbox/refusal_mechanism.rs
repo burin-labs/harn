@@ -115,6 +115,8 @@ impl ProcessSandboxMechanism {
                  Gradle, MSBuild) need one or both",
                 if grants.tcp_loopback {
                     "granted"
+                } else if grants.tcp_loopback_withheld {
+                    "granted by the policy, but this host admits only the managed network proxy"
                 } else {
                     "not granted (allow_tcp_loopback / --allow-process-loopback)"
                 },
@@ -165,6 +167,9 @@ impl ProcessSandboxMechanism {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProcessSandboxGrants {
     pub tcp_loopback: bool,
+    /// The policy grants TCP loopback and this host could not admit it, so
+    /// granting it again would not help.
+    pub tcp_loopback_withheld: bool,
     pub unix_socket_roots: Vec<String>,
     pub ssh_agent_socket: Option<String>,
     /// The policy lets its child processes write nowhere: a read-only role
@@ -179,9 +184,10 @@ pub struct ProcessSandboxGrants {
 
 impl ProcessSandboxGrants {
     pub fn from_policy(policy: &CapabilityPolicy) -> Self {
+        let network = super::super::policy::ProcessNetworkGrant::for_policy(policy);
         Self {
-            tcp_loopback: super::super::policy::ProcessNetworkGrant::for_policy(policy)
-                .tcp_loopback(),
+            tcp_loopback: network.tcp_loopback(),
+            tcp_loopback_withheld: network.loopback_withheld(),
             unix_socket_roots: policy.process_sandbox.unix_socket_roots.clone(),
             ssh_agent_socket: policy.process_sandbox.ssh_agent_socket.clone(),
             child_writes_withheld: !policy.children_may_write(),
