@@ -124,7 +124,7 @@ fn normalize_tool_args_coerces_schema_guided_scalars_and_lists() {
 fn normalize_tool_args_reads_json_text_only_where_an_object_is_the_one_choice() {
     let tools = crate::schema::json_to_vm_value(&json!({"tools": [{
         "name": "submit",
-        "parameters": {"type": "object", "properties": {
+        "inputSchema": {"type": "object", "properties": {
             "loose": {"type": "object"},
             "typed": {"type": "object", "properties": {"inner": {"type": "object"}}},
             "nullable": {"type": ["object", "null"]},
