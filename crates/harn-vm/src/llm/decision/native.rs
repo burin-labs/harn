@@ -156,6 +156,16 @@ impl DecisionBackend for NativeDecisionBackend {
             .map_err(|_| DecisionTransportError::AuthorityDenied)?;
         crate::llm::ensure_real_llm_allowed(request.provider)
             .map_err(|_| DecisionTransportError::AuthorityDenied)?;
+        if crate::llm::api::inference_boundary::effective(None).is_some() {
+            crate::llm::api::inference_boundary::confirm_model_location(
+                request.provider,
+                request.model,
+            )
+            .await
+            .map_err(|_| DecisionTransportError::TransportFailed {
+                diagnostic: "native decision request failed".into(),
+            })?;
+        }
         let boundary_rule = crate::llm::api::inference_boundary::preflight(
             None,
             request.provider,

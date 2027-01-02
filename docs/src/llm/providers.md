@@ -1529,7 +1529,19 @@ exposure as `literal` and `in_process`, without its value.
 
 `local_only` admits only cataloged local runtimes whose resolved endpoint is
 loopback (`localhost`, `127.0.0.0/8`, or `::1`). A provider marked local with
-a remote base URL is refused. `hosted_open_weight` also admits hosted routes
+a remote base URL is refused. An Ollama model counts as local only when Ollama's
+model list holds exactly that model, names no `remote_host` for it, and the name
+has no `cloud` tag. Harn reads the list before every model request, also when
+another local provider points at an Ollama server. A model that isn't listed, or
+a list that can't be read, is refused with
+`inference_boundary.model_location_unknown`. So is a local server that times out
+or fails when Harn asks whether it is Ollama, and a local route that a
+managed-supply gateway reports. An admission preview makes no
+request, so it can't answer this. A model that Ollama runs on another server
+needs `any_hosted` with `allow_training_discounts`. Any other local server counts
+by its address alone, and such a server can itself use other computers.
+
+`hosted_open_weight` also admits hosted routes
 whose model row explicitly declares `open_weight = true`; `any_hosted` admits
 other hosted routes. Hosted routes still need a cataloged no-training default,
 an applied per-request no-training control, or explicit permission for a

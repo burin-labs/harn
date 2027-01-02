@@ -268,6 +268,27 @@ pub(crate) fn resolve_for_boundary(
     }
     .to_string();
 
+    // The catalog's facts describe the local server, not one it passes on to.
+    if boundary.is_some() && super::inference_boundary::local_facts_refuted(provider, model) {
+        return DataControlsPlan {
+            body_writes: Vec::new(),
+            headers: Vec::new(),
+            receipt: DataControlsReceipt {
+                requested_posture,
+                outcome: DataControlsOutcome::ProviderUnresearched,
+                provider: provider.to_string(),
+                model: model.to_string(),
+                training_default: None,
+                account_confirmation_applied: false,
+                control_scope: None,
+                applied: Vec::new(),
+                note: None,
+                inference_boundary_rule: None,
+                inference_catalog_evidence: None,
+            },
+        };
+    }
+
     let trusted = boundary.map(|_| crate::llm_config::trusted_data_controls(provider, model));
     let endpoint_scope = trusted
         .as_ref()

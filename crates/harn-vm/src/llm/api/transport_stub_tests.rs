@@ -24,6 +24,7 @@ mod effective_effort;
 mod gemini_generate_content;
 mod inference_boundary_tests;
 mod metered_redirects;
+mod model_location;
 mod ollama_openai_compat;
 mod rejected_key;
 pub(crate) use ollama_openai_compat::read_http_request;

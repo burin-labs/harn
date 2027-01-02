@@ -432,7 +432,7 @@ use self::trace::trace_llm_call;
 
 pub use self::api::{
     normalize_ollama_keep_alive, ollama_readiness, ollama_readiness_for_provider,
-    OllamaReadinessOptions, OllamaReadinessResult, OllamaWarmupResult,
+    OllamaListedModel, OllamaReadinessOptions, OllamaReadinessResult, OllamaWarmupResult,
 };
 
 #[cfg(feature = "llm-bench-internals")]

@@ -9,6 +9,7 @@ use super::errors::{LlmErrorKind, LlmErrorReason};
 
 pub(super) mod account;
 mod admission;
+mod location;
 pub use account::{
     capture_process_attestations, ProviderAccountAttestation, HOST_ACCOUNT_ATTESTATIONS_ENV,
 };
@@ -28,6 +29,7 @@ enum DenialRule {
     UnknownProvider,
     UntrustedLocalEndpoint,
     WireRouteChanged,
+    ModelLocationUnknown,
 }
 
 impl DenialRule {
@@ -41,6 +43,7 @@ impl DenialRule {
             Self::UnknownProvider => "inference_boundary.catalog_provider_unknown",
             Self::UntrustedLocalEndpoint => "inference_boundary.local_endpoint_untrusted",
             Self::WireRouteChanged => "inference_boundary.wire_route_changed",
+            Self::ModelLocationUnknown => "inference_boundary.model_location_unknown",
         }
     }
 
@@ -90,6 +93,11 @@ impl From<BoundaryDenial> for VmError {
         VmError::Thrown(VmValue::dict(fields))
     }
 }
+
+use location::ModelLocation;
+#[cfg(test)]
+pub(super) use location::TEST_READ_TIMEOUT;
+pub(crate) use location::{confirm as confirm_model_location, local_facts_refuted};
 
 pub(crate) use harn_llm::inference::parse_host_boundary;
 #[doc(inline)]
@@ -184,6 +192,11 @@ pub(crate) fn governing_rule(
     controls: &DataControlsReceipt,
 ) -> Result<&'static str, BoundaryDenial> {
     let evidence = catalog_evidence(provider, model, true)?;
+    let location = location::confirmed(provider, model);
+    let proven_here = location == Some(ModelLocation::ThisComputer);
+    if !proven_here && (location.is_some() || evidence.local_runtime) {
+        return not_proven_here(boundary, provider, model, location);
+    }
     let facts = RouteFacts {
         local: evidence.local_runtime,
         open_weight: evidence.open_weight,
@@ -201,6 +214,60 @@ pub(crate) fn governing_rule(
             denial.message.push_str(note);
         }
         denial
+    })
+}
+
+/// The rule for a route a gateway serves. Its local servers run on the
+/// gateway's computer, so what this process knows about its own proves nothing.
+pub(crate) fn served_rule(
+    boundary: InferenceBoundary,
+    provider: &str,
+    model: &str,
+    controls: &DataControlsReceipt,
+) -> Result<&'static str, BoundaryDenial> {
+    let rule = governing_rule(boundary, provider, model, controls)?;
+    if crate::llm_config::trusted_local_runtime(provider) == Some(true) {
+        return not_proven_here(boundary, provider, model, None);
+    }
+    Ok(rule)
+}
+
+/// A local server answers for this model, but nothing proves that the model
+/// runs here. Only a boundary that already accepts training admits it, because
+/// no confirmed statement about training covers the server behind it.
+fn not_proven_here(
+    boundary: InferenceBoundary,
+    provider: &str,
+    model: &str,
+    location: Option<ModelLocation>,
+) -> Result<&'static str, BoundaryDenial> {
+    let (rule, reason, advice) = match (boundary.reach, boundary.allow_training_discounts) {
+        (InferenceReach::AnyHosted, true) => return Ok("inference_boundary.any_hosted"),
+        (InferenceReach::AnyHosted, false) => (
+            DenialRule::TrainingUnknown,
+            "Harn can't confirm that your text isn't used for training there",
+            ", or allow training-based discounts (`allow_training_discounts`) in the privacy settings",
+        ),
+        (InferenceReach::HostedOpenWeight, _) => (
+            DenialRule::HostedOpenWeight,
+            "Harn can't confirm that it is open-weight there",
+            "",
+        ),
+        (InferenceReach::LocalOnly, _) => (
+            DenialRule::LocalOnly,
+            "the privacy settings allow only models on this computer",
+            "",
+        ),
+    };
+    Err(if location == Some(ModelLocation::RemoteHost) {
+        rule.refuse(format!(
+            "Nothing was sent. Ollama runs {model} on another server, and {reason}. Choose a model installed on this computer{advice}."
+        ))
+    } else {
+        DenialRule::ModelLocationUnknown.refuse(format!(
+            "Nothing was sent. Harn can't confirm that {provider}/{model} runs on this computer: {}.",
+            ModelLocation::explain(location)
+        ))
     })
 }
 
@@ -222,9 +289,13 @@ pub(crate) fn catalog_evidence(
             "{provider}/{model} does not resolve to a loopback endpoint"
         )));
     }
+    // The provider's server is here. The model behind it may not be.
+    let refuted = local_runtime && local_facts_refuted(provider, model);
     Ok(InferenceCatalogEvidence {
-        local_runtime,
-        open_weight: {
+        local_runtime: local_runtime && !refuted,
+        open_weight: if refuted {
+            None
+        } else {
             let (owner, identity) = crate::llm::managed_supply::logical_route(provider, model)
                 .map_err(|_| DenialRule::UnknownProvider.refuse(provider.to_string()))?;
             if enforce_host_ceiling {
@@ -328,10 +399,13 @@ pub(crate) fn preflight(
         .map_err(VmError::from)
 }
 
-pub(crate) fn preflight_chat(
+pub(crate) async fn preflight_chat(
     request: &super::options::LlmRequestPayload,
 ) -> Result<Option<&'static str>, VmError> {
     let boundary = effective_result(request.inference_boundary).map_err(VmError::Runtime)?;
+    if boundary.is_some() {
+        confirm_model_location(&request.provider, &request.model).await?;
+    }
     let controls = chat_controls(
         &request.provider,
         &request.model,

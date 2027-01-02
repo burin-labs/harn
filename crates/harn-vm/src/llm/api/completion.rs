@@ -90,6 +90,9 @@ pub(crate) async fn vm_call_completion_full(
 
     let boundary = super::inference_boundary::effective_result(opts.inference_boundary)
         .map_err(VmError::Runtime)?;
+    if boundary.is_some() {
+        super::inference_boundary::confirm_model_location(&opts.provider, &opts.model).await?;
+    }
     let controls = super::data_controls::resolve_for_boundary(
         &opts.provider,
         &opts.model,
