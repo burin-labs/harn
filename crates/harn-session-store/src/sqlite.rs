@@ -1322,13 +1322,21 @@ fn read_event(row: &rusqlite::Row) -> Result<StoredEvent, rusqlite::Error> {
 }
 
 fn load_all_events(conn: &Connection, session_id: &str) -> StoreResult<Vec<StoredEvent>> {
+    load_events_where(conn, session_id, "")
+}
+
+fn load_events_where(
+    conn: &Connection,
+    session_id: &str,
+    condition: &str,
+) -> StoreResult<Vec<StoredEvent>> {
     let mut stmt = conn
-        .prepare(
+        .prepare(&format!(
             "SELECT session_id, event_id, tenant_id, parent_event_id, actor, kind,
                     custom_kind, payload_json, tags_json, headers_json, ts_ms, ts,
                     record_hash, prev_hash, signature_json
-             FROM session_events WHERE session_id = ?1 ORDER BY event_id ASC",
-        )
+             FROM session_events WHERE session_id = ?1 {condition} ORDER BY event_id ASC",
+        ))
         .map_err(map_sql)?;
     let rows = stmt
         .query_map(params![session_id], read_event)
