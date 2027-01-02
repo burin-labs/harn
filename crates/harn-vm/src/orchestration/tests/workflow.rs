@@ -38,15 +38,12 @@ fn a_stage_option_nobody_reads_is_refused_by_name() {
         assert!(message.contains("sytem"), "{message}");
         assert!(!message.contains("Be brief."), "{message}");
     }
-    for graph in [
-        serde_json::json!({"loop_until_done": "Be brief.", "act": {"mode": "llm"}}),
-        // Beside named nodes, nothing reads a model for the whole flow.
-        serde_json::json!({"model": "Be brief.", "nodes": {"act": {"mode": "llm"}}}),
-    ] {
-        let option = graph.as_object().unwrap().keys().next().unwrap().clone();
-        let message = refusal(graph);
+    // Beside named nodes, nothing reads a model for the whole flow.
+    let (stage, nodes) = (serde_json::json!({}), serde_json::json!({"act": {}}));
+    for (option, key, stages) in [("loop_until_done", "act", stage), ("model", "nodes", nodes)] {
+        let message = refusal(serde_json::json!({option: "Be brief.", key: stages}));
         assert!(message.contains("workflow option"), "{message}");
-        assert!(message.contains(&option), "{message}");
+        assert!(message.contains(option), "{message}");
         assert!(!message.contains("Be brief."), "{message}");
     }
     // The shorthand reads a check's text beside the stage; a full node doesn't.
