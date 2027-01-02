@@ -115,6 +115,12 @@ async fn read_canonical_session_prefix(
         });
     }
 
+    let store_error = |error: StoreError| {
+        VmError::Runtime(format!(
+            "canonical session store read {session_id}: {error}"
+        ))
+    };
+    let cuts = store.cuts(session_id).await.map_err(store_error)?;
     let mut events = Vec::new();
     let mut hydration = crate::agent_session_journal::TranscriptHydration::default();
     let mut event_count = 0;
@@ -132,11 +138,7 @@ async fn read_canonical_session_prefix(
                 },
             )
             .await
-            .map_err(|error| {
-                VmError::Runtime(format!(
-                    "canonical session store read {session_id}: {error}"
-                ))
-            })?;
+            .map_err(store_error)?;
         for stored in page.events {
             if stored.session_id != session_id
                 || Some(stored.event_id) > checkpoint.last_event_id
@@ -151,6 +153,9 @@ async fn read_canonical_session_prefix(
             last_event_id = Some(stored.event_id);
             chain_root = chain_root_fold(&chain_root, stored.source_record_hash());
             hydration.absorb(&stored);
+            if cuts.removed(stored.event_id) {
+                continue;
+            }
             // Projection remains private until the complete prefix is validated.
             if let Some(event) = publication::RestoreProjection::from_stored(session_id, &stored) {
                 events.push(event);

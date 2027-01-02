@@ -78,6 +78,15 @@ async fn truncate_canonical_to(
         .read_all(id)
         .await
         .map_err(|error| VmError::Runtime(format!("canonical session truncate: {error}")))?;
+    let places: Vec<(Option<String>, _)> = events
+        .iter()
+        .map(|event| {
+            (
+                event.headers.get("source_event_id").cloned(),
+                event.event_id,
+            )
+        })
+        .collect();
     let hydrated = crate::agent_session_journal::hydrate_events(events);
     // Reloading the stored history lets go of a prompt saved on arrival. It is
     // held again below unless the truncation took it out of the store.
@@ -100,6 +109,18 @@ async fn truncate_canonical_to(
     if let Some(outcome) = &outcome {
         let result = &outcome.result;
         if result.removed_turn_count > 0 {
+            // Messages a summary stands for have no row of their own in the
+            // history. Cutting to the very start takes them along.
+            let first_removed = match result.kept_turn_count {
+                0 => places.iter().find(|(source, _)| source.is_some()),
+                kept => hydrated
+                    .source_event_ids
+                    .iter()
+                    .skip(kept)
+                    .find(|source| source.is_some())
+                    .and_then(|first| places.iter().find(|(source, _)| source == first)),
+            };
+            let cut_from = first_removed.map(|(_, event_id)| *event_id);
             let event = crate::agent_session_journal::messages_replaced_event(
                 messages_json(id),
                 None,
@@ -108,6 +129,7 @@ async fn truncate_canonical_to(
                     .into_iter()
                     .take(result.kept_turn_count)
                     .collect(),
+                cut_from,
             );
             if let Err(error) = store.append(id, event).await {
                 store_transcript(id, previous).map_err(VmError::Runtime)?;

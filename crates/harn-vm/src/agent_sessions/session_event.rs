@@ -55,6 +55,9 @@ pub(crate) struct CompactionRecord {
     pub summary: Option<String>,
     #[serde(default)]
     pub source_event_ids: Vec<Option<String>>,
+    /// Set when the history was cut, see [`harn_session_store::HistoryCuts`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut_from_event_id: Option<harn_session_store::EventId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

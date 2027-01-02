@@ -547,6 +547,10 @@ pub trait SessionStore: Send + Sync {
             }
         }
     }
+    /// The rows of this chat that a cut took out of its history.
+    async fn cuts(&self, session_id: &str) -> StoreResult<crate::HistoryCuts> {
+        Ok(crate::HistoryCuts::of(&self.read_all(session_id).await?))
+    }
     /// Acknowledge durable rows through the same contract on every transport.
     /// This read makes no claim about pending producer journals; their owner
     /// must flush before requiring an acknowledgement for a newly emitted event.

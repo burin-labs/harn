@@ -27,6 +27,7 @@ pub struct CanonicalHistoryBoundaries {
 
 impl CanonicalHistoryBoundaries {
     pub(crate) fn from_events(session_id: &str, events: &[StoredEvent]) -> Self {
+        let cuts = crate::HistoryCuts::of(events);
         Self {
             tip: events.last().map_or_else(
                 || CanonicalSessionBoundary::empty(session_id),
@@ -35,6 +36,7 @@ impl CanonicalHistoryBoundaries {
             positions: events
                 .iter()
                 .enumerate()
+                .filter(|(_, event)| !cuts.removed(event.event_id))
                 .filter_map(|(index, event)| {
                     event
                         .headers

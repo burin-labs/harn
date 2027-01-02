@@ -438,6 +438,7 @@ pub(crate) fn canonical_prompt_snapshot(
         messages,
         summary: prompt_state_json(id).summary,
         source_event_ids,
+        cut_from_event_id: None,
     })
 }
 

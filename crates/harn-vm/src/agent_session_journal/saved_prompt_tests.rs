@@ -2,6 +2,8 @@ use serde_json::{json, Value};
 
 use super::*;
 
+mod cut_history;
+
 const SESSION: &str = "saved-prompt";
 
 struct Project {
