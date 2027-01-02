@@ -11,12 +11,22 @@ use super::*;
 const CALL_COST_USD: f64 = 0.02;
 const CAP_USD: f64 = 0.03;
 
-struct MockModeGuard;
+pub(super) struct MockModeGuard;
 
 impl Drop for MockModeGuard {
     fn drop(&mut self) {
         harn_vm::llm::clear_cli_llm_mock_mode();
     }
+}
+
+pub(super) fn install_mocks<'a>(
+    replies: impl Iterator<Item = &'a serde_json::Value>,
+) -> MockModeGuard {
+    let mocks = replies
+        .map(|reply| harn_vm::llm::parse_llm_mock_value(reply).expect("mock fixture"))
+        .collect();
+    harn_vm::llm::install_cli_llm_mocks(mocks);
+    MockModeGuard
 }
 
 /// Each model call costs exactly `CALL_COST_USD`, so the arithmetic is the
