@@ -97,6 +97,41 @@ fn a_prefix_takes_the_local_model_check_from_the_recording() {
     assert!(replay.finish().divergence.is_some());
 }
 
+/// A check that a tool makes is part of the tool's result. The tape doesn't
+/// hold it separately, and a branch serves the tool without asking the server.
+#[test]
+fn a_model_check_inside_a_tool_is_served_with_the_tool() {
+    use crate::llm::agent_host_primitives::tool_tape::run_recorded;
+
+    let _lock = PROCESS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+    let tmp = replay_fixture();
+    let (server, hits) = model_server();
+    let args = serde_json::json!({});
+    {
+        let _guard = record_full(tmp.path());
+        record_llm_call(&request("one"), &result("a", Some("t1")));
+        let tool = run_recorded(begin_tool_call("t1", "write", &args, false), async {
+            let found = capabilities::ensure_runtime_probe("llamacpp", "m").await?;
+            Ok(VmValue::Bool(found))
+        });
+        let endpoint = RuntimeProviderEndpointOverrides::single("llamacpp", server).unwrap();
+        let checked = runtime().block_on(with_endpoints(None, None, endpoint, tool));
+        assert!(matches!(checked, Ok(VmValue::Bool(true))));
+        record_llm_call(&request("two"), &result("b", None));
+    }
+    let tape = std::fs::read_to_string(tmp.path().join(TAPE_FILE_NAME)).unwrap();
+    assert!(!tape.contains("capability_probe"));
+
+    let replay = branch(tmp.path(), 1, tmp.path());
+    serve_llm_call(&request("one")).unwrap().unwrap();
+    let ToolServe::Served(outcome, ..) = serve_tool_call("t1", "write", &args) else {
+        panic!("the branch stopped at the tool");
+    };
+    assert_eq!(outcome, ok(serde_json::json!(true)));
+    assert!(replay.finish().divergence.is_none());
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "only the recording asked");
+}
+
 /// The program keeps the recorded folder names. The host is asked about the
 /// working copy, and its answer comes back in the recorded names. Text that
 /// mentions either folder passes unchanged both ways.

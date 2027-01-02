@@ -56,7 +56,7 @@ pub(crate) async fn host_agent_dispatch_tool_call(
     run_recorded(recording, live).await
 }
 
-async fn run_recorded(
+pub(crate) async fn run_recorded(
     mut recording: Option<ToolCallRecording>,
     live: impl std::future::Future<Output = Result<VmValue, VmError>>,
 ) -> Result<VmValue, VmError> {
