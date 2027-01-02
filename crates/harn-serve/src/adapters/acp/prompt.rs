@@ -591,6 +591,7 @@ impl AcpServer {
                 output.clone(),
                 owner,
                 super::delivery::PromptReceipts::new(
+                    &session_id,
                     self.concurrent_controls.pending_prompts.clone(),
                     self.output.clone(),
                 ),

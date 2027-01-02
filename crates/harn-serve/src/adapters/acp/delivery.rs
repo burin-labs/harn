@@ -85,21 +85,27 @@ pub(super) enum DeliveryRoute {
     Enqueued { session_id: String },
 }
 
-/// Answers a pending prompt when a loop checkpoint inserts its message.
+/// Answers a chat's pending prompt when a loop checkpoint inserts its message.
+/// The loop may run the chat's work under another session id, such as a fork's.
 #[derive(Clone)]
 pub(super) struct PromptReceipts {
+    chat: String,
     pending: PendingPrompts,
     output: AcpOutput,
 }
 
 impl PromptReceipts {
-    pub(super) fn new(pending: PendingPrompts, output: AcpOutput) -> Self {
-        Self { pending, output }
+    pub(super) fn new(chat: &str, pending: PendingPrompts, output: AcpOutput) -> Self {
+        Self {
+            chat: chat.to_string(),
+            pending,
+            output,
+        }
     }
 
-    pub(super) fn inserted(&self, session_id: &str, message_id: &str) {
+    pub(super) fn inserted(&self, message_id: &str) {
         if let Some((request_id, meta, inserted)) =
-            self.pending.take_inserted(session_id, message_id)
+            self.pending.take_inserted(&self.chat, message_id)
         {
             inserted.store(true, std::sync::atomic::Ordering::SeqCst);
             send_receipt(&self.output, &request_id, message_id, Some(meta));

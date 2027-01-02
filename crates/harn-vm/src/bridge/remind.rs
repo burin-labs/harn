@@ -262,5 +262,9 @@ pub(super) fn queued_session_remind_from_params(
     Ok(QueuedReminder {
         reminder: session_remind_payload_from_value(&reminder_value)?,
         mode,
+        session_id: params
+            .get("sessionId")
+            .and_then(|value| value.as_str())
+            .map(str::to_string),
     })
 }

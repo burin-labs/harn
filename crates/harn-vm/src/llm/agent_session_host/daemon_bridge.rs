@@ -116,6 +116,15 @@ fn host_bridge_for_session(
     .or_else(crate::llm::agent_runtime::current_host_bridge)
 }
 
+/// The sessions of the helper this loop works for, which narrow what it may
+/// take from the queue it shares with its parent chat.
+fn helper_sessions(session_id: &str, builtin_name: &str) -> Vec<String> {
+    with_session(session_id, builtin_name, |session| {
+        Ok(session.helper.clone())
+    })
+    .unwrap_or_default()
+}
+
 fn bridge_delivery_checkpoint(value: &str) -> Result<crate::bridge::DeliveryCheckpoint, VmError> {
     match value {
         "interrupt_immediate" | "interrupt" => {
@@ -240,8 +249,9 @@ async fn drain_bridge_injections_for_checkpoint(
     bridge: &crate::bridge::HostBridge,
     checkpoint: crate::bridge::DeliveryCheckpoint,
 ) -> Result<(usize, Option<&'static str>), VmError> {
+    let helper = helper_sessions(session_id, HOST_SESSION_DRAIN_BRIDGE_INJECTIONS);
     let queued = bridge
-        .take_queued_transcript_injections_for(checkpoint)
+        .take_queued_transcript_injections_for_loop(checkpoint, &helper)
         .await;
     if queued.is_empty() {
         return Ok((0, None));
@@ -391,12 +401,13 @@ async fn host_agent_session_push_bridge_injection(
         )));
     }
     let options = args.get(1).cloned().unwrap_or(VmValue::Nil);
-    let params = vm_to_json(&options);
-    if !params.is_object() {
+    let mut params = vm_to_json(&options);
+    let Some(fields) = params.as_object_mut() else {
         return Err(VmError::Runtime(format!(
             "{HOST_SESSION_PUSH_BRIDGE_INJECTION}: options must be a dict"
         )));
-    }
+    };
+    fields.insert("sessionId".to_string(), serde_json::json!(session_id));
     let Some(bridge) = host_bridge_for_session(&session_id, HOST_SESSION_PUSH_BRIDGE_INJECTION)
     else {
         return Err(VmError::Runtime(format!(
@@ -490,7 +501,7 @@ async fn host_agent_session_push_user_message(
         )));
     };
     let message_id = bridge
-        .push_queued_user_message(content.clone(), &mode)
+        .push_queued_user_message_to(&session_id, content.clone(), &mode)
         .await;
     // Accepted here, so recorded here, exactly as an ACP steer records it:
     // the typed control row is what the completion authorities and replay read.
@@ -537,7 +548,13 @@ async fn host_agent_session_pending_injections(
             "injections": [],
         })));
     };
-    Ok(json_to_vm(&bridge.pending_injections_json().await))
+    let helper = helper_sessions(&session_id, HOST_SESSION_PENDING_INJECTIONS);
+    Ok(json_to_vm(
+        &bridge
+            .injection_state()
+            .pending_injections_json_for(&helper)
+            .await,
+    ))
 }
 
 /// Revoke a queued bridge reminder before an agent checkpoint drains it.
@@ -787,6 +804,7 @@ mod operator_steer_tests {
             ),
             mode,
             delivery_owner: crate::bridge::UserMessageDeliveryOwner::Session,
+            session_id: None,
         }
     }
 
