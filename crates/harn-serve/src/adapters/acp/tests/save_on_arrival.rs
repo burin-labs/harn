@@ -574,6 +574,8 @@ async fn turn(blocks: &[serde_json::Value], way: &str) -> (String, Vec<serde_jso
         params["saveOnArrival"] = true.into();
     }
     if way == "by the host" {
+        // An earlier call has opened a session of this name.
+        harn_vm::agent_sessions::reset_session_store();
         served.session_id = "chosen-by-the-host".to_string();
         let launcher = harn_vm::security::LauncherEnvironment::from_snapshot(Default::default());
         let scope =
