@@ -1,5 +1,7 @@
 //! Graph ingestion, normalization, and capability validation.
 
+use std::sync::LazyLock;
+
 use super::*;
 
 /// Extract the raw `retry_policy.repair_prompt_builder` closure from a node's
@@ -18,7 +20,86 @@ fn retry_repair_prompt_builder_from_dict(
         .map(EqIgnored)
 }
 
+/// Stage options that only the `act` / `verify` / `repair` shorthand reads.
+const SHORTHAND_MODEL_OPTIONS: &[&str] = &[
+    "provider",
+    "model",
+    "model_tier",
+    "tier",
+    "temperature",
+    "max_tokens",
+];
+/// Three ways to name one model: a stage that uses one drops the flow's.
+const MODEL_NAMES: &[&str] = &["model", "model_tier", "tier"];
+const SHORTHAND_VERIFY_OPTIONS: &[&str] =
+    &["assert_text", "command", "expect_status", "expect_text"];
+/// The stages of the shorthand, and what it reads beside them for each one.
+const SHORTHAND_STAGES: &[&str] = &["act", "verify", "repair"];
+const SHORTHAND_FLOW_OPTIONS: &[&str] = &["mode", "done_sentinel"];
+
+/// The options every stage reads: the fields of [`WorkflowNode`], plus the ones
+/// a default node doesn't serialize. `context` is left out when unset, and
+/// [`parse_workflow_node_value`] lifts the other two by hand.
+static STAGE_OPTIONS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
+    let mut options = field_names(&WorkflowNode::default());
+    options.extend(["context", "context_assembler", "executor"].map(str::to_string));
+    options
+});
+
+/// The options every workflow reads beside its stages.
+static WORKFLOW_OPTIONS: LazyLock<BTreeSet<String>> =
+    LazyLock::new(|| field_names(&WorkflowGraph::default()));
+
+fn field_names(value: &impl serde::Serialize) -> BTreeSet<String> {
+    serde_json::to_value(value)
+        .unwrap_or_default()
+        .as_object()
+        .into_iter()
+        .flat_map(|fields| fields.keys().cloned())
+        .collect()
+}
+
+fn reject_unread_stage_options(
+    value: &VmValue,
+    label: &str,
+    shorthand: &[&[&str]],
+) -> Result<(), VmError> {
+    reject_unread_options(value, label, "stage", &STAGE_OPTIONS, shorthand)
+}
+
+/// Refuse an option that nothing would read, by name.
+fn reject_unread_options(
+    value: &VmValue,
+    label: &str,
+    what: &str,
+    read: &BTreeSet<String>,
+    shorthand: &[&[&str]],
+) -> Result<(), VmError> {
+    let unread = value
+        .as_dict()
+        .into_iter()
+        .flat_map(|options| options.iter())
+        .filter(|(_, value)| !matches!(value, VmValue::Nil))
+        .map(|(key, _)| key.to_string())
+        .filter(|key| {
+            !read.contains(key) && !shorthand.iter().any(|keys| keys.contains(&key.as_str()))
+        })
+        .collect::<Vec<_>>();
+    if unread.is_empty() {
+        return Ok(());
+    }
+    Err(VmError::Runtime(format!(
+        "{label}: unknown {what} option(s): {}. Put your own data under `metadata`.",
+        unread.join(", ")
+    )))
+}
+
 pub fn parse_workflow_node_value(value: &VmValue, label: &str) -> Result<WorkflowNode, VmError> {
+    reject_unread_stage_options(value, label, &[])?;
+    lift_workflow_node(value, label)
+}
+
+fn lift_workflow_node(value: &VmValue, label: &str) -> Result<WorkflowNode, VmError> {
     let mut node: WorkflowNode =
         crate::orchestration::parse_json_payload(vm_value_to_json(value), label)?;
     let dict = value.as_dict();
@@ -73,16 +154,57 @@ pub fn normalize_workflow_value(value: &VmValue) -> Result<WorkflowGraph, VmErro
         for (id, value) in nodes.iter() {
             graph.nodes.insert(
                 id.to_string(),
-                parse_workflow_node_value(value, "orchestration")?,
+                parse_workflow_node_value(value, &format!("workflow stage `{id}`"))?,
             );
         }
     }
 
+    let shorthand: &[&[&str]] = if graph.nodes.is_empty() {
+        &[
+            SHORTHAND_STAGES,
+            SHORTHAND_MODEL_OPTIONS,
+            SHORTHAND_FLOW_OPTIONS,
+        ]
+    } else {
+        &[]
+    };
+    reject_unread_options(value, "workflow", "workflow", &WORKFLOW_OPTIONS, shorthand)?;
+
     if graph.nodes.is_empty() {
-        for key in ["act", "verify", "repair"] {
+        for &key in SHORTHAND_STAGES {
             if let Some(node_value) = as_dict.get(key) {
-                let mut node = parse_workflow_node_value(node_value, "orchestration")?;
+                let label = format!("workflow stage `{key}`");
+                let verify_options = if key == "verify" {
+                    SHORTHAND_VERIFY_OPTIONS
+                } else {
+                    &[]
+                };
+                reject_unread_stage_options(
+                    node_value,
+                    &label,
+                    &[SHORTHAND_MODEL_OPTIONS, verify_options],
+                )?;
+                let mut node = lift_workflow_node(node_value, &label)?;
                 let raw_node = node_value.as_dict().cloned().unwrap_or_default();
+                // A stage's own choice wins over the one for the whole flow.
+                let own = raw_node
+                    .iter()
+                    .filter(|(key, value)| {
+                        SHORTHAND_MODEL_OPTIONS.contains(&key.as_str())
+                            && !matches!(value, VmValue::Nil)
+                    })
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect::<Vec<_>>();
+                let mut defaults = as_dict.clone();
+                if own
+                    .iter()
+                    .any(|(key, _)| MODEL_NAMES.contains(&key.as_str()))
+                {
+                    for name in MODEL_NAMES {
+                        defaults.remove(*name);
+                    }
+                }
+                defaults.extend(own);
                 node.id = Some(key.to_string());
                 if node.kind.is_empty() {
                     node.kind = if key == "verify" {
@@ -92,26 +214,26 @@ pub fn normalize_workflow_value(value: &VmValue) -> Result<WorkflowGraph, VmErro
                     };
                 }
                 if node.model_policy.provider.is_none() {
-                    node.model_policy.provider = as_dict
+                    node.model_policy.provider = defaults
                         .get("provider")
                         .map(|value| value.display())
                         .filter(|value| !value.is_empty());
                 }
                 if node.model_policy.model.is_none() {
-                    node.model_policy.model = as_dict
+                    node.model_policy.model = defaults
                         .get("model")
                         .map(|value| value.display())
                         .filter(|value| !value.is_empty());
                 }
                 if node.model_policy.model_tier.is_none() {
-                    node.model_policy.model_tier = as_dict
+                    node.model_policy.model_tier = defaults
                         .get("model_tier")
-                        .or_else(|| as_dict.get("tier"))
+                        .or_else(|| defaults.get("tier"))
                         .map(|value| value.display())
                         .filter(|value| !value.is_empty());
                 }
                 if node.model_policy.temperature.is_none() {
-                    node.model_policy.temperature = as_dict.get("temperature").and_then(|value| {
+                    node.model_policy.temperature = defaults.get("temperature").and_then(|value| {
                         if let VmValue::Float(number) = value {
                             Some(*number)
                         } else {
@@ -121,7 +243,7 @@ pub fn normalize_workflow_value(value: &VmValue) -> Result<WorkflowGraph, VmErro
                 }
                 if node.model_policy.max_tokens.is_none() {
                     node.model_policy.max_tokens =
-                        as_dict.get("max_tokens").and_then(|value| value.as_int());
+                        defaults.get("max_tokens").and_then(|value| value.as_int());
                 }
                 if node.mode.is_none() {
                     node.mode = as_dict

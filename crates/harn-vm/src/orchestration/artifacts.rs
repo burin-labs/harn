@@ -414,12 +414,56 @@ pub struct PreparedWorkflowStagePrompt {
     pub rendered_verification: String,
 }
 
+/// Render a stage's own `context` the way `std/context` does everywhere else.
+pub async fn render_stage_context(
+    ctx: &crate::vm::AsyncBuiltinCtx,
+    node: &super::WorkflowNode,
+) -> Result<Option<String>, crate::value::VmError> {
+    let Some(context) = node.context.as_ref() else {
+        return Ok(None);
+    };
+    let options = serde_json::json!({
+        "provider": node.model_policy.provider,
+        "model": node.model_policy.model,
+    });
+    let rendered = crate::stdlib::harn_entry::call_harn_export_by_name(
+        ctx,
+        "std/context",
+        "context_render",
+        "workflow stage context",
+        &[
+            harness_handle(ctx, "llm", "workflow stage context")?,
+            crate::schema::json_to_vm_value(&serde_json::json!(context)),
+            crate::schema::json_to_vm_value(&options),
+        ],
+    )
+    .await?;
+    Ok(Some(rendered.display()))
+}
+
+fn harness_handle(
+    ctx: &crate::vm::AsyncBuiltinCtx,
+    name: &str,
+    label: &str,
+) -> Result<crate::value::VmValue, crate::value::VmError> {
+    ctx.child_vm()
+        .harness()
+        .and_then(|harness| harness.sub_handle(name))
+        .map(crate::value::VmValue::harness)
+        .ok_or_else(|| {
+            crate::value::VmError::Runtime(format!(
+                "{label}: execution has no harness.{name} authority"
+            ))
+        })
+}
+
 pub async fn prepare_workflow_stage_prompt(
     ctx: &crate::vm::AsyncBuiltinCtx,
     task: &str,
     task_label: Option<&str>,
     artifacts: &[ArtifactRecord],
     context_policy: &ContextPolicy,
+    stage_context: Option<&str>,
     rendered_context: Option<&str>,
     verification_contracts: &[VerificationContract],
 ) -> Result<PreparedWorkflowStagePrompt, crate::value::VmError> {
@@ -428,25 +472,17 @@ pub async fn prepare_workflow_stage_prompt(
         "task_label": task_label,
         "artifacts": artifacts,
         "context_policy": context_policy,
+        "stage_context": stage_context,
         "rendered_context": rendered_context,
         "verification_contracts": verification_contracts,
     });
-    let fs = ctx
-        .child_vm()
-        .harness()
-        .and_then(|harness| harness.sub_handle("fs"))
-        .map(crate::value::VmValue::harness)
-        .ok_or_else(|| {
-            crate::value::VmError::Runtime(
-                "workflow_prepare_stage_prompt: execution has no HarnessFs authority".to_string(),
-            )
-        })?;
+    let fs = harness_handle(ctx, "fs", "workflow_prepare_stage_prompt")?;
     let prepared = crate::stdlib::harn_entry::call_harn_export_by_name(
         ctx,
         "std/workflow/prompts",
         "workflow_prepare_stage_prompt",
         "workflow_prepare_stage_prompt",
-        &[fs, crate::stdlib::json_to_vm_value(&payload)],
+        &[fs, crate::schema::json_to_vm_value(&payload)],
     )
     .await?;
     let prepared = crate::llm::vm_value_to_json(&prepared);

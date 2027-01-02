@@ -470,7 +470,7 @@ pub(super) async fn execute_stage_attempts(
         })?;
     let args = vec![
         random,
-        VmValue::string(task),
+        VmValue::string(node.stage_task(task)),
         VmValue::string(node_id),
         node_to_vm_with_raw(node)?,
         to_vm(&artifacts)?,

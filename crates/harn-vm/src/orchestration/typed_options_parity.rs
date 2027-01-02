@@ -338,10 +338,29 @@ fn stage_spec_matches_workflow_node() {
         &serde_default_keys::<WorkflowNode>(),
         // `context_assembler` is preserved as a raw VmValue on the Rust
         // side (`raw_context_assembler`, `#[serde(skip)]`) because it can
-        // carry a ranker closure.
-        &["context_assembler"],
+        // carry a ranker closure. An unset `context` is omitted so existing
+        // workflow graph digests stay the same.
+        &["context", "context_assembler"],
         &[],
     );
+}
+
+#[test]
+fn a_workflow_accepts_every_stage_spec_option() {
+    let refusal = |option: &str| {
+        let graph = serde_json::json!({"nodes": {"act": {option: true}}});
+        // `true` can be the wrong type; only an unknown name counts here.
+        super::normalize_workflow_value(&crate::schema::json_to_vm_value(&graph))
+            .err()
+            .map(|error| error.to_string())
+            .filter(|message| message.contains("unknown stage option"))
+    };
+    let options = harn_alias_keys(workflow_options_harn(), "StageSpec");
+    assert!(options.contains("prompt"), "{options:?}");
+    for option in &options {
+        assert_eq!(refusal(option), None);
+    }
+    assert!(refusal("nobody_reads_this").is_some());
 }
 
 #[test]

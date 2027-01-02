@@ -72,11 +72,11 @@ pub fn stage_config(flow: dict?, overrides: dict?, stage_name: any) {
  * @effects: []
  * @errors: []
  */
-pub fn stage_prompt(task: any, config: dict) {
-  const ctx = config?.context
+pub fn stage_prompt(llm: HarnessLlm, task: string, config: dict) {
   return prompt_compose(
+    llm,
     task,
-    ctx,
+    config?.context,
     filter_nil(
       {
         system: config?.system,
@@ -96,7 +96,7 @@ pub fn stage_prompt(task: any, config: dict) {
  * @errors: []
  */
 pub fn run_stage(harness: Harness, task: any, config: any) {
-  const prompt = stage_prompt(task, config)
+  const prompt = stage_prompt(harness.llm, task, config)
   const opts = workflow_options(harness.llm, config)
   if config?.mode == "completion" {
     return harness.llm.completion(

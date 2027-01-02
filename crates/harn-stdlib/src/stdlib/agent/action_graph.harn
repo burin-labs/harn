@@ -595,9 +595,16 @@ fn __action_graph_terminal_node(plan: any, phase: any, template: dict) {
           command: template?.command,
           assert_text: template?.assert_text,
           expect_status: template?.expect_status,
+          expect_text: template?.expect_text,
         },
       )
   }
+  const stage_options = (template ?? {})
+    + if node_kind == "verify" {
+      {command: nil, assert_text: nil, expect_status: nil, expect_text: nil}
+    } else {
+      {}
+    }
   const output_contract = (template?.output_contract ?? {})
     + {output_kinds: [__action_graph_output_kind(template, default_output)]}
   const context_policy = (template?.context_policy ?? {})
@@ -605,7 +612,7 @@ fn __action_graph_terminal_node(plan: any, phase: any, template: dict) {
       include_kinds: template?.context_policy?.include_kinds
         ?? ["plan", "summary", "artifact", "verification_result"],
     }
-  return (template ?? {})
+  return stage_options
     + filter_nil(
       {
         kind: node_kind,

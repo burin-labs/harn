@@ -1,16 +1,18 @@
 import "std/agents"
 import "std/context"
+import { llm_calls } from "std/testing"
 
 pipeline default(harness: Harness) {
   const flow = workflow(
     {
       name: "session-demo",
       model_tier: "mid",
-      loop_until_done: false,
       act: {mode: "llm", context: context([section("brief", "Stay concise.", nil)], nil)},
     },
   )
   const result = task_run(harness, "Write a note", flow, {provider: "mock"})
+  require contains(json_stringify(llm_calls(harness.llm)), "Stay concise."),
+    "the act stage's context must be in its request"
   const session = workflow_session(result)
   harness.stdio.println(session?._type == "workflow_session")
   harness.stdio.println(session?.message_count >= 1)

@@ -51,7 +51,6 @@ pipeline main(harness: Harness) {
     {
       name: "continuity_demo",
       entry: "act",
-      loop_until_done: true,
       nodes: {
         act: {
           kind: "stage",

@@ -211,8 +211,12 @@ fn __workflow_stage_label(label: string?) {
  */
 pub fn workflow_prepare_stage_prompt(fs: HarnessFs, config: dict? = nil) {
   const opts = config ?? {}
-  const rendered_context = opts?.rendered_context
+  const artifacts_context = opts?.rendered_context
     ?? workflow_render_artifacts_context(opts?.artifacts ?? [], opts?.context_policy ?? {})
+  const rendered_context = join(
+    [opts?.stage_context ?? "", artifacts_context].filter({ part -> part != "" }),
+    "\n\n",
+  )
   const rendered_verification = opts?.rendered_verification
     ?? workflow_render_verification_context(fs, opts?.verification_contracts ?? [])
   const prompt = workflow_stage_prompt(
