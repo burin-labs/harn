@@ -20,7 +20,7 @@ pipeline default(harness: Harness) {
       returns: {type: "string"},
       annotations: {kind: "read", side_effect_level: "read_only"},
     })
-    agent_loop(harness, prompt, nil, {provider: "mock", model: "served-proof", tools: tools, tool_format: "native"})
+    agent_loop(harness, prompt, nil, {provider: "mock", model: "served-proof", tools: tools})
     return
   }
   const options = {provider: "mock", model: "served-proof"}
@@ -528,7 +528,7 @@ async fn a_history_is_cut_before_any_message() {
 
             // A turn that used a tool and then failed leaves half an answer.
             answer_with(vec![
-                serde_json::json!({"tool_calls": [{"name": "inspect", "arguments": {}}]}),
+                serde_json::json!({"text": "```tool\n{\"name\": \"inspect\", \"args\": {}}\n```"}),
                 serde_json::json!({"error": {"category": "auth", "message": "refused"}}),
             ]);
             let params = serde_json::json!({"messageId": "m5"});
