@@ -37,11 +37,12 @@ const SHORTHAND_VERIFY_OPTIONS: &[&str] =
 const SHORTHAND_STAGES: &[&str] = &["act", "verify", "repair"];
 const SHORTHAND_FLOW_OPTIONS: &[&str] = &["mode", "done_sentinel"];
 
-/// The options every stage reads: the fields of [`WorkflowNode`], plus the two
-/// live values that [`parse_workflow_node_value`] lifts by hand.
+/// The options every stage reads: the fields of [`WorkflowNode`], plus the ones
+/// a default node doesn't serialize. `context` is left out when unset, and
+/// [`parse_workflow_node_value`] lifts the other two by hand.
 static STAGE_OPTIONS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
     let mut options = field_names(&WorkflowNode::default());
-    options.extend(["context_assembler".to_string(), "executor".to_string()]);
+    options.extend(["context", "context_assembler", "executor"].map(str::to_string));
     options
 });
 

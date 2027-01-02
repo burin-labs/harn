@@ -338,8 +338,9 @@ fn stage_spec_matches_workflow_node() {
         &serde_default_keys::<WorkflowNode>(),
         // `context_assembler` is preserved as a raw VmValue on the Rust
         // side (`raw_context_assembler`, `#[serde(skip)]`) because it can
-        // carry a ranker closure.
-        &["context_assembler"],
+        // carry a ranker closure. An unset `context` is omitted so existing
+        // workflow graph digests stay the same.
+        &["context", "context_assembler"],
         &[],
     );
 }
