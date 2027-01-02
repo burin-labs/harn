@@ -36,6 +36,11 @@ graph, repository map) leave denied files out. `file_hash_snapshot` reports such
 a file as `closed`. A checkpoint holds no copy of a denied file and lists it as
 not restorable.
 
+A denial applies from the moment it is set. It doesn't change what was saved
+before: a stored code index, an earlier checkpoint and Git history keep their
+contents. A graph query over several steps can name an item that it reached
+through a denied file.
+
 Two properties distinguish it from every other field:
 
 - **It beats every grant.** The denial is checked before any preset, any
