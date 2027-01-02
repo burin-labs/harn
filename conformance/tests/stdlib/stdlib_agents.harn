@@ -43,20 +43,32 @@ fn require_context_reaches_the_model(harness: Harness) {
   require_one_request(from_stage, markers)
 }
 
-fn require_unread_option_is_refused() {
-  const refusal = try {
-    workflow({name: "typo", act: {mode: "llm", sytem: "Be brief."}})
-    "accepted"
-  } catch (e) {
-    to_string(e)
+fn require_unread_option_stops_the_start(harness: Harness) {
+  const flow = {
+    name: "typo",
+    provider: "mock",
+    act: {mode: "llm"},
+    verify: {assert_text: "done", sytem: "Be brief."},
   }
-  require contains(refusal, "workflow stage `act`") && contains(refusal, "sytem"),
+  let refusal = "accepted"
+  const sent = requests(
+    harness.llm,
+    { ->
+      try {
+        task_run(harness, "TASK-MARKER", flow, {})
+      } catch (e) {
+        refusal = to_string(e)
+      }
+    },
+  )
+  require contains(refusal, "workflow stage `verify`") && contains(refusal, "sytem"),
     "a stage option nobody reads must be named, saw: ${refusal}"
+  require len(sent) == 0, "the error must come before any request, saw ${len(sent)}"
 }
 
 pipeline default(harness: Harness) {
   require_context_reaches_the_model(harness)
-  require_unread_option_is_refused()
+  require_unread_option_stops_the_start(harness)
   const flow = workflow(
     {
       name: "demo",
