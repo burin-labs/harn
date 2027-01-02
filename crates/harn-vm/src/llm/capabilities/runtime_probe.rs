@@ -31,8 +31,8 @@ impl ProbeKind {
 /// are a cached, explicit result; they do not prevent the real model call.
 /// Returns true when this call installed a result that later capability
 /// lookups must observe. A cached result was already visible to the caller.
-/// A branch prefix refuses a probe that would reach the network: the tape
-/// does not hold its answer.
+/// A full tape keeps the answer of every call, and a branch prefix takes it
+/// from there instead of asking the server.
 pub(crate) async fn ensure_runtime_probe(
     provider: &str,
     model: &str,
@@ -41,15 +41,57 @@ pub(crate) async fn ensure_runtime_probe(
         return Ok(false);
     };
     let resolved = crate::llm::helpers::ResolvedProvider::resolve(provider);
-    if crate::run_tape::prefix_active()
-        && cached_measurement_with(model, kind, &resolved.base_url).is_none()
-    {
-        crate::run_tape::refuse_in_prefix(
-            "self-hosted capability probe",
-            "it measures the runtime over the network",
-        )?;
+    let base_url = resolved.base_url.clone();
+    let name = format!("capability_probe:{provider}:{model}");
+    if crate::run_tape::prefix_active() {
+        let recorded = crate::run_tape::taped_answer(&name, || None)?;
+        return Ok(recorded.is_some_and(|answer| install(model, kind, &base_url, &answer)));
     }
-    Ok(ensure_runtime_probe_with(provider, model, kind, resolved).await)
+    let installed = ensure_runtime_probe_with(provider, model, kind, resolved).await;
+    crate::run_tape::taped_answer(&name, || {
+        cached_measurement_with(model, kind, &base_url).map(|receipt| taped(&receipt))
+    })?;
+    Ok(installed)
+}
+
+/// What a tape keeps of a measurement. The endpoint and the detail stay out:
+/// both can name the server's address, which may hold a login.
+fn taped(receipt: &CapabilityProbeReceipt) -> serde_json::Value {
+    serde_json::json!({
+        "status": receipt.status.as_str(),
+        "native_tools": receipt.native_tools,
+        "supports_parallel_tool_calls": receipt.supports_parallel_tool_calls,
+    })
+}
+
+/// Make a recorded answer this process's measurement. True when a later
+/// capability lookup sees something new.
+fn install(model: &str, kind: ProbeKind, base_url: &str, answer: &serde_json::Value) -> bool {
+    let Some(endpoint) = probe_endpoint(base_url, kind, true) else {
+        return false;
+    };
+    if cached_measurement_with(model, kind, base_url).is_some_and(|held| taped(&held) == *answer) {
+        return false;
+    }
+    let key = cache_key(model, &endpoint, kind);
+    let measured = answer["status"] == CapabilityProbeStatus::Measured.as_str();
+    let receipt = CapabilityProbeReceipt {
+        status: if measured {
+            CapabilityProbeStatus::Measured
+        } else {
+            CapabilityProbeStatus::Unavailable
+        },
+        endpoint,
+        native_tools: answer["native_tools"].as_bool(),
+        supports_parallel_tool_calls: answer["supports_parallel_tool_calls"].as_bool(),
+        detail: "taken from the recording this run replays".to_string(),
+    };
+    PROBES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .expect("runtime capability probe cache poisoned")
+        .insert(key, Arc::new(OnceCell::new_with(Some(receipt))));
+    true
 }
 
 async fn ensure_runtime_probe_with(

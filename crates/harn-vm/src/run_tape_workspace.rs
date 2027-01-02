@@ -327,6 +327,13 @@ pub(crate) fn project_value(value: crate::VmValue) -> crate::VmValue {
     project_value_with(&projection, value)
 }
 
+/// `value` with the names its files have now, for a host outside the runtime.
+/// `None` outside a branch, where the names are already right.
+pub(crate) fn physical_value(value: impl FnOnce() -> crate::VmValue) -> Option<crate::VmValue> {
+    let projection = physical_projection()?;
+    Some(project_value_with(&projection, value()))
+}
+
 fn project_value_with(
     projection: &ReplayWorkspaceProjection,
     value: crate::VmValue,

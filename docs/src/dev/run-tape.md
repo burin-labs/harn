@@ -21,6 +21,12 @@ an agent tool dispatch belong to that dispatch's recording and are not recorded
 again. The host identifies background requests before entering the wrapper;
 command policy cannot rewrite a request's background setting.
 
+The check of a self-hosted model server's tool support is recorded each time a
+model call needs it: whether it succeeded and what the server supports, without
+its address. A branch takes that answer in the prefix and keeps it for its live
+calls, so the server isn't asked again. A recording without these answers has to
+be made again to replay a self-hosted model.
+
 ## Branch execution
 
 `start_branch` takes the tape, the number of model calls to serve, a
@@ -97,9 +103,11 @@ recorded root, and the physical root is its private working copy. Pipeline and
 model data retain the logical root, including tool results and request digests.
 The original tape and its content-addressed payloads remain unchanged. Filesystem builtins
 resolve paths before normal permission checks and refuse parent-component or
-symlink escapes. Host filesystem adapters use `workspace_path` at their I/O
-boundary. `BranchScope.workspace_identity()` exposes the two roots without
-assigning path policy to the host.
+symlink escapes. A host call and a direct host tool call carry the physical root
+in their arguments, and the host's answer returns in logical names. Host
+filesystem adapters use `workspace_path` at their I/O boundary.
+`BranchScope.workspace_identity()` exposes the two roots without assigning path
+policy to the host.
 
 Tool permission checks also resolve recorded path arguments and command working
 directories into the current working copy. Command-reader checks use that

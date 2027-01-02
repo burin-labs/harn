@@ -1451,7 +1451,7 @@ pub use prompt_plan::{plan_prompt_branch, PromptBranchPoint};
 mod overlap;
 pub(crate) use prefix::{
     prefix_active, record_read, recording_store_identity, records_reads, refuse_in_prefix,
-    serve_read, store_seed, taped_random, taping, Owner,
+    serve_read, store_seed, taped_answer, taped_random, taping, Owner,
 };
 
 #[cfg(test)]
