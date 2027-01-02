@@ -18,6 +18,7 @@ mod additional_directories;
 mod client_capabilities;
 mod elicitation;
 mod flight_recorder;
+mod helper_updates;
 mod provider_default_tests;
 mod replay_inputs;
 mod root_projection;
