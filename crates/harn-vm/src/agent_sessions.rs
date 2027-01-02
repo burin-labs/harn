@@ -396,6 +396,7 @@ use runtime_store::{
     clear_unknown_host_event_warnings, retire_all_session_states, retire_session_state,
     DEFAULT_TRANSCRIPT_BUDGET_POLICY, SESSIONS, SESSION_CAP,
 };
+pub(crate) use runtime_store::{refused_tool, replace_refused_tools};
 pub(crate) use transcript_lifecycle::settle_assistant_publication;
 pub use transcript_lifecycle::*;
 pub(crate) use transcript_lifecycle::{

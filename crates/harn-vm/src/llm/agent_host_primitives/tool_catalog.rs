@@ -19,10 +19,14 @@ pub(super) fn tag_mcp_tool(
             }
             // Retain the original wire metadata, but do not re-author Harn's
             // reserved adapter contract as application-owned catalog metadata.
+            // Names the catalog doesn't accept stay in the wire metadata only.
             if let Some(fields) = metadata.as_object_mut() {
                 fields.remove(crate::tool_registry::HARN_MCP_TOOL_CONTRACT_META_KEY);
+                fields.retain(|key, _| {
+                    crate::mcp_protocol::validate_application_meta_key(key).is_ok()
+                });
+                obj.insert("meta".into(), metadata);
             }
-            obj.insert("meta".into(), metadata);
         }
         let original_name = obj
             .get("name")
