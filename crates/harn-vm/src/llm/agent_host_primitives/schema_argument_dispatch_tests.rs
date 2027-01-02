@@ -6,6 +6,7 @@ use crate::NativeBuiltinCtxExt;
 #[tokio::test(flavor = "current_thread")]
 async fn an_object_sent_as_text_meets_the_same_checks_as_a_plain_one() {
     use super::tool_failure_recording_tests::compiled_closure;
+    use crate::agent_sessions::{open_or_create_for_test, push_session_taint};
     use crate::orchestration::{pop_approval_policy, push_approval_policy, ToolApprovalPolicy};
     use crate::value::VmValue;
 
@@ -28,8 +29,8 @@ async fn an_object_sent_as_text_meets_the_same_checks_as_a_plain_one() {
     let tools = VmValue::dict([("tools", VmValue::list(vec![VmValue::dict(tool)]))]);
 
     // Outside content is in the session, so reading a credential needs a person.
-    let session = crate::agent_sessions::open_or_create_for_test(None);
-    crate::agent_sessions::push_session_taint(
+    let session = open_or_create_for_test(None);
+    push_session_taint(
         &session,
         crate::security::TaintRecord {
             origin: "fetch:web_fetch".into(),
