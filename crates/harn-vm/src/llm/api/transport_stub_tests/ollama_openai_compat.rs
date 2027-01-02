@@ -50,7 +50,12 @@ pub(crate) fn read_http_request(stream: &mut std::net::TcpStream) -> (String, se
     }
     let start = body_start.expect("request headers");
     let headers = String::from_utf8_lossy(&bytes[..start - 4]).into_owned();
-    let body = serde_json::from_slice(&bytes[start..start + content_length]).expect("request JSON");
+    // A GET has no body.
+    let body = if content_length == 0 {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_slice(&bytes[start..start + content_length]).expect("request JSON")
+    };
     (headers, body)
 }
 

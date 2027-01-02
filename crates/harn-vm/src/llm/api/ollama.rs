@@ -28,6 +28,8 @@ pub struct OllamaReadinessResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub matched_model: Option<String>,
     pub available_models: Vec<String>,
+    /// The same models with what Ollama reports about each of them.
+    pub installed: Vec<OllamaListedModel>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub http_status: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -47,6 +49,41 @@ pub struct OllamaReadinessResult {
     /// `expected.num_ctx` Harn would request. Explains how to reload.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_drift: Option<String>,
+}
+
+/// One row of Ollama's model list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OllamaListedModel {
+    pub name: String,
+    /// The server Ollama passes requests for this model on to. Absent for a
+    /// model that runs where Ollama runs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_host: Option<String>,
+    /// The name of this model on that server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub remote_model: Option<String>,
+    /// Absent when Ollama reports none, which is not the same as an empty list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Vec<String>>,
+    /// Whether requests for this model stay on the computer Ollama runs on.
+    pub runs_here: bool,
+}
+
+/// Names Ollama passes on to its own servers, installed or not. This is its own
+/// rule, `parseSourceSuffix` in `internal/modelref/modelref.go` at
+/// ollama/ollama@400c7780492f248c72e400800e0b2b8ce58d0905.
+pub(crate) fn passed_on_by_name(model: &str) -> bool {
+    model.trim().rsplit_once(':').is_some_and(|(_, tag)| {
+        let tag = tag.trim().to_lowercase();
+        tag == "cloud" || (!tag.contains('/') && tag.ends_with("-cloud"))
+    })
+}
+
+impl OllamaListedModel {
+    /// Ollama reads a name without a tag as `:latest`, and nothing else.
+    pub(crate) fn is(&self, model: &str) -> bool {
+        self.name == model || self.name.strip_suffix(":latest") == Some(model)
+    }
 }
 
 /// The runtime knobs Harn would attach to chat/completion/warmup
@@ -451,13 +488,15 @@ pub async fn ollama_readiness_for_provider(
         }
     };
 
-    let Some(models) = parse_ollama_model_names(&body) else {
+    let Some(installed) = parse_ollama_models(&body) else {
         return result.fail(
             "invalid_response",
             "Could not parse Ollama model list: missing models[].name".to_string(),
         );
     };
+    let models: Vec<String> = installed.iter().map(|model| model.name.clone()).collect();
     result.available_models = models.clone();
+    result.installed = installed;
 
     let Some(matched) = find_ollama_model_match(&models, &options.model) else {
         let available = if models.is_empty() {
@@ -543,6 +582,7 @@ impl OllamaReadinessResult {
             model,
             matched_model: None,
             available_models: Vec::new(),
+            installed: Vec::new(),
             http_status: None,
             keep_alive: None,
             warmup: None,
@@ -586,13 +626,37 @@ fn ollama_endpoint_url(base_url: &str, path: &str) -> Result<String, String> {
     Ok(url.to_string())
 }
 
-fn parse_ollama_model_names(value: &serde_json::Value) -> Option<Vec<String>> {
+pub(crate) fn parse_ollama_models(value: &Value) -> Option<Vec<OllamaListedModel>> {
+    let text = |model: &Value, field: &str| {
+        let text = model.get(field).and_then(Value::as_str)?;
+        (!text.is_empty()).then(|| text.to_string())
+    };
     let models = value.get("models")?.as_array()?;
     Some(
         models
             .iter()
-            .filter_map(|model| model.get("name").and_then(|name| name.as_str()))
-            .map(str::to_string)
+            .filter_map(|model| {
+                let name = text(model, "name")?;
+                let remote_host = text(model, "remote_host");
+                let remote_model = text(model, "remote_model");
+                Some(OllamaListedModel {
+                    runs_here: remote_host.is_none()
+                        && remote_model.is_none()
+                        && !passed_on_by_name(&name),
+                    name,
+                    remote_host,
+                    remote_model,
+                    capabilities: model.get("capabilities").and_then(Value::as_array).map(
+                        |items| {
+                            items
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        },
+                    ),
+                })
+            })
             .collect(),
     )
 }

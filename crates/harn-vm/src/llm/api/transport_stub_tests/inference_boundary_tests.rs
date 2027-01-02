@@ -514,9 +514,9 @@ fn no_training_ceiling_plans_and_sends_only_required_controls() {
         &opts.model,
         true
     ));
-    let preflight = super::super::inference_boundary::preflight_chat(
+    let preflight = runtime.block_on(super::super::inference_boundary::preflight_chat(
         &super::super::LlmRequestPayload::from(&opts),
-    );
+    ));
     let result = runtime.block_on(vm_call_llm_full(&opts));
     assert_eq!(
         counter.load(Ordering::SeqCst),
@@ -654,7 +654,8 @@ impl Drop for PrivacyOverrides {
 fn host_local_ceiling_allows_loopback_transport_and_records_its_rule() {
     let _guard = env_guard();
     let _allow_llm_transport = allow_stubbed_llm_transport();
-    let server = spawn_ollama_stub();
+    let (server, _) =
+        super::model_location::ollama(Some(r#"{"models":[{"name":"test-model:latest"}]}"#));
     let _ollama_host = ScopedEnvVar::set("OLLAMA_HOST", format!("http://{}", server.addr()));
     let _boundary = ScopedEnvVar::set(
         super::super::inference_boundary::HOST_BOUNDARY_ENV,
@@ -744,13 +745,11 @@ fn admission_preview_never_sends_and_the_same_listener_has_a_non_null_control() 
     use crate::llm::api::{
         preview_inference_admission, InferenceAdmissionRequest, InferenceAdmissionStatus,
     };
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
 
     let _guard = env_guard();
     let _allow = allow_stubbed_llm_transport();
-    let counter = Arc::new(AtomicUsize::new(0));
-    let server = spawn_ollama_empty_then_success_stub(counter.clone());
+    let (server, requests) =
+        super::model_location::ollama(Some(r#"{"models":[{"name":"test-model:latest"}]}"#));
     let _endpoint = ScopedEnvVar::set("OLLAMA_HOST", format!("http://{}", server.addr()));
     let _boundary = ScopedEnvVar::set(
         super::super::inference_boundary::HOST_BOUNDARY_ENV,
@@ -767,7 +766,7 @@ fn admission_preview_never_sends_and_the_same_listener_has_a_non_null_control() 
         preview_inference_admission(&request).status,
         InferenceAdmissionStatus::Admitted
     );
-    assert_eq!(counter.load(Ordering::SeqCst), 0);
+    assert_eq!(requests.lock().unwrap().len(), 0);
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -775,8 +774,8 @@ fn admission_preview_never_sends_and_the_same_listener_has_a_non_null_control() 
     let result = runtime
         .block_on(vm_call_llm_full(&opts))
         .expect("the real route must reach the listener");
-    assert_eq!(result.text, "retried");
-    let observed = counter.load(Ordering::SeqCst);
+    assert_eq!(result.text, "hello world");
+    let observed = requests.lock().unwrap().len();
     assert!(
         observed > 0,
         "a measured zero needs the same counter's non-null control"
@@ -786,7 +785,7 @@ fn admission_preview_never_sends_and_the_same_listener_has_a_non_null_control() 
         InferenceAdmissionStatus::Admitted
     );
     assert_eq!(
-        counter.load(Ordering::SeqCst),
+        requests.lock().unwrap().len(),
         observed,
         "preview must not send another request"
     );

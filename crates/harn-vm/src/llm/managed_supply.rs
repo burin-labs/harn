@@ -267,7 +267,7 @@ fn validate_served_admission(
         None,
         data_controls::ControlDelivery::Unsupported,
     );
-    inference_boundary::governing_rule(boundary, provider, model, &controls.receipt)
+    inference_boundary::served_rule(boundary, provider, model, &controls.receipt)
         .map(|_| ())
         .map_err(|denial| ManagedSupplyContractError {
             message: denial.to_string(),
