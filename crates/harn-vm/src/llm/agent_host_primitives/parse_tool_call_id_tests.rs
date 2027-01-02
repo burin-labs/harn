@@ -1,4 +1,5 @@
 use super::host_agent_parse_tool_calls_impl;
+use crate::agent_sessions;
 use crate::value::VmValue;
 use crate::NativeBuiltinCtxExt;
 
@@ -53,34 +54,33 @@ fn parse_ids(text: &str) -> Vec<String> {
 
 #[test]
 fn parse_tool_call_ids_are_session_scoped_across_turns() {
-    crate::agent_sessions::reset_session_store();
-    let session_a = crate::agent_sessions::open_or_create_for_test(Some("parse-id-a".to_string()));
-    let session_b = crate::agent_sessions::open_or_create_for_test(Some("parse-id-b".to_string()));
+    agent_sessions::reset_session_store();
+    let session_a = agent_sessions::open_or_create_for_test(Some("parse-id-a".to_string()));
+    let session_b = agent_sessions::open_or_create_for_test(Some("parse-id-b".to_string()));
     let text = "<tool_call>\nlook({ file: \"Cargo.toml\", intent: \"read\" })\n</tool_call>";
 
     {
-        let _guard = crate::agent_sessions::enter_current_session(session_a.clone());
+        let _guard = agent_sessions::enter_current_session(session_a.clone());
         assert_eq!(parse_ids(text), vec!["tc_0"]);
         assert_eq!(parse_ids(text), vec!["tc_1"]);
     }
 
     {
-        let _guard = crate::agent_sessions::enter_current_session(session_b);
+        let _guard = agent_sessions::enter_current_session(session_b);
         assert_eq!(parse_ids(text), vec!["tc_0"]);
     }
 
     {
-        let _guard = crate::agent_sessions::enter_current_session(session_a);
+        let _guard = agent_sessions::enter_current_session(session_a);
         assert_eq!(parse_ids(text), vec!["tc_2"]);
     }
 }
 
 #[test]
 fn parse_tool_call_ids_are_unique_within_one_turn() {
-    crate::agent_sessions::reset_session_store();
-    let session =
-        crate::agent_sessions::open_or_create_for_test(Some("parse-id-batch".to_string()));
-    let _guard = crate::agent_sessions::enter_current_session(session);
+    agent_sessions::reset_session_store();
+    let session = agent_sessions::open_or_create_for_test(Some("parse-id-batch".to_string()));
+    let _guard = agent_sessions::enter_current_session(session);
     let text = [
         "<tool_call>\nlook({ file: \"Cargo.toml\", intent: \"read\" })\n</tool_call>",
         "<tool_call>\nlook({ file: \"README.md\", intent: \"read\" })\n</tool_call>",
@@ -92,8 +92,8 @@ fn parse_tool_call_ids_are_unique_within_one_turn() {
 
 #[test]
 fn parse_tool_call_ids_continue_after_seeded_transcript() {
-    crate::agent_sessions::reset_session_store();
-    let session = crate::agent_sessions::seed_from_messages(
+    agent_sessions::reset_session_store();
+    let session = agent_sessions::seed_from_messages(
         Some("parse-id-seeded".to_string()),
         &[
             serde_json::json!({
@@ -121,7 +121,7 @@ fn parse_tool_call_ids_continue_after_seeded_transcript() {
         Some("text".to_string()),
     )
     .expect("seed session");
-    let _guard = crate::agent_sessions::enter_current_session(session);
+    let _guard = agent_sessions::enter_current_session(session);
     let text = "<tool_call>\nlook({ file: \"README.md\", intent: \"read\" })\n</tool_call>";
 
     assert_eq!(parse_ids(text), vec!["tc_6"]);
