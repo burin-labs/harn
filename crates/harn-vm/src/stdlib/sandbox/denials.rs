@@ -127,8 +127,11 @@ pub(super) fn named_folders(pattern: &str) -> Result<Vec<&str>, PatternLimit> {
             '{' => depth += 1,
             '}' => depth = depth.saturating_sub(1),
             '/' if depth > 0 => return Err(FOLDER_CHOICE),
-            '/' if pattern[..at].contains(|c| !matches!(c, '*' | '?' | '/')) => {
-                folders.push(&pattern[..at]);
+            '/' => {
+                let (folder, _) = pattern.split_at(at);
+                if folder.contains(|c| !matches!(c, '*' | '?' | '/')) {
+                    folders.push(folder);
+                }
             }
             _ => {}
         }

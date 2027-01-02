@@ -124,11 +124,13 @@ impl CypherValue {
 pub type CypherRow = BTreeMap<String, CypherValue>;
 
 /// Parse + execute `query` against `graph`. Returns one row per match.
+#[cfg(test)]
 pub fn execute(query: &str, graph: &SymbolGraph) -> Result<Vec<CypherRow>, CypherError> {
     execute_shown(query, graph, &|_| true)
 }
 
-/// [`execute`], without the matches that involve a file `shown` refuses.
+/// Parse + execute `query` against `graph`. Returns one row per match, without
+/// those that involve a file `shown` refuses.
 pub(super) fn execute_shown(
     query: &str,
     graph: &SymbolGraph,
