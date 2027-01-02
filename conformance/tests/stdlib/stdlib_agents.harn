@@ -1,7 +1,62 @@
 import "std/agents"
 import "std/context"
+import { llm_calls, llm_text, with_llm_script } from "std/testing"
+
+/** What the stand-in model was sent, one text per request. */
+fn requests(llm: HarnessLlm, body: fn() -> any) -> list<string> {
+  return with_llm_script(
+    llm,
+    [llm_text("done")],
+    { ->
+      body()
+      return llm_calls(llm).map({ call -> json_stringify(call) }).to_list()
+    },
+  )
+}
+
+fn require_one_request(sent: list<string>, markers: list<string>) {
+  require len(sent) == 1, "expected one request, saw ${len(sent)}"
+  const request = sent[0] ?? ""
+  for marker in markers {
+    require contains(request, marker), "${marker} is missing from the request: ${request}"
+  }
+}
+
+fn require_context_reaches_the_model(harness: Harness) {
+  const stage = {
+    mode: "llm",
+    system: "SYSTEM-MARKER",
+    context: context([section("brief", "CONTEXT-MARKER")]),
+  }
+  const markers = ["TASK-MARKER", "SYSTEM-MARKER", "CONTEXT-MARKER"]
+  const flow = workflow({name: "markers", provider: "mock", act: stage})
+  const evidence = artifact({kind: "summary", text: "ARTIFACT-MARKER"})
+  const from_flow = requests(
+    harness.llm,
+    { -> task_run(harness, "TASK-MARKER", flow, {artifacts: [evidence]}) },
+  )
+  require_one_request(from_flow, markers + ["ARTIFACT-MARKER"])
+  const from_stage = requests(
+    harness.llm,
+    { -> run_stage(harness, "TASK-MARKER", stage + {provider: "mock"}) },
+  )
+  require_one_request(from_stage, markers)
+}
+
+fn require_unread_option_is_refused() {
+  const refusal = try {
+    workflow({name: "typo", act: {mode: "llm", sytem: "Be brief."}})
+    "accepted"
+  } catch (e) {
+    to_string(e)
+  }
+  require contains(refusal, "workflow stage `act`") && contains(refusal, "sytem"),
+    "a stage option nobody reads must be named, saw: ${refusal}"
+}
 
 pipeline default(harness: Harness) {
+  require_context_reaches_the_model(harness)
+  require_unread_option_is_refused()
   const flow = workflow(
     {
       name: "demo",
@@ -13,6 +68,8 @@ pipeline default(harness: Harness) {
     },
   )
   const result = task_run(harness, "Write a note", flow, {provider: "mock"})
+  require contains(json_stringify(llm_calls(harness.llm)), "Stay concise."),
+    "the act stage's context must be in its request"
   harness.stdio.println(result?.status)
   harness.stdio.println(result?.repair != nil)
   harness.stdio.println(result?.transcript?._type)

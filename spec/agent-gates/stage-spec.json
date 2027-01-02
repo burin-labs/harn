@@ -53,6 +53,18 @@
     "verdict": "KEEP-with-expiry"
   },
   {
+    "default": "absent; the request carries only the selected artifacts",
+    "evidence": "orchestration.workflow WorkflowNode derives Default with context None; prepare_stage_node renders a given one into the request.",
+    "expiry": "2026-09-13",
+    "kind": "configuration",
+    "layer": "runner",
+    "name": "StageSpec.context",
+    "reachability": "unknown",
+    "readers": [],
+    "reason": "Retain public configuration until its owning normalization and caller contract are reviewed; not classified as an experiment.",
+    "verdict": "KEEP-with-expiry"
+  },
+  {
     "default": "absent; no custom context assembler",
     "evidence": "orchestration.workflow WorkflowNode defaults raw_context_assembler to None; closures are preserved separately from JSON. Source review establishes the fallback; canonical host reachability is not inferred.",
     "expiry": "2026-09-13",
