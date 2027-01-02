@@ -170,6 +170,33 @@ impl ReplayWorkspaceProjection {
         self.map_json(value);
     }
 
+    /// Move `text` to the other root if it is one path or `file://` URI. Text
+    /// that only mentions a root, such as a file's contents, stays as it is.
+    fn name(&self, text: &str) -> String {
+        let (scheme, path) = text
+            .strip_prefix("file://")
+            .map_or(("", text), |path| ("file://", path));
+        let below = |root: &str| {
+            path.strip_prefix(root)
+                .filter(|rest| rest.is_empty() || rest.starts_with(['/', '\\']))
+        };
+        let moved = self
+            .roots
+            .iter()
+            .filter(|root| !root.recorded.is_empty() && !text.contains('\n'))
+            .find_map(|root| Some((root, below(&root.recorded)?)));
+        match moved {
+            Some((root, rest))
+                if !self.roots.iter().any(|other| {
+                    other.restored.len() >= root.recorded.len() && below(&other.restored).is_some()
+                }) =>
+            {
+                format!("{scheme}{}{rest}", root.restored)
+            }
+            _ => text.to_string(),
+        }
+    }
+
     fn map_json(&self, value: &mut Value) {
         match value {
             Value::String(text) => *text = self.rewrite(text),
@@ -324,34 +351,39 @@ pub(crate) fn project_value(value: crate::VmValue) -> crate::VmValue {
     let Some(projection) = current_projection() else {
         return value;
     };
-    project_value_with(&projection, value)
+    map_text(value, &|text| projection.text(text))
 }
 
-/// `value` with the names its files have now, for a host outside the runtime.
-/// `None` outside a branch, where the names are already right.
-pub(crate) fn physical_value(value: impl FnOnce() -> crate::VmValue) -> Option<crate::VmValue> {
+/// What the program passes to a host, with paths in the working copy. `None`
+/// outside a branch, where they are already right.
+pub(crate) fn host_params(params: impl FnOnce() -> crate::VmValue) -> Option<crate::VmValue> {
     let projection = physical_projection()?;
-    Some(project_value_with(&projection, value()))
+    Some(map_text(params(), &|text| projection.name(text)))
 }
 
-fn project_value_with(
-    projection: &ReplayWorkspaceProjection,
-    value: crate::VmValue,
-) -> crate::VmValue {
+/// What a host answers, with paths under the root the program knows.
+pub(crate) fn host_answer(answer: crate::VmValue) -> crate::VmValue {
+    let Some(projection) = current_projection() else {
+        return answer;
+    };
+    map_text(answer, &|text| projection.name(text))
+}
+
+fn map_text(value: crate::VmValue, rewrite: &dyn Fn(&str) -> String) -> crate::VmValue {
     use crate::VmValue;
     match value {
-        VmValue::String(text) => VmValue::string(projection.text(&text)),
+        VmValue::String(text) => VmValue::string(rewrite(&text)),
         VmValue::List(values) => VmValue::list(
             values
                 .iter()
                 .cloned()
-                .map(|value| project_value_with(projection, value))
+                .map(|value| map_text(value, rewrite))
                 .collect(),
         ),
         VmValue::Dict(values) => VmValue::dict(
             values
                 .iter()
-                .map(|(k, v)| (k.clone(), project_value_with(projection, v.clone()))),
+                .map(|(k, v)| (k.clone(), map_text(v.clone(), rewrite))),
         ),
         other => other,
     }
@@ -360,6 +392,26 @@ fn project_value_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_gets_moved_paths_and_untouched_text() {
+        let projection =
+            ReplayWorkspaceProjection::new(Path::new("/recorded"), Path::new("/recorded/arm"));
+        for (text, moved) in [
+            ("/recorded", "/recorded/arm"),
+            ("/recorded/my notes.txt", "/recorded/arm/my notes.txt"),
+            ("file:///recorded/a.rs", "file:///recorded/arm/a.rs"),
+            ("/recorded/arm/a.rs", "/recorded/arm/a.rs"),
+            ("/recorded-sibling/a.rs", "/recorded-sibling/a.rs"),
+            ("see /recorded/a.rs", "see /recorded/a.rs"),
+            (
+                "/recorded/a.rs\n/recorded/b.rs",
+                "/recorded/a.rs\n/recorded/b.rs",
+            ),
+        ] {
+            assert_eq!(projection.name(text), moved);
+        }
+    }
 
     #[test]
     fn repeated_projection_keeps_nested_roots_and_component_boundaries() {

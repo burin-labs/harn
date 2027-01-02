@@ -98,7 +98,8 @@ fn a_prefix_takes_the_local_model_check_from_the_recording() {
 }
 
 /// The program keeps the recorded folder names. The host is asked about the
-/// working copy, and its answer comes back in the recorded names.
+/// working copy, and its answer comes back in the recorded names. Text that
+/// mentions either folder passes unchanged both ways.
 #[test]
 fn a_moved_replay_asks_the_host_about_its_own_copy() {
     use crate::stdlib::host::{
@@ -107,16 +108,13 @@ fn a_moved_replay_asks_the_host_about_its_own_copy() {
     };
     use crate::value::{DictMap, VmError};
 
-    /// Answers with the folder it was asked about.
-    struct EchoBridge(Arc<Mutex<Vec<String>>>);
+    /// Answers with what it was asked.
+    struct EchoBridge(Arc<Mutex<Vec<serde_json::Value>>>);
     impl EchoBridge {
-        fn answer(&self, asked: &DictMap) -> Option<VmValue> {
-            let root = asked.get("root").cloned();
-            self.0
-                .lock()
-                .unwrap()
-                .push(root.as_ref().map(VmValue::display).unwrap_or_default());
-            root
+        fn answer(&self, asked: &VmValue) -> Option<VmValue> {
+            let json = crate::llm::vm_value_to_json(asked);
+            self.0.lock().unwrap().push(json);
+            Some(asked.clone())
         }
     }
     impl HostCallBridge for EchoBridge {
@@ -126,10 +124,10 @@ fn a_moved_replay_asks_the_host_about_its_own_copy() {
             _: &'a str,
             params: &'a DictMap,
         ) -> HostCallDispatchFuture<'a> {
-            host_call_ready(Ok(self.answer(params)))
+            host_call_ready(Ok(self.answer(&VmValue::dict(params.clone()))))
         }
         fn call_tool(&self, _: &str, args: &VmValue) -> Result<Option<VmValue>, VmError> {
-            Ok(args.as_dict().and_then(|args| self.answer(args)))
+            Ok(self.answer(args))
         }
     }
 
@@ -138,32 +136,36 @@ fn a_moved_replay_asks_the_host_about_its_own_copy() {
     let copy = replay_fixture();
     let asked = Arc::new(Mutex::new(Vec::new()));
     let _bridge = install_host_call_bridge(Arc::new(EchoBridge(asked.clone())));
-    let name = |fixture: &ReplayFixture| fixture.path().join("src").display().to_string();
-    let args = crate::schema::json_to_vm_value(&serde_json::json!({"root": name(&recorded)}));
+    let folder = |fixture: &ReplayFixture| fixture.path().join("src").display().to_string();
+    let text = format!("see {} and {}", folder(&recorded), folder(&copy));
+    let question =
+        |fixture: &ReplayFixture| serde_json::json!({"root": folder(fixture), "text": text});
+    let args = crate::schema::json_to_vm_value(&question(&recorded));
     let ask = || async {
         let params = args.as_dict().unwrap();
-        dispatch_host_operation("session", "workspace_trusted", params)
-            .await
-            .unwrap()
-            .display()
+        let answer = dispatch_host_operation("session", "workspace_trusted", params).await;
+        crate::llm::vm_value_to_json(&answer.unwrap())
     };
     {
         let _guard = record_full(recorded.path());
-        assert_eq!(runtime().block_on(ask()), name(&recorded));
+        assert_eq!(runtime().block_on(ask()), question(&recorded));
         record_llm_call(&request("one"), &result("a", None));
     }
     let _branch = branch(recorded.path(), 1, copy.path());
     // In the prefix, and again once the branch runs live.
-    assert_eq!(runtime().block_on(ask()), name(&recorded));
+    assert_eq!(runtime().block_on(ask()), question(&recorded));
     serve_llm_call(&request("one")).unwrap().unwrap();
     assert!(serve_llm_call(&request("two")).is_none(), "now live");
-    assert_eq!(runtime().block_on(ask()), name(&recorded));
+    assert_eq!(runtime().block_on(ask()), question(&recorded));
     let tool = runtime().block_on(dispatch_host_tool_call("lsp.references", &args));
-    assert_eq!(tool.unwrap().display(), name(&recorded));
+    assert_eq!(
+        crate::llm::vm_value_to_json(&tool.unwrap()),
+        question(&recorded)
+    );
 
-    let moved = name(&copy);
+    let moved = question(&copy);
     assert_eq!(
         *asked.lock().unwrap(),
-        [name(&recorded), moved.clone(), moved.clone(), moved]
+        [question(&recorded), moved.clone(), moved.clone(), moved]
     );
 }

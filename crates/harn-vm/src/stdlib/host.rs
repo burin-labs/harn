@@ -736,12 +736,12 @@ pub(crate) async fn dispatch_host_tool_call_with_ctx(
         "host_tool_call",
         "direct host tool invocations have no recorded result",
     )?;
-    let physical = crate::run_tape::workspace::physical_value(|| args.clone());
+    let physical = crate::run_tape::workspace::host_params(|| args.clone());
     let args = physical.as_ref().unwrap_or(args);
     let bridge = HOST_CALL_BRIDGE.with(|b| b.borrow().clone());
     if let Some(bridge) = bridge {
         if let Some(value) = bridge.call_tool(name, args)? {
-            return Ok(crate::run_tape::workspace::project_value(value));
+            return Ok(crate::run_tape::workspace::host_answer(value));
         }
     }
 
@@ -760,7 +760,7 @@ pub(crate) async fn dispatch_host_tool_call_with_ctx(
             }),
         )
         .await?;
-    Ok(crate::run_tape::workspace::project_value(
+    Ok(crate::run_tape::workspace::host_answer(
         crate::bridge::json_result_to_vm_value(&result),
     ))
 }
@@ -877,7 +877,7 @@ async fn dispatch_host_operation_with_mode(
     if let Some(bridge) = bridge {
         // A moved replay keeps the recorded folder names in the program. The
         // host knows only the working copy, so it is asked about that one.
-        let physical = crate::run_tape::workspace::physical_value(|| VmValue::dict(params.clone()));
+        let physical = crate::run_tape::workspace::host_params(|| VmValue::dict(params.clone()));
         let asked = physical
             .as_ref()
             .and_then(VmValue::as_dict)
@@ -886,7 +886,7 @@ async fn dispatch_host_operation_with_mode(
         // sides of dispatch. harn#5190, harn#6914, harn#7172.
         let dispatched = bridge::dispatch_cached(bridge, capability, operation, asked, ctx).await?;
         if let Some(value) = dispatched {
-            return Ok(crate::run_tape::workspace::project_value(value));
+            return Ok(crate::run_tape::workspace::host_answer(value));
         }
     }
 
