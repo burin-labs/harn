@@ -67,18 +67,139 @@ pub async fn save_prompt_on_arrival(
         Ok(target) => target,
         Err(reason) => return Ok(PromptSave::Left(reason)),
     };
-    let store = target.open(session_id).await?;
-    let SaveTarget {
-        state_dir,
-        existing,
-        ..
-    } = &target;
-    if let Some(meta) = existing {
-        match find_waiting(&store, session_id, message_id, meta).await? {
-            Waiting::Unanswered(saved) => {
-                hold_again(session_id, message_id, saved, state_dir.clone())?;
-                return Ok(PromptSave::AlreadySaved);
+    let saved = match store_prompt(&target, session_id, message_id, content).await? {
+        Stored::Before(saved) => {
+            hold_again(session_id, message_id, saved, target.state_dir.clone())?;
+            return Ok(PromptSave::AlreadySaved);
+        }
+        Stored::Now(saved) => *saved,
+    };
+    crate::agent_sessions::hold_saved_prompt(
+        session_id,
+        SavedPrompt {
+            message_id: message_id.to_string(),
+            source_event_id: saved.prompt.source_event_id,
+            event_id: saved.prompt.event_id,
+            message: saved.prompt.message,
+            run: Some(saved.run),
+            state_dir: target.state_dir.clone(),
+            has_history: false,
+            followers: 0,
+        },
+        Some(&saved.meta),
+    )
+    .map_err(VmError::Runtime)?;
+    Ok(PromptSave::Saved)
+}
+
+/// A session that is not open in this process.
+#[derive(Clone, Copy, Debug)]
+pub enum UnopenedSession<'a> {
+    /// The caller chose this id for a session that may not be stored yet.
+    New(&'a str),
+    /// The session was stored before. It is not created again when it is gone.
+    Stored(&'a str),
+}
+
+/// A prompt that waits in the store for its turn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WaitingPrompt {
+    /// The message's identity in the session's history, as
+    /// `historySourceEventId` names it to clients.
+    pub source_event_id: String,
+    /// False when an earlier call had saved it.
+    pub newly_saved: bool,
+}
+
+/// Save a prompt to a session that isn't open and start nothing. `prompt` holds
+/// the content blocks of a `session/prompt`, whose turn continues the message
+/// later under the same `message_id`. Saving it again changes nothing, and the
+/// same id with other content is refused. While another writer has the session,
+/// this fails at once with [`ErrorCategory::ResourceBusy`]. A session that is
+/// open on this thread is refused, because its live history would lack the
+/// message. No prompt hook sees the prompt here, so the caller vouches for it.
+///
+/// [`ErrorCategory::ResourceBusy`]: crate::value::ErrorCategory::ResourceBusy
+pub async fn save_prompt_unopened(
+    scope: &crate::SessionStoreScope,
+    session: UnopenedSession<'_>,
+    message_id: &str,
+    prompt: &[serde_json::Value],
+) -> Result<WaitingPrompt, VmError> {
+    if message_id.trim().is_empty() {
+        return Err(VmError::Runtime(
+            "save prompt: the message id is empty".into(),
+        ));
+    }
+    let content = crate::prompt_content::normalize(prompt).map_err(VmError::Runtime)?;
+    let content = crate::prompt_content::stored(&content)
+        .ok_or_else(|| VmError::Runtime("save prompt: the prompt is empty".into()))?;
+    let (session_id, may_create) = match session {
+        UnopenedSession::New(id) => (id, true),
+        UnopenedSession::Stored(id) => (id, false),
+    };
+    // Only an open session can hold a history that the store has moved past, so
+    // there is no continuation checkpoint to compare here.
+    if crate::agent_sessions::exists(session_id) {
+        return Err(VmError::Runtime(format!(
+            "save prompt: session `{session_id}` is open in this process"
+        )));
+    }
+    scope
+        .run(async {
+            let state_dir = session_store::canonical_store_state_dir(None)?;
+            let target = lock_target(session_id, state_dir, None, may_create)
+                .await?
+                .map_err(|reason| VmError::Runtime(format!("save prompt: {reason}")))?;
+            match store_prompt(&target, session_id, message_id, &content).await? {
+                Stored::Now(saved) => Ok(WaitingPrompt {
+                    source_event_id: saved.prompt.source_event_id,
+                    newly_saved: true,
+                }),
+                Stored::Before(saved)
+                    if crate::agent_sessions::prompt_says(saved.message.clone(), &content) =>
+                {
+                    Ok(WaitingPrompt {
+                        source_event_id: saved.source_event_id,
+                        newly_saved: false,
+                    })
+                }
+                Stored::Before(_) => Err(other_content(message_id)),
             }
+        })
+        .await
+}
+
+fn other_content(message_id: &str) -> VmError {
+    VmError::Runtime(format!(
+        "message `{message_id}` is already saved with other content"
+    ))
+}
+
+enum Stored {
+    Now(Box<NewPrompt>),
+    /// The store already held this prompt, still waiting for its reply.
+    Before(StoredPrompt),
+}
+
+struct NewPrompt {
+    prompt: StoredPrompt,
+    run: (String, String),
+    meta: SessionMeta,
+}
+
+/// Write a prompt to the store, unless it waits there already.
+async fn store_prompt(
+    target: &SaveTarget,
+    session_id: &str,
+    message_id: &str,
+    content: &serde_json::Value,
+) -> Result<Stored, VmError> {
+    let store = target.open(session_id).await?;
+    if let Some(meta) = &target.existing {
+        match find_waiting(&store, session_id, message_id, meta).await? {
+            Waiting::Unanswered(saved) => return Ok(Stored::Before(saved)),
             Waiting::Answered => {
                 return Err(VmError::Runtime(format!(
                     "message `{message_id}` is already part of the session's earlier history"
@@ -119,22 +240,15 @@ pub async fn save_prompt_on_arrival(
         .map(|event| event.event_id)
         .ok_or_else(|| VmError::Runtime("saved prompt has no stored event".into()))?;
     let meta = store.describe(session_id).await.map_err(save_error)?;
-    crate::agent_sessions::hold_saved_prompt(
-        session_id,
-        SavedPrompt {
-            message_id: message_id.to_string(),
+    Ok(Stored::Now(Box::new(NewPrompt {
+        prompt: StoredPrompt {
             source_event_id,
             event_id,
             message,
-            run: Some((config.run_id, config.turn_id)),
-            state_dir: state_dir.clone(),
-            has_history: false,
-            followers: 0,
         },
-        Some(&meta),
-    )
-    .map_err(VmError::Runtime)?;
-    Ok(PromptSave::Saved)
+        run: (config.run_id, config.turn_id),
+        meta,
+    })))
 }
 
 /// The store of a session no run is writing. The lease is held from the
@@ -169,29 +283,42 @@ async fn open_target(session_id: &str) -> Result<Result<SaveTarget, &'static str
         Some(dir) => dir,
         None => session_store::canonical_store_state_dir(None)?,
     };
+    let may_create = facts.known_store.is_none() && facts.messages == 0;
+    let target = lock_target(session_id, state_dir, facts.parent_id, may_create).await?;
+    if let Ok(SaveTarget {
+        existing: Some(meta),
+        ..
+    }) = &target
+    {
+        crate::agent_sessions::validate_continuation_checkpoint(session_id, meta)
+            .map_err(VmError::Runtime)?;
+    }
+    Ok(target)
+}
+
+/// Take the session's writing lock, and refuse a session that was deleted.
+async fn lock_target(
+    session_id: &str,
+    state_dir: CanonicalStoreDir,
+    parent_id: Option<String>,
+    may_create: bool,
+) -> Result<Result<SaveTarget, &'static str>, VmError> {
     let lease = SessionWriteLease::try_acquire(state_dir.as_path(), session_id)
         .map_err(|error| session_store::session_lease_error("save prompt", error))?;
     let existing = session_store::describe_closed_checkpoint(&state_dir, session_id).await?;
-    match &existing {
-        Some(meta) => {
-            if matches!(
-                meta.status,
-                SessionStatus::SoftDeleted | SessionStatus::HardDeleted
-            ) {
-                return Ok(Err("the session was deleted"));
-            }
-            crate::agent_sessions::validate_continuation_checkpoint(session_id, meta)
-                .map_err(VmError::Runtime)?;
-        }
-        None if facts.known_store.is_some() || facts.messages > 0 => {
-            return Ok(Err("the session was deleted"));
-        }
-        None => {}
+    let deleted = existing.as_ref().map_or(!may_create, |meta| {
+        matches!(
+            meta.status,
+            SessionStatus::SoftDeleted | SessionStatus::HardDeleted
+        )
+    });
+    if deleted {
+        return Ok(Err("the session was deleted"));
     }
     Ok(Ok(SaveTarget {
         state_dir,
         existing,
-        parent_id: facts.parent_id,
+        parent_id,
         _lease: lease,
     }))
 }
@@ -242,9 +369,7 @@ pub async fn save_prompt(
     }
     let saved = save_prompt_on_arrival(session_id, message_id, content).await?;
     if held_prompt_says(session_id, message_id, content) == Some(false) {
-        return Err(VmError::Runtime(format!(
-            "message `{message_id}` is already saved with other content"
-        )));
+        return Err(other_content(message_id));
     }
     Ok(saved)
 }

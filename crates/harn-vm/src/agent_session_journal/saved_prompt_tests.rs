@@ -486,3 +486,116 @@ async fn truncating_to_the_index_of_a_saved_prompt_takes_it_back() {
     assert_eq!(project.texts().await, expected);
     assert_eq!(live_texts(), expected);
 }
+
+/// A project whose session no process has open.
+async fn unopened() -> Project {
+    let project = Project::new();
+    crate::agent_sessions::reset_session_store();
+    project
+}
+
+impl Project {
+    async fn save_unopened(
+        &self,
+        session: UnopenedSession<'_>,
+        id: &str,
+        prompt: Value,
+    ) -> Result<WaitingPrompt, VmError> {
+        let blocks = prompt.as_array().expect("content blocks");
+        save_prompt_unopened(&self.scope, session, id, blocks).await
+    }
+}
+
+fn words(text: &str) -> Value {
+    json!([{"type": "text", "text": text}])
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_prompt_saved_to_an_unopened_session_is_one_message_when_its_run_opens() {
+    let project = unopened().await;
+    let new = UnopenedSession::New(SESSION);
+
+    let first = project.save_unopened(new, "m1", words("hello")).await;
+    let again = project.save_unopened(new, "m1", words("hello")).await;
+    let (first, again) = (first.unwrap(), again.unwrap());
+    assert!(first.newly_saved && !again.newly_saved);
+    assert_eq!(first.source_event_id, again.source_event_id);
+    let rows = project.rows().await;
+    let row = rows
+        .iter()
+        .find(|row| row.kind == SessionEventKind::Message);
+    let named = row.and_then(|row| row.headers.get("source_event_id"));
+    assert_eq!(named, Some(&first.source_event_id));
+    let error = project.save_unopened(new, "m1", words("other")).await;
+    let error = error.unwrap_err().to_string();
+    assert!(error.contains("other content"), "{error}");
+    assert_eq!(project.texts().await, ["hello"]);
+    assert!(
+        crate::agent_sessions::transcript(SESSION).is_none(),
+        "saving opens no session"
+    );
+
+    project.restart().await;
+    project.open_run("m1", "hello").await;
+    assert_eq!(project.message_rows().await, 1);
+    assert_eq!(live_texts(), ["hello"]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_unopened_session_in_use_refuses_at_once() {
+    let project = unopened().await;
+    let new = UnopenedSession::New(SESSION);
+    project
+        .save_unopened(new, "m1", words("hello"))
+        .await
+        .unwrap();
+    let dir = {
+        let _scope = project.scope.enter();
+        session_store::canonical_store_state_dir(None).unwrap()
+    };
+    let other = SessionWriteLease::try_acquire(dir.as_path(), SESSION).expect("other writer");
+
+    let error = project.save_unopened(new, "m2", words("next")).await;
+    let category = crate::value::error_to_category(&error.unwrap_err());
+    assert_eq!(category, crate::value::ErrorCategory::ResourceBusy);
+    assert_eq!(project.texts().await, ["hello"]);
+
+    drop(other);
+    project
+        .save_unopened(new, "m2", words("next"))
+        .await
+        .unwrap();
+    assert_eq!(project.texts().await, ["hello", "next"]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_open_session_is_not_saved_to_behind_its_back() {
+    let project = Project::new();
+    let new = UnopenedSession::New(SESSION);
+    let refused = project.save_unopened(new, "m1", words("hello")).await;
+    let error = refused.unwrap_err().to_string();
+    assert!(error.contains("is open in this process"), "{error}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_deleted_unopened_session_is_not_created_again() {
+    let project = unopened().await;
+    let new = UnopenedSession::New(SESSION);
+    project
+        .save_unopened(new, "m1", words("hello"))
+        .await
+        .unwrap();
+    project.store().hard_delete(SESSION).await.expect("delete");
+
+    let stored = UnopenedSession::Stored(SESSION);
+    let saved = project
+        .save_unopened(stored, "m2", words("still there?"))
+        .await;
+
+    let error = saved.unwrap_err().to_string();
+    assert!(error.contains("the session was deleted"), "{error}");
+    assert!(matches!(
+        project.store().describe(SESSION).await,
+        Err(harn_session_store::StoreError::NotFound(_))
+    ));
+}
