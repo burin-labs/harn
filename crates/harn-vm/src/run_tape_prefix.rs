@@ -84,9 +84,8 @@ pub(super) fn branch_owns_state(owner: Owner<'_>) -> bool {
     }
 }
 
-/// Methods whose network read is conditional and refused at its own seam when
-/// it would happen: the capability probe reaches the network only for a
-/// self-hosted provider it has not measured yet.
+/// Methods that keep their network read off a prefix themselves: the capability
+/// probe takes a self-hosted provider's answer from the recording.
 fn gates_own_network_reads(owner: Owner<'_>) -> bool {
     matches!(
         owner,
@@ -416,6 +415,18 @@ pub(crate) fn taped_random(name: &str, draw: impl Fn() -> String) -> String {
         Ok(Some(serde_json::Value::String(value))) => value,
         _ => draw(),
     }
+}
+
+/// An answer the runtime fetches for itself, outside any builtin, and that
+/// shapes model requests. A full tape records what `live` returns and a branch
+/// prefix takes it from there without calling `live`.
+pub(crate) fn taped_answer(
+    name: &str,
+    live: impl FnOnce() -> Option<serde_json::Value>,
+) -> Result<Option<serde_json::Value>, VmError> {
+    recorded_lookup(READ_NAMESPACE, &format!("runtime.{name}"), false, || {
+        Ok(live())
+    })
 }
 
 fn read_key(owner: Owner<'_>, name: &str, args: &[VmValue]) -> String {

@@ -17,6 +17,9 @@ mod reminders;
 #[path = "run_tape_host_effect_tests.rs"]
 mod host_effects;
 
+#[path = "run_tape_host_answer_tests.rs"]
+mod host_answers;
+
 #[path = "run_tape_store_tests.rs"]
 mod store_changes;
 
@@ -1419,35 +1422,4 @@ fn every_named_state_a_capability_method_writes_is_classified_for_the_prefix() {
         seen.contains("egress-policy"),
         "the scan reached no capability contracts"
     );
-}
-
-/// Hosted providers never probe, so a branch passes through; a self-hosted
-/// probe is not on the tape and is refused rather than sent.
-#[test]
-fn a_prefix_refuses_only_a_capability_probe_that_would_reach_the_network() {
-    let _lock = PROCESS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let tmp = replay_fixture();
-    {
-        let _guard = record_full(tmp.path());
-        record_llm_call(&request("one"), &result("a", None));
-    }
-    let _branch = branch(tmp.path(), 1, tmp.path());
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    rt.block_on(async {
-        assert!(
-            !crate::llm::capabilities::ensure_runtime_probe("openai", "gpt")
-                .await
-                .unwrap()
-        );
-        let refused = crate::llm::capabilities::ensure_runtime_probe("ollama", "qwen")
-            .await
-            .expect_err("a self-hosted probe is refused");
-        assert!(
-            format!("{refused:?}").contains("capability probe"),
-            "{refused:?}"
-        );
-    });
 }
