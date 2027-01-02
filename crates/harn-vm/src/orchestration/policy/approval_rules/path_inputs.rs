@@ -65,9 +65,29 @@ pub(super) fn classify(
     entries
 }
 
+/// Every name a rule can know this path by. A replay runs in a copy of the
+/// recorded workspace, so a rule on a recorded name keeps holding there.
+pub(super) fn rule_names(entry: &WorkspacePathInfo) -> Vec<String> {
+    let mut names = entry.policy_candidates();
+    if let Some(host_path) = &entry.host_path {
+        for name in crate::run_tape::workspace::recorded_names(host_path) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
 fn classify_invocation_path(path: &str, workspace: &Path) -> WorkspacePathInfo {
     if crate::run_tape::state_branch().is_none() {
         return classify_permission_path(path, Some(workspace));
+    }
+    // The call keeps the spelling it was recorded with, valid or not. Only the
+    // file behind it is the branch's copy.
+    let spelled = classify_permission_path(path, None);
+    if spelled.kind == WorkspacePathKind::Invalid {
+        return spelled;
     }
     let absolute =
         crate::workspace_path::expand_home_path(path, crate::user_dirs::home_dir().as_deref())
@@ -76,7 +96,11 @@ fn classify_invocation_path(path: &str, workspace: &Path) -> WorkspacePathInfo {
     match crate::run_tape::workspace_path(absolute) {
         Ok(mapped) => {
             let mut entry = classify_permission_path(&mapped.to_string_lossy(), Some(workspace));
-            entry.input = path.to_owned();
+            entry.input = spelled.input;
+            if entry.workspace_path.is_some() {
+                entry.kind = spelled.kind;
+                entry.normalized = spelled.normalized;
+            }
             entry
         }
         Err(error) => WorkspacePathInfo {

@@ -602,7 +602,7 @@ impl EvaluationContext {
         );
         let mut path_candidates = Vec::new();
         for entry in &path_entries {
-            path_candidates.extend(entry.policy_candidates());
+            path_candidates.extend(path_inputs::rule_names(entry));
         }
         dedup(&mut path_candidates);
 
@@ -738,7 +738,7 @@ impl EvaluationContext {
 
     fn finish_host_normalization(&mut self) {
         for entry in &self.path_entries {
-            self.path_candidates.extend(entry.policy_candidates());
+            self.path_candidates.extend(path_inputs::rule_names(entry));
         }
         for url in &self.urls {
             if let Ok(parsed) = url::Url::parse(url) {
@@ -1023,7 +1023,7 @@ fn legacy_candidates(policy: &ToolApprovalPolicy, ctx: &EvaluationContext) -> Ve
     {
         for path in &ctx.path_entries {
             let allowed = policy.write_path_allowlist.iter().any(|pattern| {
-                path.policy_candidates()
+                path_inputs::rule_names(path)
                     .iter()
                     .any(|candidate| super::super::glob_match(pattern, candidate))
             });

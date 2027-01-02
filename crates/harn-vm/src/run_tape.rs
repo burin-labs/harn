@@ -1262,7 +1262,7 @@ fn recorded_lookup(
     if let Some(value) = &mut value {
         workspace::project_json(value);
     }
-    if let Some(tape) = process_tape().filter(|tape| tape.level == RecordingLevel::Full) {
+    if let Some(tape) = prefix::read_tape() {
         let payload = value.as_ref().map(|value| {
             tape.recorder
                 .payload_from_bytes(serde_json::to_vec(value).unwrap_or_default())
