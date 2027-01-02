@@ -27,17 +27,20 @@ for line in sys.stdin:
 "#;
 
 /// Two turns of one session that each call the good tool and then `odd`, and
-/// one in which the server is no longer connected.
+/// one in which the server is no longer connected. Session and call ids carry
+/// the case, so no case finds what another left behind.
 const PROGRAM: &str = r#"
 import { agent_loop } from "std/agent/loop"
 import { llm_text, with_llm_script } from "std/testing"
+
+const CASE = CASE_NAME
 
 fn turn(harness: Harness, number: int, servers: list) {
   with_llm_script(
     harness.llm,
     [
-      {text: "One.", tool_calls: [{id: "a${number}", name: "local__good", arguments: {}}]},
-      {text: "Two.", tool_calls: [{id: "b${number}", name: "local__odd", arguments: {}}]},
+      {text: "One.", tool_calls: [{id: "${CASE}-a${number}", name: "local__good", arguments: {}}]},
+      {text: "Two.", tool_calls: [{id: "${CASE}-b${number}", name: "local__odd", arguments: {}}]},
       llm_text("<user_response>Done.</user_response><done>##DONE##</done>"),
     ],
     { ->
@@ -49,7 +52,7 @@ fn turn(harness: Harness, number: int, servers: list) {
           provider: "mock",
           tool_format: "native",
           max_iterations: 3,
-          session_id: "one-session",
+          session_id: "session-${CASE}",
           mcp_servers: servers,
         },
       )
@@ -68,17 +71,18 @@ fn main(harness: Harness) {
 "#;
 
 /// What the program printed and the calls that reached the server.
-fn run(folder: &Path, odd: &serde_json::Value) -> (String, Vec<String>) {
-    harn_vm::on_vm_stack(|| run_on_vm_stack(folder, odd))
+fn run(folder: &Path, case: &str, odd: &serde_json::Value) -> (String, Vec<String>) {
+    harn_vm::on_vm_stack(|| run_on_vm_stack(folder, case, odd))
 }
 
-fn run_on_vm_stack(folder: &Path, odd: &serde_json::Value) -> (String, Vec<String>) {
+fn run_on_vm_stack(folder: &Path, case: &str, odd: &serde_json::Value) -> (String, Vec<String>) {
     harn_vm::reset_thread_local_state();
     let (script, calls) = (folder.join("server.py"), folder.join("calls.log"));
     std::fs::write(&script, SERVER).unwrap();
     let _ = std::fs::remove_file(&calls);
     let quote = |text: &str| serde_json::to_string(text).unwrap();
     let source = PROGRAM
+        .replace("CASE_NAME", &quote(case))
         .replace("SCRIPT", &quote(&script.to_string_lossy()))
         .replace("CALLS", &quote(&calls.to_string_lossy()))
         .replace("ODD", &quote(&odd.to_string()));
@@ -122,25 +126,27 @@ fn tool_result(output: &str, id: &str) -> String {
 fn a_tool_the_catalog_refuses_is_left_out_and_named_once() {
     let folder = tempfile::tempdir().unwrap();
     let icon = serde_json::json!({"src": "https://example.org/icon.png"});
-    for (odd, reason) in [
+    for (case, odd, reason) in [
         (
+            "schema",
             serde_json::json!({"inputSchema": {"type": "object", "properties": {"a": {"type": "no-such-type"}}}}),
             "no-such-type",
         ),
         (
+            "icon",
             serde_json::json!({"icons": [icon, icon]}),
             "contains a duplicate icon",
         ),
     ] {
-        let (output, served) = run(folder.path(), &odd);
+        let (output, served) = run(folder.path(), case, &odd);
         assert_eq!(served, ["good", "good"], "{output}");
         let line = "The tool \\\"odd\\\" of the server \\\"local\\\" can't be used";
         let plain = line.replace('\\', "");
         let named = output.matches(line).count() + output.matches(&plain).count();
         assert_eq!(named, 1, "named once in two turns: {output}");
         assert!(output.contains(reason), "{output}");
-        let told = |id: &str| {
-            let result = tool_result(&output, id);
+        let told = |call: &str| {
+            let result = tool_result(&output, &format!("{case}-{call}"));
             result.contains("is not available: ") && result.contains(reason)
         };
         assert!(
@@ -158,7 +164,7 @@ fn a_tool_the_catalog_refuses_is_left_out_and_named_once() {
 #[test]
 fn of_two_tools_with_one_name_the_first_stays() {
     let folder = tempfile::tempdir().unwrap();
-    let (output, served) = run(folder.path(), &serde_json::json!({"name": "good"}));
+    let (output, served) = run(folder.path(), "name", &serde_json::json!({"name": "good"}));
     assert_eq!(served, ["good", "good"], "{output}");
     assert!(
         output.contains("another listed tool has the same name"),
@@ -170,7 +176,7 @@ fn of_two_tools_with_one_name_the_first_stays() {
 fn a_metadata_name_the_catalog_refuses_does_not_cost_the_tool() {
     let folder = tempfile::tempdir().unwrap();
     let odd = serde_json::json!({"_meta": {"_vendor": {"tags": []}, "example.org/kept": 1}});
-    let (output, served) = run(folder.path(), &odd);
+    let (output, served) = run(folder.path(), "metadata", &odd);
     assert_eq!(served, ["good", "odd", "good", "odd"], "{output}");
     assert!(!output.contains("can't be used"), "{output}");
 }
