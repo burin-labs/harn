@@ -498,6 +498,7 @@ pub const EMBEDDER_CAPABILITY_GROUPS: &[HostCapabilityGroup] = &[
     HostCapabilityGroup {
         capability: CapabilityId::Workspace,
         methods: &[
+            "keep_for_review",
             "metadata_summary",
             "project_root",
             "search",
@@ -785,6 +786,16 @@ mod tests {
         assert_ne!(
             emit.effects, HOST_MUTATE,
             "emit_response must stay under presentation ceilings so ACP typed callers survive capability migration"
+        );
+    }
+
+    /// A tool may only reach the host through a typed method, so a host that
+    /// shows a review needs this one to see a file before the tool writes it.
+    #[test]
+    fn keeping_a_file_for_review_only_reads_it() {
+        assert_eq!(
+            host_capability_method_effects(CapabilityId::Workspace, "keep_for_review"),
+            Some(FS_READ)
         );
     }
 

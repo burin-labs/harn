@@ -25,7 +25,9 @@ pipeline default(harness: Harness) {
   }
   const options = {provider: "mock", model: "served-proof"}
   const content = harness.runtime.prompt_content()
-  const attached = if len(content) > 1 { {initial_user_content: content} } else { {} }
+  // One text file alone opens the loop as text, as a pipeline may do.
+  const listed = len(content) > 1 || (len(content) == 1 && content[0].type != "text")
+  const attached = if listed { {initial_user_content: content} } else { {} }
   agent_loop(harness, prompt, nil, options + attached)
   if harness.fs.exists("show-request") {
     harness.stdio.println("requests:" + json_stringify(harness.llm.mock_calls()))
@@ -219,7 +221,7 @@ impl Drop for Reset {
 
 fn isolate() -> Reset {
     harn_vm::reset_thread_local_state();
-    let replies = (0..4)
+    let replies = (0..16)
         .map(|_| {
             harn_vm::llm::parse_llm_mock_value(&serde_json::json!({
                 "text": "all done", "model": "served-proof", "provider": "mock",
@@ -631,4 +633,83 @@ async fn a_failed_turn_is_tried_again_under_its_message_id() {
         assert_eq!(served.stored().await, ["fail early"]);
     })
     .await;
+}
+
+/// However a prompt is saved ahead of its turn, the model is given what an
+/// ordinary prompt would give it, and the store keeps the attachments.
+#[tokio::test(flavor = "current_thread")]
+async fn a_prompt_saved_ahead_reaches_the_model_like_an_ordinary_one() {
+    let _reset = isolate();
+    harn_clock::test_support::with_local_tasks(async {
+        let text = serde_json::json!({"type": "text", "text": "typed words"});
+        let image =
+            serde_json::json!({"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo="});
+        let note = serde_json::json!({"type": "resource", "resource": {
+            "uri": "file:///note.txt", "mimeType": "text/plain", "text": "attached words",
+        }});
+        for blocks in [
+            vec![text.clone()],
+            vec![note.clone()],
+            vec![image.clone()],
+            vec![note.clone(), text.clone()],
+            vec![note.clone(), image, text],
+        ] {
+            let (ordinary, _) = turn(&blocks, "ordinary").await;
+            for way in ["on arrival", "by the host"] {
+                let (given, stored) = turn(&blocks, way).await;
+                assert_eq!(given, ordinary, "{way}: {blocks:?}");
+                assert_eq!(stored.len(), 1, "{way}: {stored:?}");
+                if blocks[0] == note {
+                    assert_eq!(stored[0][0]["_harn"]["source_content"], note, "{way}");
+                }
+            }
+        }
+    })
+    .await;
+}
+
+/// Answer `blocks` in a project of its own. Returns what the model was given
+/// and the stored prompts. The project's path and the random value Harn puts
+/// into its own messages differ between any two turns, so they are left out.
+async fn turn(blocks: &[serde_json::Value], way: &str) -> (String, Vec<serde_json::Value>) {
+    let mut served = Served::start().await;
+    let mut params = serde_json::json!({"messageId": "m1", "prompt": blocks});
+    if way == "on arrival" {
+        params["saveOnArrival"] = true.into();
+    }
+    if way == "by the host" {
+        // An earlier call has opened a session of this name.
+        harn_vm::agent_sessions::reset_session_store();
+        served.session_id = "chosen-by-the-host".to_string();
+        let launcher = harn_vm::security::LauncherEnvironment::from_snapshot(Default::default());
+        let scope =
+            harn_vm::SessionStoreScope::resolve(served.dir.path(), &launcher).expect("store scope");
+        let session = harn_vm::UnopenedSession::New("chosen-by-the-host");
+        for newly_saved in [true, false] {
+            let saved = harn_vm::save_prompt_unopened(&scope, session, "m1", blocks).await;
+            assert_eq!(saved.expect("save").newly_saved, newly_saved);
+        }
+        served = served.restart().await;
+        assert_eq!(served.unanswered().await, "m1");
+        params["prompt"] = serde_json::json!([]);
+    }
+    std::fs::write(served.dir.path().join("show-request"), "").expect("marker");
+    params["sessionId"] = served.session_id.clone().into();
+    let answered = served.send("session/prompt", params).await;
+    assert_eq!(answered["result"]["stopReason"], "end_turn", "{answered}");
+    assert_eq!(served.replies().await, 1);
+    let given = served.seen();
+    assert_ne!(
+        given,
+        serde_json::json!([]),
+        "the model was given the prompt"
+    );
+    let project = served.dir.path().to_string_lossy();
+    let given = given.to_string().replace(project.as_ref(), "project");
+    let mut parts = given.split(r#"nonce=\""#);
+    let first = parts.next().unwrap_or_default().to_string();
+    let given = parts.fold(first, |text, part| {
+        text + part.trim_start_matches(|c: char| c != '\\')
+    });
+    (given, served.stored_contents().await)
 }

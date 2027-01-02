@@ -45,6 +45,12 @@ pub(crate) trait SandboxBackend {
         false
     }
 
+    /// Whether a loopback grant behind the managed proxy reaches the run's own
+    /// servers here. Where it does not, the command connects only to the proxy.
+    fn admits_own_servers_behind_proxy() -> bool {
+        true
+    }
+
     /// How the filesystem mechanism on this host falls short of the backend's
     /// enforcement row. Empty when it holds everything the row states.
     fn mechanism_limits() -> Vec<super::enforcement::MechanismLimit> {
