@@ -393,17 +393,21 @@ impl OtherProcess {
             .map_err(|error| format!("probe process: {error}"))?;
         // Owned from here on, so every return below ends the process.
         let mut other = Self { child, socket: 0 };
-        let pid = other.child.id() as i32;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while std::time::Instant::now() < deadline {
-            if let Some(socket) = owners::tcp_listener(pid) {
-                other.socket = socket;
-                return Ok(other);
-            }
+        other.socket = started_listener(&other.child)
+            .ok_or_else(|| "probe process: it did not start listening".to_string())?;
+        Ok(other)
+    }
+}
+
+/// Identity of the TCP socket `child` listens on, after at most 2,000 looks a
+/// millisecond apart.
+fn started_listener(child: &std::process::Child) -> Option<u64> {
+    (0..2_000).find_map(|look| {
+        if look > 0 {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
-        Err("probe process: it did not start listening".to_string())
-    }
+        owners::tcp_listener(child.id() as i32)
+    })
 }
 
 impl Drop for OtherProcess {
@@ -724,7 +728,7 @@ mod owners {
 
 #[cfg(test)]
 mod tests {
-    use super::{foreign_ports, shape_key};
+    use super::{foreign_ports, shape_key, started_listener};
     use std::process::{Command, Stdio};
 
     /// A server in another process is listed as foreign, or the list is refused.
@@ -740,17 +744,11 @@ mod tests {
             .stdout(Stdio::null())
             .spawn()
             .unwrap();
-        let started = std::time::Instant::now();
-        while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-            assert!(
-                started.elapsed().as_secs() < 10,
-                "the server never listened"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        let listening = started_listener(&server).is_some();
         let foreign = foreign_ports();
         server.kill().unwrap();
         server.wait().unwrap();
+        assert!(listening, "the server never listened");
         match foreign {
             Ok(ports) => assert!(
                 ports.contains(&port),
