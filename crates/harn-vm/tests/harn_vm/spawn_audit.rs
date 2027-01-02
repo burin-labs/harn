@@ -60,8 +60,8 @@ const ALLOWED_RAW_SPAWNS: &[(&str, usize, &str)] = &[
     (
         "harn-vm/src/stdlib/sandbox/macos/own_listeners.rs",
         1,
-        "setup-only Seatbelt rule-shape probe; clears the environment and runs absolute \
-         programs against its own listeners",
+        "setup-only probes of the Seatbelt rule shape and the socket table; clears the \
+         environment and runs absolute programs against or as its own listeners",
     ),
     (
         "harn-vm/src/stdlib/sandbox/mod.rs",

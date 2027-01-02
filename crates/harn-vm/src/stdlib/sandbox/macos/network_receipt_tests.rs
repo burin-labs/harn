@@ -189,6 +189,8 @@ fn network_receipt_matches_the_rendered_process_grant() {
         http_port: 3128,
         socks_port: 1080,
     };
+    // Whether this is true is measured in `managed_proxy_is_the_only_destination`.
+    let behind = Backend::admits_own_servers_behind_proxy();
     for (ceiling, loopback, proxy, [direct_network, tcp_loopback, managed_proxy], proxy_port) in [
         ("process_exec", false, None, [false, false, false], false),
         ("network", false, None, [true, true, false], false),
@@ -201,8 +203,14 @@ fn network_receipt_matches_the_rendered_process_grant() {
             [false, false, false],
             false,
         ),
-        ("network", true, Some(proxy), [false, true, true], true),
-        ("process_exec", true, Some(proxy), [false, true, true], true),
+        ("network", true, Some(proxy), [false, behind, true], true),
+        (
+            "process_exec",
+            true,
+            Some(proxy),
+            [false, behind, true],
+            true,
+        ),
     ] {
         let mut policy = macos_policy_with_workspace_ops(&["read_text"]);
         policy.side_effect_level = Some(ceiling.into());
@@ -302,7 +310,7 @@ fn loopback_grant_keeps_managed_proxy_routes_at_both_host_ceilings() {
             report,
             ProcessSandboxNetwork::Policy {
                 direct_network: false,
-                tcp_loopback: true,
+                tcp_loopback: Backend::admits_own_servers_behind_proxy(),
                 managed_proxy: true
             }
         );

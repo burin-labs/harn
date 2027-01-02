@@ -44,8 +44,17 @@ impl ProcessNetworkGrant {
         matches!(self, Self::Public { proxy: None })
     }
 
+    /// Whether the child really reaches local servers, not only whether the
+    /// policy asked for it.
     pub(super) fn tcp_loopback(self) -> bool {
         matches!(self, Self::Loopback { .. } | Self::Public { proxy: None })
+            && !self.loopback_withheld()
+    }
+
+    /// The policy grants loopback, and this host admits only the proxy.
+    pub(super) fn loopback_withheld(self) -> bool {
+        use super::SandboxBackend;
+        self.loopback_behind_proxy() && !super::ActiveBackend::admits_own_servers_behind_proxy()
     }
 
     /// A loopback grant whose other traffic goes through the managed proxy:

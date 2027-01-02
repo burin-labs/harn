@@ -17,9 +17,12 @@
 //! sockets a marked process holds. A port is admitted only when every row on
 //! it is such a socket. A row nothing accounts for, including one held by a
 //! process or descriptor that cannot be read, denies its port. Both readers
-//! check themselves on every scan against sockets this process just opened,
-//! and the rule shape is checked under each distinct base profile. When a
-//! check fails, the command gets the strict proxy-only profile instead.
+//! check themselves on every scan against sockets this process just opened
+//! and against one that a helper process opened, and the rule shape is checked
+//! under each distinct base profile. When a check fails, the command gets the
+//! strict proxy-only profile instead, as it does on a host without the helper
+//! program. None of this runs when this process is itself sandboxed: its
+//! children then run under that sandbox or are refused (see `nested.rs`).
 //!
 //! What this leaves open: a profile is fixed at exec, so a service that starts
 //! listening later is reachable from every process that started before it. A
@@ -42,11 +45,32 @@ pub(super) fn rules(
         .process_network_proxy
         .filter(|_| grant.loopback_behind_proxy())?;
     let proxy_ports = [proxy.http_port, proxy.socks_port];
-    Some(
-        shape_holds(base_profile)
-            .and_then(|()| foreign_ports())
-            .map(|foreign| render(foreign, proxy_ports)),
-    )
+    let rules = shape_holds(base_profile)
+        .and_then(|()| foreign_ports())
+        .map(|foreign| render(foreign, proxy_ports));
+    remember(rules.is_ok());
+    Some(rules)
+}
+
+/// Whether the last check gave a command its run's own servers, or only the
+/// proxy. 0 until something was checked.
+static LAST_CHECK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn remember(admitted: bool) -> bool {
+    LAST_CHECK.store(
+        if admitted { 1 } else { 2 },
+        std::sync::atomic::Ordering::SeqCst,
+    );
+    admitted
+}
+
+/// Whether a command behind the proxy reaches its run's own servers, for a
+/// report written before the command's own profile exists.
+pub(super) fn admitted() -> bool {
+    match LAST_CHECK.load(std::sync::atomic::Ordering::SeqCst) {
+        0 => remember(foreign_ports().is_ok()),
+        last => last == 1,
+    }
 }
 
 /// Admit every local port, deny `denied`, then re-admit the proxy's ports over
@@ -171,13 +195,9 @@ fn measure_shape(base_profile: &str) -> Result<(), String> {
     let profile = format!("{base_profile}{}", render(denied, [port(&proxy); 2]));
 
     let sandboxed = |program: &str, args: &[&str]| {
-        std::process::Command::new(super::SANDBOX_EXEC_PATH)
-            .env_clear()
+        probe(super::SANDBOX_EXEC_PATH)
             .args(["-p", &profile, program])
             .args(args)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
             .status()
             .map(|status| status.success())
             .map_err(|error| format!("shape probe: {error}"))
@@ -271,9 +291,18 @@ pub(super) fn report_strict(reason: &str) {
 fn foreign_ports() -> Result<BTreeSet<u16>, String> {
     let me = unsafe { libc::getuid() };
     let probes = Probes::open()?;
+    let other = OtherProcess::listen()?;
     let mut rows = table::rows(table::Protocol::Tcp)?;
     let udp_rows = table::rows(table::Protocol::Udp)?;
     probes.vouch(&rows, &udp_rows, me)?;
+    if !rows
+        .iter()
+        .any(|row| row.uid == me && row.socket == other.socket)
+    {
+        return Err(
+            "the kernel socket table did not list the helper process's listener".to_string(),
+        );
+    }
     rows.extend(udp_rows);
     let marked = owners::marked_sockets(me)?;
     Ok(rows
@@ -337,6 +366,58 @@ impl Probes {
                  sockets as four distinct, nonzero sockets: {found:?}"
             )),
         }
+    }
+}
+
+/// A command for the checks here: an absolute program with an empty
+/// environment and no input or output.
+fn probe(program: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    command
+        .env_clear()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    command
+}
+
+/// A listener that a helper process of this user holds, ended on drop. It
+/// checks the table against a socket this process does not hold itself.
+struct OtherProcess {
+    child: std::process::Child,
+    /// Its identity from `libproc`, which is not the table being checked.
+    socket: u64,
+}
+
+impl OtherProcess {
+    fn listen() -> Result<Self, String> {
+        let child = probe("/usr/bin/nc")
+            .args(["-l", "127.0.0.1", "0"])
+            .spawn()
+            .map_err(|error| format!("probe process: {error}"))?;
+        // Owned from here on, so every return below ends the process.
+        let mut other = Self { child, socket: 0 };
+        other.socket = started_listener(&other.child)
+            .ok_or_else(|| "probe process: it did not start listening".to_string())?;
+        Ok(other)
+    }
+}
+
+/// Identity of the TCP socket `child` listens on, after at most 2,000 looks a
+/// millisecond apart.
+fn started_listener(child: &std::process::Child) -> Option<u64> {
+    (0..2_000).find_map(|look| {
+        if look > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        owners::tcp_listener(child.id() as i32)
+    })
+}
+
+impl Drop for OtherProcess {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -462,9 +543,14 @@ mod owners {
     use std::collections::BTreeSet;
 
     // `sys/proc_info.h`: `struct socket_fdinfo`, whose `socket_info` starts at
-    // 24 and holds the socket identity 136 bytes in.
+    // 24 and holds the socket identity 136 bytes in, the kind of socket 232
+    // bytes in and, for a TCP one, its state 320 bytes in.
     const SOCKET_FDINFO_LEN: usize = 792;
     const SOI_SO: usize = 24 + 136;
+    const SOI_KIND: usize = 24 + 232;
+    const TCPSI_STATE: usize = 24 + 320;
+    const SOCKINFO_TCP: i32 = 2;
+    const TSI_S_LISTEN: i32 = 1;
     const PROX_FDTYPE_SOCKET: u32 = 2;
     const PROC_PIDFDSOCKETINFO: i32 = 3;
 
@@ -489,7 +575,33 @@ mod owners {
 
     /// Identities of the sockets `pid` holds that could be read.
     pub(super) fn sockets(pid: i32) -> Result<BTreeSet<u64>, String> {
-        let mut found = BTreeSet::new();
+        Ok(socket_infos(pid)?
+            .iter()
+            .map(|info| identity(info))
+            .collect())
+    }
+
+    /// Identity of a TCP socket `pid` listens on, once it does.
+    pub(super) fn tcp_listener(pid: i32) -> Option<u64> {
+        let i32_at =
+            |info: &[u8], at: usize| i32::from_ne_bytes(info[at..at + 4].try_into().unwrap());
+        socket_infos(pid)
+            .ok()?
+            .iter()
+            .find(|info| {
+                i32_at(info, SOI_KIND) == SOCKINFO_TCP && i32_at(info, TCPSI_STATE) == TSI_S_LISTEN
+            })
+            .map(|info| identity(info))
+            .filter(|socket| *socket != 0)
+    }
+
+    fn identity(info: &[u8]) -> u64 {
+        u64::from_ne_bytes(info[SOI_SO..SOI_SO + 8].try_into().unwrap())
+    }
+
+    /// The `socket_fdinfo` records of `pid`'s sockets that could be read.
+    fn socket_infos(pid: i32) -> Result<Vec<Vec<u8>>, String> {
+        let mut found = Vec::new();
         for fd in socket_fds(pid)? {
             let mut info = vec![0u8; SOCKET_FDINFO_LEN];
             let read = unsafe {
@@ -502,9 +614,7 @@ mod owners {
                 )
             };
             if read as usize == SOCKET_FDINFO_LEN {
-                found.insert(u64::from_ne_bytes(
-                    info[SOI_SO..SOI_SO + 8].try_into().unwrap(),
-                ));
+                found.push(info);
             }
         }
         Ok(found)
@@ -622,7 +732,36 @@ mod owners {
 
 #[cfg(test)]
 mod tests {
-    use super::shape_key;
+    use super::{foreign_ports, shape_key, started_listener};
+    use std::process::{Command, Stdio};
+
+    /// A server in another process is listed as foreign, or the list is refused.
+    #[test]
+    fn a_server_in_another_process_is_never_left_out() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|free| free.local_addr())
+            .unwrap()
+            .port();
+        let mut server = Command::new("/usr/bin/nc")
+            .args(["-k", "-l", "127.0.0.1", &port.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let listening = started_listener(&server).is_some();
+        let foreign = foreign_ports();
+        server.kill().unwrap();
+        server.wait().unwrap();
+        assert!(listening, "the server never listened");
+        match foreign {
+            Ok(ports) => assert!(
+                ports.contains(&port),
+                "{} foreign ports listed, not the server's",
+                ports.len()
+            ),
+            Err(reason) => eprintln!("the list was refused on this host: {reason}"),
+        }
+    }
 
     /// A granted spawn's own directory, a workspace root and the proxy's ports
     /// change every spawn; re-measuring for each would cost every command the
