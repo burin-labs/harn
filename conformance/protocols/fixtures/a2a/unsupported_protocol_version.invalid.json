@@ -16,7 +16,7 @@
           "transport": "JSONRPC"
         }
       ],
-      "version": "0.10.207",
+      "version": "0.10.208",
       "defaultInputModes": [
         "application/json"
       ],
