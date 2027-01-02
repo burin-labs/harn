@@ -34,8 +34,13 @@ fn policy(project: &Path, closed: &[PathBuf]) -> CapabilityPolicy {
     }
 }
 
-/// The folders a real command finds and can write.
-fn folders_of_a_command(project: &Path, closed: &[PathBuf], given: &[String]) -> Vec<String> {
+/// The folders a real command finds and can write. None where the host can't
+/// confine a command and refuses it.
+fn folders_of_a_command(
+    project: &Path,
+    closed: &[PathBuf],
+    given: &[String],
+) -> Option<Vec<String>> {
     let env = RECORD_ENV_KEYS.map(str::to_string).into_iter();
     let script = "for d in \"$HARN_STATE_DIR\" \"$HARN_RUN_DIR\"; do \
                   mkdir -p \"$d\" && echo record > \"$d/one\" && echo \"$d\"; done";
@@ -50,9 +55,12 @@ fn folders_of_a_command(project: &Path, closed: &[PathBuf], given: &[String]) ->
         },
     );
     crate::orchestration::pop_execution_policy();
+    if crate::sandbox_host::assert_unavailable_result(&output) {
+        return None;
+    }
     let output = output.expect("the command runs");
     let text = String::from_utf8_lossy(&output.stdout);
-    text.lines().map(str::to_string).collect()
+    Some(text.lines().map(str::to_string).collect())
 }
 
 #[test]
@@ -62,13 +70,18 @@ fn only_a_command_that_finds_the_places_closed_gets_its_own() {
     let given = ["state", "runs"].map(|name| project.join(name).display().to_string());
 
     // Nothing closed, or something else closed.
-    assert_eq!(folders_of_a_command(&project, &[], &given), given);
+    let Some(found) = folders_of_a_command(&project, &[], &given) else {
+        eprintln!("record folders not_measured: host process confinement unavailable");
+        return;
+    };
+    assert_eq!(found, given);
     let other = project.join("notes");
-    assert_eq!(folders_of_a_command(&project, &[other], &given), given);
+    let found = folders_of_a_command(&project, &[other], &given);
+    assert_eq!(found.as_deref(), Some(&given[..]));
 
     // One place closed, or only a part of one: both move.
     for closed in [state.clone(), runs, state.join("events.sqlite")] {
-        let moved = folders_of_a_command(&project, &[closed.clone()], &given);
+        let moved = folders_of_a_command(&project, &[closed.clone()], &given).unwrap();
         assert_eq!(moved.len(), 2, "{closed:?}: the command writes to both");
         let [state, runs] = [&moved[0], &moved[1]].map(Path::new);
         assert_eq!(state.parent(), runs.parent(), "{closed:?}");

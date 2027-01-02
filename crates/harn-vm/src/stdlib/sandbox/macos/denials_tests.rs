@@ -255,7 +255,7 @@ fn branches_and_build_folders_work_with_patterns_that_fit_anywhere() {
     let stdout = run(
         &policy,
         &fixture.project,
-        "git checkout -q small && rm -rf build && git checkout -q large && echo done; cat .env",
+        "export GIT_CONFIG_GLOBAL=/dev/null; git checkout -q small && rm -rf build && git checkout -q large && echo done; cat .env",
         &[],
     );
     assert_eq!(stdout, "done\n");
