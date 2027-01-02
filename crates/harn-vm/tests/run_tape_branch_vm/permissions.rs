@@ -140,6 +140,9 @@ fn a_named_project_folder_follows_the_branch_and_keeps_every_refusal() {
         std::os::unix::fs::symlink(&outside.workspace, workspace.join("escape")).unwrap();
     }
     std::fs::write(outside.workspace.join("input.txt"), "outside").unwrap();
+    let similar = recorded.workspace.with_file_name("workspace-two");
+    std::fs::create_dir(&similar).unwrap();
+    std::fs::write(similar.join("input.txt"), "similar").unwrap();
     let request = |file: PathBuf, root: &Path| ToolApprovalRequest {
         tool_name: "look".into(),
         arguments: serde_json::json!({"file": file}),
@@ -228,6 +231,21 @@ fn a_named_project_folder_follows_the_branch_and_keeps_every_refusal() {
             &plain,
             root.join("input.txt"),
             &outside.workspace,
+            false,
+        ),
+        // A folder whose name only begins like the project's is another one.
+        (
+            "a similar root",
+            &plain,
+            similar.join("input.txt"),
+            &similar,
+            true,
+        ),
+        (
+            "a similar name",
+            &plain,
+            similar.join("input.txt"),
+            root,
             false,
         ),
     ];

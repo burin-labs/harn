@@ -120,19 +120,45 @@ pipeline main(harness: Harness, task: unknown) {
       const found = try {
         harness.fs.workspace_canonicalize_existing(path, root)
       }
-      harness.stdio.println(is_err(found) ? "refused" : "found:${unwrap(found)}")
+      harness.stdio.println(
+        is_err(found) ? "refused" : "found:${unwrap(found)}:${harness.fs.read_text(path)}",
+      )
     }
+    harness.fs.write_text(path_join(root, "written.txt"), "by the program")
   })
 }
 "#;
     std::fs::write(recorded.workspace.join("input.txt"), "recorded").unwrap();
     std::fs::write(isolated.workspace.join("input.txt"), "isolated").unwrap();
-    let both = "found:input.txt\nfound:input.txt\n";
+    let both = |text: &str| format!("found:input.txt:{text}\n").repeat(2);
     let baseline = record(source, &recorded.tapes, &recorded.workspace);
-    assert!(baseline.contains(both), "{baseline}");
+    assert!(baseline.contains(&both("recorded")), "{baseline}");
+    // From here on, only a replay that reached the original could say "original".
+    for name in ["input.txt", "written.txt"] {
+        std::fs::write(recorded.workspace.join(name), "original").unwrap();
+    }
+    let original = || {
+        let mut files: Vec<_> = std::fs::read_dir(&recorded.workspace)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .map(|path| {
+                let changed = path.metadata().unwrap().modified().unwrap();
+                (std::fs::read(&path).ok(), changed, path)
+            })
+            .collect();
+        files.sort_by(|a, b| a.2.cmp(&b.2));
+        files
+    };
+    let before = original();
     let replay = branch(source, &recorded.tapes, &isolated.workspace, 1);
     let output = replay.output.unwrap();
-    assert!(output.contains(both), "{output}");
+    assert!(output.contains(&both("isolated")), "{output}");
+    assert!(!output.contains("original"), "{output}");
+    assert_eq!(
+        std::fs::read_to_string(isolated.workspace.join("written.txt")).unwrap(),
+        "by the program"
+    );
+    assert_eq!(original(), before);
 
     std::fs::remove_file(isolated.workspace.join("input.txt")).unwrap();
     std::os::unix::fs::symlink(
@@ -143,6 +169,8 @@ pipeline main(harness: Harness, task: unknown) {
     let escape = branch(source, &recorded.tapes, &isolated.workspace, 1);
     let output = escape.output.unwrap();
     assert!(output.contains("refused\nrefused\n"), "{output}");
+    assert!(!output.contains("original"), "{output}");
+    assert_eq!(original(), before);
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
