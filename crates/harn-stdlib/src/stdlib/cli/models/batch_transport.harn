@@ -61,6 +61,8 @@ pub type BatchCreateRecovery = {
   retry_after_ambiguous_acceptance: bool,
 }
 
+pub type BedrockEndpoint = {url: string, error: string}
+
 pub type BedrockHttpInput = {
   method: string,
   url: string,
@@ -339,6 +341,34 @@ fn __provider_auth_env_candidates(provider: string) -> list {
 }
 
 /**
+ * Resolve the Amazon batch endpoint. `error` says why a region was refused.
+ * @api_stability: internal
+ * @effects: [env.read]
+ * @errors: []
+ */
+pub fn __bedrock_endpoint(env: HarnessEnv) -> BedrockEndpoint {
+  const base_url = trim(env.get_or("HARN_BATCH_BEDROCK_BASE_URL", ""))
+  if base_url != "" {
+    return {url: base_url, error: ""}
+  }
+  const source = if trim(env.get_or("HARN_BATCH_BEDROCK_REGION", "")) == "" {
+    "AWS_REGION"
+  } else {
+    "HARN_BATCH_BEDROCK_REGION"
+  }
+  return try {
+    const region = __aws_region(source, env.get_or(source, ""))
+    if region == nil {
+      {url: "", error: ""}
+    } else {
+      {url: "https://bedrock." + region + ".amazonaws.com", error: ""}
+    }
+  } catch (failure) {
+    {url: "", error: safe_string(safe_dict(failure)["message"], "AWS region is not valid")}
+  }
+}
+
+/**
  * Resolve a provider base URL from environment and defaults.
  * @api_stability: internal
  * @effects: [env.read]
@@ -366,17 +396,7 @@ pub fn __provider_base_url(env: HarnessEnv, provider: string) -> string {
     return endpoint + "/openai/v1"
   }
   if provider == "bedrock" {
-    const region = trim(env.get_or("HARN_BATCH_BEDROCK_REGION", env.get_or("AWS_REGION", "")))
-    return trim(
-      env.get_or(
-        "HARN_BATCH_BEDROCK_BASE_URL",
-        if region == "" {
-          ""
-        } else {
-          "https://bedrock." + region + ".amazonaws.com"
-        },
-      ),
-    )
+    return __bedrock_endpoint(env).url
   }
   if provider == "anthropic" {
     return trim(

@@ -8,6 +8,7 @@ import {
 import {
   __api_key_for_job,
   __batch_wire_model,
+  __bedrock_endpoint,
   __bedrock_http_result,
   __dry_run_submission,
   __fireworks_account_id,
@@ -620,7 +621,14 @@ fn __submit_live(harness: Harness, job: dict, payload: dict) -> dict {
 
 fn __submit_one_job(harness: Harness, job: dict, dry_run: bool) -> dict {
   const payload = __request_file_payload(harness.fs, job)
-  if !safe_bool(payload["ok"], false) {
+  const failure = if !safe_bool(payload["ok"], false) {
+    safe_string(payload["error"], "request file validation failed")
+  } else if safe_string(job["provider"], "") == "bedrock" {
+    __bedrock_endpoint(harness.env).error
+  } else {
+    ""
+  }
+  if failure != "" {
     const failed_job = {
       id: safe_string(job["id"], ""),
       provider: safe_string(job["provider"], ""),
@@ -631,7 +639,7 @@ fn __submit_one_job(harness: Harness, job: dict, dry_run: bool) -> dict {
     return {
       ok: false,
       job: __with_batch_lifecycle(failed_job, "submit", dry_run),
-      errors: [safe_string(payload["error"], "request file validation failed")],
+      errors: [failure],
     }
   }
   const submitted = if dry_run {

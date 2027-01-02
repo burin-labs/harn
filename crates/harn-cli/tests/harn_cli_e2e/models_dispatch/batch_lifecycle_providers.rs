@@ -370,6 +370,55 @@ fn models_batch_bedrock_live_fixture_covers_signed_lifecycle_and_rejoin_wire() {
         submitted_job["client_request_token"]
     );
 
+    // A malformed region fails the job before anything is sent.
+    let refused_calls = tmp.path().join("refused-calls.json");
+    let refused_submission = tmp.path().join("refused-submission.json");
+    write_http_fixture(
+        &fixture,
+        serde_json::json!([
+            {
+                "method": "PUT",
+                "url": "https://s3.example.test/fixture-bucket/input/requests.jsonl",
+                "response": {"status": 200, "body": ""}
+            }
+        ]),
+    );
+    let refused = run(
+        &[
+            "models",
+            "batch",
+            "submit",
+            "--receipt",
+            prepared_data["receipt"].as_str().expect("receipt"),
+            "--out",
+            refused_submission.to_str().expect("submission path"),
+            "--json",
+        ],
+        &[
+            ("HARN_BATCH_BEDROCK_REGION", "us east 1"),
+            ("AWS_ACCESS_KEY_ID", "AKIATESTFIXTURE"),
+            ("AWS_SECRET_ACCESS_KEY", "fixture-secret-key"),
+            ("HARN_BATCH_S3_BASE_URL", "https://s3.example.test"),
+            (
+                "HARN_MODELS_BATCH_TEST_HTTP_FIXTURE",
+                fixture.to_str().expect("fixture path"),
+            ),
+            (
+                "HARN_MODELS_BATCH_TEST_HTTP_CALLS",
+                refused_calls.to_str().expect("calls path"),
+            ),
+        ],
+    );
+    let refused_calls = fs::read_to_string(&refused_calls).unwrap_or_default();
+    assert!(!refused_calls.contains("http"), "{refused_calls}");
+    assert_ne!(refused.exit_code, 0, "stdout={}", refused.stdout);
+    let receipt = fs::read_to_string(&refused_submission).expect("refused submission");
+    assert!(
+        receipt.contains("AWS region from HARN_BATCH_BEDROCK_REGION is not valid"),
+        "{receipt}"
+    );
+    assert!(!receipt.contains("us east 1"), "{receipt}");
+
     let handle = submitted_job["provider_batch_handle"]
         .as_str()
         .expect("provider handle");

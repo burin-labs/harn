@@ -88,6 +88,7 @@ const LLM_CONFIG_DEFS: &[&VmBuiltinDef] = &[
     &LLM_RATE_LIMIT_BUILTIN_DEF,
     &LLM_HEALTHCHECK_BUILTIN_DEF,
     &LLM_PROVIDER_STATUS_LEGACY_DEF,
+    &crate::llm::providers::bedrock::AWS_REGION_BUILTIN_DEF,
 ];
 
 /// Exact compatibility surface for pre-typed-Harness packages. Strict source

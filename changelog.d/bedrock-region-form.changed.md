@@ -1,0 +1,1 @@
+- Amazon regions are checked for their form.

@@ -9,6 +9,7 @@ import {
 } from "std/cli/models/batch_lifecycle"
 import {
   __api_key_for_job,
+  __bedrock_endpoint,
   __bedrock_http_result,
   __fireworks_account_id,
   __fireworks_dataset_resource,
@@ -159,6 +160,10 @@ fn __poll_anthropic_status(harness: Harness, job: dict) -> dict {
 
 fn __poll_bedrock_status(harness: Harness, job: dict) -> dict {
   const base_job = __status_job_base(job, false)
+  const endpoint = __bedrock_endpoint(harness.env)
+  if endpoint.error != "" {
+    return {ok: false, job: base_job + {status: "failed"}, errors: [endpoint.error]}
+  }
   const region = safe_string(
     job["region"],
     safe_string(safe_dict(job["provider_policy"])["region"], ""),
@@ -171,10 +176,7 @@ fn __poll_bedrock_status(harness: Harness, job: dict) -> dict {
     harness,
     {
       method: "GET",
-      url: __join_url(
-        __provider_base_url(harness.env, "bedrock"),
-        "/model-invocation-job/" + handle,
-      ),
+      url: __join_url(endpoint.url, "/model-invocation-job/" + handle),
       region: region,
       service: "bedrock",
       body: "",
