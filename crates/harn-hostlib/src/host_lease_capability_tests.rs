@@ -121,11 +121,15 @@ mod abandonment {
     static UNLOCKED: OnceLock<Arc<Barrier>> = OnceLock::new();
 
     fn fail_first_cleanup_attempt(_prior_calls: i32) -> bool {
-        if CALLS.fetch_add(1, Ordering::SeqCst) == 0 {
-            return false;
+        match CALLS.fetch_add(1, Ordering::SeqCst) {
+            0 => return false,
+            1 => {
+                EVENTS.get().unwrap().send(Event::Retried).unwrap();
+                UNLOCKED.get().unwrap().wait();
+            }
+            // Later, only the test's own status reads hold the registry.
+            _ => std::thread::yield_now(),
         }
-        EVENTS.get().unwrap().send(Event::Retried).unwrap();
-        UNLOCKED.get().unwrap().wait();
         true
     }
 
@@ -199,18 +203,23 @@ mod abandonment {
         transaction.commit().unwrap();
         unlocked.wait();
         worker.join().unwrap();
-        harn_clock::test_support::recv_within(
-            "physical lease retirement notification",
-            &retirement,
-        );
-        assert!(store
-            .status_for_domain(
-                "abandon-host",
-                HostLeaseResourceClass::RustHeavy,
-                "abandon-domain"
-            )
-            .unwrap()
-            .active
-            .is_none());
+        // The wake file also changes when a lease is acquired, and that event can
+        // arrive after the watcher starts. Only the status says the lease is gone.
+        loop {
+            harn_clock::test_support::recv_within(
+                "physical lease retirement notification",
+                &retirement,
+            );
+            let status = store
+                .status_for_domain(
+                    "abandon-host",
+                    HostLeaseResourceClass::RustHeavy,
+                    "abandon-domain",
+                )
+                .unwrap();
+            if status.active.is_none() {
+                break;
+            }
+        }
     }
 }
