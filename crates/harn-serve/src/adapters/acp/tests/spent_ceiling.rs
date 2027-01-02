@@ -43,12 +43,12 @@ fn run(harness: Harness, script: list<dict>, before: fn() -> string, options: di
 }
 "###;
 
-const CALLER_CROSSES: &str = r#"
+const CALLER_CROSSES: &str = r"
 pipeline main(harness: Harness) {
   // A caller in front of the loop crosses the ceiling.
   run(harness, [spends(20, 0.04), spends(2, 0.01), spends(2, 0.01)], { -> ask(harness) }, {})
 }
-"#;
+";
 
 const LOOP_CROSSES: &str = r#"
 pipeline main(harness: Harness) {
