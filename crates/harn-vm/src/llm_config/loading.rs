@@ -218,7 +218,7 @@ fn read_external_config(path: &str, verbose: bool) -> Option<ProvidersConfig> {
                 Some(parsed.config)
             }
             Err(error) => {
-                eprintln!("[llm_config] TOML parse error in {path}: {error}");
+                eprintln!("{}", unusable_config_message(path, &content, error.span()));
                 None
             }
         },
@@ -229,6 +229,20 @@ fn read_external_config(path: &str, verbose: bool) -> Option<ProvidersConfig> {
             None
         }
     }
+}
+
+/// Where an overlay stopped parsing. The parser's own message quotes the file,
+/// which can hold a secret header, so it is left out.
+pub(super) fn unusable_config_message(
+    path: &str,
+    content: &str,
+    span: Option<std::ops::Range<usize>>,
+) -> String {
+    let line = span
+        .and_then(|span| content.get(..span.start))
+        .map(|before| format!(" at line {}", before.matches('\n').count() + 1))
+        .unwrap_or_default();
+    format!("[llm_config] {path} is not used: invalid provider settings{line}")
 }
 
 /// `providers.toml` in the user configuration directory. The directory's one

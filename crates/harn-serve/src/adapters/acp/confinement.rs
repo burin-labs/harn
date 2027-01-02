@@ -53,6 +53,9 @@ pub fn confine_acp_server_process(
             "confining the server needs at least one workspace root".to_string(),
         ));
     }
+    // The user's provider settings lie outside every root. Read them now, as
+    // an unconfined server would on its first model call; they stay in memory.
+    harn_vm::llm_config::load_config();
     harn_vm::process_sandbox::confine_current_process(&policy).map(Some)
 }
 
