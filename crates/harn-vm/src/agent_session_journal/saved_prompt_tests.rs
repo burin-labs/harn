@@ -560,6 +560,15 @@ async fn an_unopened_session_in_use_refuses_at_once() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn an_open_session_is_not_saved_to_behind_its_back() {
+    let project = Project::new();
+    let new = UnopenedSession::New(SESSION);
+    let refused = project.save_unopened(new, "m1", words("hello")).await;
+    let error = refused.unwrap_err().to_string();
+    assert!(error.contains("is open in this process"), "{error}");
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn a_deleted_unopened_session_is_not_created_again() {
     let project = unopened().await;
     let new = UnopenedSession::New(SESSION);

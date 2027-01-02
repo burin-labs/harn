@@ -105,8 +105,9 @@ pub enum UnopenedSession<'a> {
 /// the content blocks of a `session/prompt`, whose turn continues the message
 /// later under the same `message_id`. Saving it again changes nothing, and the
 /// same id with other content is refused. While another writer has the session,
-/// this fails at once with [`ErrorCategory::ResourceBusy`]. No prompt hook sees
-/// the prompt here, so the caller vouches for it.
+/// this fails at once with [`ErrorCategory::ResourceBusy`]. A session that is
+/// open on this thread is refused, because its live history would lack the
+/// message. No prompt hook sees the prompt here, so the caller vouches for it.
 ///
 /// [`ErrorCategory::ResourceBusy`]: crate::value::ErrorCategory::ResourceBusy
 pub async fn save_prompt_unopened(
@@ -127,6 +128,13 @@ pub async fn save_prompt_unopened(
         UnopenedSession::New(id) => (id, true),
         UnopenedSession::Stored(id) => (id, false),
     };
+    // Only an open session can hold a history that the store has moved past, so
+    // there is no continuation checkpoint to compare here.
+    if crate::agent_sessions::exists(session_id) {
+        return Err(VmError::Runtime(format!(
+            "save prompt: session `{session_id}` is open in this process"
+        )));
+    }
     scope
         .run(async {
             let state_dir = session_store::canonical_store_state_dir(None)?;
