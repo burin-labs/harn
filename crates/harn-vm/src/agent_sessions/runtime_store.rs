@@ -2,6 +2,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::llm::agent_host_primitives::listed_tools::RefusedTool;
+
 use super::{SessionState, SessionTranscriptBudgetPolicy, DEFAULT_SESSION_CAP};
 
 pub(super) struct SharedCell<T>(parking_lot::RwLock<T>);
@@ -45,6 +47,8 @@ pub struct AgentSessionRuntime {
     pub(super) unknown_host_event_warnings: SharedCell<HashSet<(String, String)>>,
     /// One entry per (session, event type, dropped key) already reported.
     pub(super) dropped_host_payload_key_warnings: SharedCell<HashSet<(String, String, String)>>,
+    /// Listed tools each session left out, with the reason.
+    refused_tools: SharedCell<HashMap<String, Vec<RefusedTool>>>,
     session_cap: SharedValue<usize>,
     default_transcript_budget_policy: SharedCell<SessionTranscriptBudgetPolicy>,
 }
@@ -57,6 +61,7 @@ impl Default for AgentSessionRuntime {
             inputs: parking_lot::RwLock::new(HashMap::new()),
             unknown_host_event_warnings: SharedCell(parking_lot::RwLock::new(HashSet::new())),
             dropped_host_payload_key_warnings: SharedCell(parking_lot::RwLock::new(HashSet::new())),
+            refused_tools: SharedCell(parking_lot::RwLock::new(HashMap::new())),
             session_cap: SharedValue(parking_lot::Mutex::new(DEFAULT_SESSION_CAP)),
             default_transcript_budget_policy: SharedCell(parking_lot::RwLock::new(
                 SessionTranscriptBudgetPolicy::default(),
@@ -218,7 +223,42 @@ pub fn mark_dropped_host_payload_key_warning(
         ))
 }
 
+/// Record which tools of `servers` the session leaves out now. Returns those it
+/// has not reported yet.
+pub(crate) fn replace_refused_tools(
+    session_id: &str,
+    servers: &[String],
+    refused: Vec<RefusedTool>,
+) -> Vec<RefusedTool> {
+    let runtime = active_session_runtime();
+    let mut sessions = runtime.refused_tools.borrow_mut();
+    let known = sessions.entry(session_id.to_string()).or_default();
+    let new = refused
+        .iter()
+        .filter(|tool| !known.contains(tool))
+        .cloned()
+        .collect();
+    known.retain(|tool| !servers.contains(&tool.server));
+    known.extend(refused);
+    new
+}
+
+/// The listed tool of this name, if the session left it out.
+pub(crate) fn refused_tool(session_id: &str, name: &str) -> Option<RefusedTool> {
+    let runtime = active_session_runtime();
+    let sessions = runtime.refused_tools.borrow();
+    sessions
+        .get(session_id)?
+        .iter()
+        .find(|tool| tool.name == name)
+        .cloned()
+}
+
 pub(super) fn clear_unknown_host_event_warnings(session_id: &str) {
+    active_session_runtime()
+        .refused_tools
+        .borrow_mut()
+        .remove(session_id);
     active_session_runtime()
         .unknown_host_event_warnings
         .borrow_mut()

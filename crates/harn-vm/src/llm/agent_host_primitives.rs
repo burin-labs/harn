@@ -17,6 +17,7 @@ mod dispatch_approval;
 mod dispatch_guard;
 pub(super) mod event_capture;
 mod host_permission;
+pub(crate) mod listed_tools;
 mod prepared_consent;
 mod primitive_args;
 mod side_effect_ceiling;
@@ -545,7 +546,10 @@ async fn dispatch_tool_call_live(
     let dispatch_annotations = tool_annotations_for(tools, &tool_name);
     let mut dispatch_policy =
         ToolDispatchPolicy::new(policy_machinery_active, dispatch_annotations.as_ref());
-    if let Err(denial) = dispatch_policy.enforce_tool_ceiling(&tool_name) {
+    let ceiling = dispatch_policy.enforce_tool_ceiling(&tool_name);
+    let denial = listed_tools::denial(&session_id, tools, &tool_name)
+        .or_else(|| Some(ceiling.err()?.into_tool_denial(&tool_name)));
+    if let Some(denial) = denial {
         return Ok(Box::pin(deny_policy_tool_call(
             &ctx,
             &session_id,
@@ -554,7 +558,7 @@ async fn dispatch_tool_call_live(
             &tool_args,
             None,
             tools,
-            denial.into_tool_denial(&tool_name),
+            denial,
         ))
         .await);
     }
@@ -1501,18 +1505,10 @@ async fn host_mcp_bootstrap_impl(
                             .and_then(|t| t.as_array())
                             .cloned()
                             .unwrap_or_default();
-                        let mut mounted_tool_names: Vec<String> = Vec::new();
-                        for tool in raw_tools {
-                            let tagged = tag_mcp_tool(tool, &server_name, eager_schemas);
-                            if let Some(name) = tagged.get("name").and_then(|v| v.as_str()) {
-                                mounted_tool_names.push(name.to_string());
-                            }
-                            tools_added.push(tagged);
-                        }
-                        crate::tracing::emit_tool_mount(
-                            &mounted_tool_names,
-                            "mcp",
-                            Some(&server_name),
+                        tools_added.extend(
+                            raw_tools
+                                .into_iter()
+                                .map(|tool| tag_mcp_tool(tool, &server_name, eager_schemas)),
                         );
                         clients.insert(server_name, handle);
                     }
@@ -1521,7 +1517,9 @@ async fn host_mcp_bootstrap_impl(
         }
     }
 
+    let servers: Vec<String> = clients.keys().cloned().collect();
     agent_runtime::install_session_mcp_clients(&session_id, clients);
+    let tools_added = listed_tools::mount(&ctx, &session_id, &servers, tools_added).await?;
 
     Ok(json_to_vm_value(&serde_json::json!({
         "tools_added": tools_added,
