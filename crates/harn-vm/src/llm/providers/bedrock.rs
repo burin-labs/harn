@@ -777,11 +777,11 @@ pub(crate) async fn resolve_live_region(override_region: Option<&str>) -> Result
             .build()
             .region()
             .await;
-        return checked_region(
+        checked_region(
             "the AWS environment or profile",
             region.as_ref().map(Region::as_ref),
         )?
-        .ok_or_else(region_unconfigured_error);
+        .ok_or_else(region_unconfigured_error)
     }
     #[cfg(not(feature = "cloud-aws"))]
     resolve_region(None)
