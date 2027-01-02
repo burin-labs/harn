@@ -30,6 +30,22 @@ pub async fn remove_unanswered_prompt(
     .await
 }
 
+/// Cut the stored history back to before the user message `message_id`, whether
+/// or not it was answered. An id the history doesn't show is refused and
+/// nothing changes.
+pub async fn truncate_before_message(
+    store: &dyn harn_session_store::SessionStore,
+    store_dir: &Path,
+    id: &str,
+    message_id: &str,
+) -> Result<Option<SessionTruncateResult>, crate::value::VmError> {
+    truncate_canonical_to(store, store_dir, id, || {
+        saved_prompt::user_message_place(id, message_id)
+            .ok_or_else(|| format!("no message `{message_id}` is in this session's history"))
+    })
+    .await
+}
+
 /// `keep_first` is asked once the live transcript is the one to be shortened.
 async fn truncate_canonical_to(
     store: &dyn harn_session_store::SessionStore,
