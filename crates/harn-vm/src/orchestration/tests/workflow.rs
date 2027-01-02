@@ -38,9 +38,38 @@ fn a_stage_option_nobody_reads_is_refused_by_name() {
         assert!(message.contains("sytem"), "{message}");
         assert!(!message.contains("Be brief."), "{message}");
     }
+    for graph in [
+        serde_json::json!({"loop_until_done": "Be brief.", "act": {"mode": "llm"}}),
+        // Beside named nodes, nothing reads a model for the whole flow.
+        serde_json::json!({"model": "Be brief.", "nodes": {"act": {"mode": "llm"}}}),
+    ] {
+        let option = graph.as_object().unwrap().keys().next().unwrap().clone();
+        let message = refusal(graph);
+        assert!(message.contains("workflow option"), "{message}");
+        assert!(message.contains(&option), "{message}");
+        assert!(!message.contains("Be brief."), "{message}");
+    }
     // The shorthand reads a check's text beside the stage; a full node doesn't.
     let message = refusal(serde_json::json!({"nodes": {"check": {"assert_text": "ok"}}}));
     assert!(message.contains("assert_text"), "{message}");
+}
+
+#[test]
+fn a_stage_prompt_leads_and_the_run_task_is_background() {
+    let node = |prompt: Option<&str>| WorkflowNode {
+        prompt: prompt.map(str::to_string),
+        ..Default::default()
+    };
+    let both = node(Some("List the routes")).stage_task("Limit sign-ins");
+    assert!(both.starts_with("List the routes\n"), "{both}");
+    assert!(both.ends_with("background:\nLimit sign-ins"), "{both}");
+    assert_eq!(node(None).stage_task("Limit sign-ins"), "Limit sign-ins");
+    assert_eq!(
+        node(Some(" ")).stage_task("Limit sign-ins"),
+        "Limit sign-ins"
+    );
+    assert_eq!(node(Some("Same")).stage_task("Same"), "Same");
+    assert_eq!(node(Some("Alone")).stage_task(""), "Alone");
 }
 
 #[test]

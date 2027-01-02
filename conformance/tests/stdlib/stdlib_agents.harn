@@ -1,12 +1,13 @@
 import "std/agents"
 import "std/context"
 import { llm_calls, llm_text, with_llm_script } from "std/testing"
+import { workflow_execute } from "std/workflow/execute"
 
 /** What the stand-in model was sent, one text per request. */
-fn requests(llm: HarnessLlm, body: fn() -> any) -> list<string> {
+fn requests(llm: HarnessLlm, body: fn() -> any, replies: int = 1) -> list<string> {
   return with_llm_script(
     llm,
-    [llm_text("done")],
+    range(0, replies).map({ _i -> llm_text("done") }).to_list(),
     { ->
       body()
       return llm_calls(llm).map({ call -> json_stringify(call) }).to_list()
@@ -43,13 +44,47 @@ fn require_context_reaches_the_model(harness: Harness) {
   require_one_request(from_stage, markers)
 }
 
-fn require_unread_option_stops_the_start(harness: Harness) {
-  const flow = {
-    name: "typo",
-    provider: "mock",
-    act: {mode: "llm"},
-    verify: {assert_text: "done", sytem: "Be brief."},
+fn require_stage_prompt_leads(harness: Harness) {
+  const policy = {provider: "mock", model: "mock"}
+  const stage = {mode: "llm", prompt: "PROMPT-MARKER", model_policy: policy}
+  const flow = workflow_graph(
+    {
+      name: "prompts",
+      entry: "inline",
+      nodes: {
+        inline: stage + {kind: "stage"},
+        mapped: stage + {kind: "map", map_policy: {items: ["one"]}},
+        delegated: stage
+          + {
+            kind: "subagent",
+            verify: { _result -> return {ok: false, findings: ["FINDING-MARKER"]} },
+            retry_policy: {max_attempts: 2, feedback: true},
+          },
+      },
+      edges: [{from: "inline", to: "mapped"}, {from: "mapped", to: "delegated"}],
+    },
+  )
+  const sent = requests(
+    harness.llm,
+    { -> workflow_execute(harness, "TASK-MARKER", flow, [], {max_steps: 3}) },
+    4,
+  )
+  require len(sent) == 4, "expected one request per stage and one retry, saw ${len(sent)}"
+  for request in sent {
+    const parts = request.split("PROMPT-MARKER")
+    require len(parts) == 2, "the stage's prompt must be there once: ${request}"
+    require !contains(parts[0] ?? "", "TASK-MARKER") && contains(parts[1] ?? "", "TASK-MARKER"),
+      "the run's task must follow the stage's prompt: ${request}"
   }
+  require contains(sent[3] ?? "", "FINDING-MARKER"), "the retry must carry the finding"
+}
+
+fn require_unread_option_stops_the_start(
+  harness: Harness,
+  flow: dict,
+  where: string,
+  option: string,
+) {
   let refusal = "accepted"
   const sent = requests(
     harness.llm,
@@ -61,19 +96,31 @@ fn require_unread_option_stops_the_start(harness: Harness) {
       }
     },
   )
-  require contains(refusal, "workflow stage `verify`") && contains(refusal, "sytem"),
-    "a stage option nobody reads must be named, saw: ${refusal}"
+  require contains(refusal, where) && contains(refusal, option),
+    "an option nobody reads must be named, saw: ${refusal}"
   require len(sent) == 0, "the error must come before any request, saw ${len(sent)}"
 }
 
 pipeline default(harness: Harness) {
   require_context_reaches_the_model(harness)
-  require_unread_option_stops_the_start(harness)
+  require_stage_prompt_leads(harness)
+  const typo = {provider: "mock", act: {mode: "llm"}, verify: {assert_text: "done"}}
+  require_unread_option_stops_the_start(
+    harness,
+    typo + {verify: typo.verify + {sytem: "Be brief."}},
+    "workflow stage `verify`",
+    "sytem",
+  )
+  require_unread_option_stops_the_start(
+    harness,
+    typo + {loop_until_done: true},
+    "workflow option",
+    "loop_until_done",
+  )
   const flow = workflow(
     {
       name: "demo",
       model_tier: "mid",
-      loop_until_done: false,
       act: {mode: "llm", context: context([section("brief", "Stay concise.", nil)], nil)},
       verify: {assert_text: "not present"},
       repair: {mode: "llm", model_tier: "frontier"},

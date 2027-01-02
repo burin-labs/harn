@@ -1106,7 +1106,7 @@ pub(super) async fn prepare_workflow_stage_state(
             ctx,
             &node_id,
             &node,
-            &state.run.task,
+            &node.stage_task(&state.run.task),
             &state.artifacts,
         )
         .await;

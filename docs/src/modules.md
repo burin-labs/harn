@@ -2141,12 +2141,15 @@ Workflow helpers built on transcripts and `agent_loop`:
 | `worker_workflow_stages(worker)` | Return the worker's canonical `workflow_stages` list |
 | `worker_verification_steps(worker)` | Return the worker's canonical `verification_steps` list |
 
-Each stage takes the options of `StageSpec` in `std/workflow/options`. Its
+Each stage takes the options of `StageSpec` in `std/workflow/options`. A stage
+with a `prompt` works on that, and the task of the whole run follows as
+background; without one it works on the run's task. Its
 `context` is what `context(...)` from `std/context` returns, and the stage's
 request carries it ahead of the selected artifacts. A stage in `workflow(...)`
 can also name its own `provider`, `model`, `model_tier`, `temperature` and
-`max_tokens`, which win over the ones for the whole flow. An option that no
-stage reads is an error that names it; put your own data under `metadata`.
+`max_tokens`, which win over the ones for the whole flow. Other model settings
+go into the stage's `model_policy`. An option that nothing reads, in a stage or
+beside the stages, is an error that names it; put your own data under `metadata`.
 
 `workflow_session(...)` returns a normalized session dict that includes the
 current transcript, message count, summary, persisted run metadata,

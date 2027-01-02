@@ -187,6 +187,7 @@ pub type StageSpec = {
   id?: string,
   kind?: string,
   mode?: string,
+  /** What this stage has to do; the run's task is then background. */
   prompt?: string,
   system?: string,
   task_label?: string,

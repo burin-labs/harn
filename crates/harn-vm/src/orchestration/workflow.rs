@@ -32,6 +32,8 @@ pub struct WorkflowNode {
     pub id: Option<String>,
     pub kind: String,
     pub mode: Option<String>,
+    /// What this stage has to do. The run's task is then background; without
+    /// a prompt the stage works on the run's task itself.
     pub prompt: Option<String>,
     pub system: Option<String>,
     pub task_label: Option<String>,
@@ -107,6 +109,22 @@ pub struct WorkflowNode {
     /// `node_to_vm_with_raw` (stage.rs), exactly like `raw_verify`.
     #[serde(skip)]
     pub raw_executor: Option<VmValue>,
+}
+
+impl WorkflowNode {
+    /// The task text this stage starts with, given the one for the whole run.
+    pub fn stage_task(&self, run_task: &str) -> String {
+        let prompt = self.prompt.as_deref().unwrap_or_default();
+        if prompt.trim().is_empty() {
+            return run_task.to_string();
+        }
+        if run_task.trim().is_empty() || run_task.trim() == prompt.trim() {
+            return prompt.to_string();
+        }
+        format!(
+            "{prompt}\n\nThis is one step of a larger task, given here as background:\n{run_task}"
+        )
+    }
 }
 
 impl PartialEq for WorkflowNode {

@@ -33,23 +33,45 @@ const SHORTHAND_MODEL_OPTIONS: &[&str] = &[
 const MODEL_NAMES: &[&str] = &["model", "model_tier", "tier"];
 const SHORTHAND_VERIFY_OPTIONS: &[&str] =
     &["assert_text", "command", "expect_status", "expect_text"];
+/// The stages of the shorthand, and what it reads beside them for each one.
+const SHORTHAND_STAGES: &[&str] = &["act", "verify", "repair"];
+const SHORTHAND_FLOW_OPTIONS: &[&str] = &["mode", "done_sentinel"];
 
 /// The options every stage reads: the fields of [`WorkflowNode`], plus the two
 /// live values that [`parse_workflow_node_value`] lifts by hand.
 static STAGE_OPTIONS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
-    let fields = serde_json::to_value(WorkflowNode::default()).unwrap_or_default();
-    fields
+    let mut options = field_names(&WorkflowNode::default());
+    options.extend(["context_assembler".to_string(), "executor".to_string()]);
+    options
+});
+
+/// The options every workflow reads beside its stages.
+static WORKFLOW_OPTIONS: LazyLock<BTreeSet<String>> =
+    LazyLock::new(|| field_names(&WorkflowGraph::default()));
+
+fn field_names(value: &impl serde::Serialize) -> BTreeSet<String> {
+    serde_json::to_value(value)
+        .unwrap_or_default()
         .as_object()
         .into_iter()
         .flat_map(|fields| fields.keys().cloned())
-        .chain(["context_assembler".to_string(), "executor".to_string()])
         .collect()
-});
+}
 
-/// Refuse a stage option that nothing would read, by name.
 fn reject_unread_stage_options(
     value: &VmValue,
     label: &str,
+    shorthand: &[&[&str]],
+) -> Result<(), VmError> {
+    reject_unread_options(value, label, "stage", &STAGE_OPTIONS, shorthand)
+}
+
+/// Refuse an option that nothing would read, by name.
+fn reject_unread_options(
+    value: &VmValue,
+    label: &str,
+    what: &str,
+    read: &BTreeSet<String>,
     shorthand: &[&[&str]],
 ) -> Result<(), VmError> {
     let unread = value
@@ -59,15 +81,14 @@ fn reject_unread_stage_options(
         .filter(|(_, value)| !matches!(value, VmValue::Nil))
         .map(|(key, _)| key.to_string())
         .filter(|key| {
-            !STAGE_OPTIONS.contains(key)
-                && !shorthand.iter().any(|keys| keys.contains(&key.as_str()))
+            !read.contains(key) && !shorthand.iter().any(|keys| keys.contains(&key.as_str()))
         })
         .collect::<Vec<_>>();
     if unread.is_empty() {
         return Ok(());
     }
     Err(VmError::Runtime(format!(
-        "{label}: unknown stage option(s): {}. Put your own data under `metadata`.",
+        "{label}: unknown {what} option(s): {}. Put your own data under `metadata`.",
         unread.join(", ")
     )))
 }
@@ -137,8 +158,19 @@ pub fn normalize_workflow_value(value: &VmValue) -> Result<WorkflowGraph, VmErro
         }
     }
 
+    let shorthand: &[&[&str]] = if graph.nodes.is_empty() {
+        &[
+            SHORTHAND_STAGES,
+            SHORTHAND_MODEL_OPTIONS,
+            SHORTHAND_FLOW_OPTIONS,
+        ]
+    } else {
+        &[]
+    };
+    reject_unread_options(value, "workflow", "workflow", &WORKFLOW_OPTIONS, shorthand)?;
+
     if graph.nodes.is_empty() {
-        for key in ["act", "verify", "repair"] {
+        for &key in SHORTHAND_STAGES {
             if let Some(node_value) = as_dict.get(key) {
                 let label = format!("workflow stage `{key}`");
                 let verify_options = if key == "verify" {
