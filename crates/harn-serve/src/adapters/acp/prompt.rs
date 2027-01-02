@@ -567,7 +567,7 @@ impl AcpServer {
                     .run(async {
                         harn_vm::orchestration::run_blocking_with_ambient(move || {
                             blocking_tracking
-                                .capture_boundary(&owner_id, &boundary, &root, &scope, true)
+                                .capture_boundary(&owner_id, &boundary, &root, &scope, true);
                         })
                         .await
                     })
