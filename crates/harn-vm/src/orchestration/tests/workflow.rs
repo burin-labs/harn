@@ -9,7 +9,7 @@ use crate::orchestration::*;
 use std::collections::BTreeMap;
 #[test]
 fn workflow_normalization_upgrades_legacy_act_verify_repair_shape() {
-    let value = crate::stdlib::json_to_vm_value(&serde_json::json!({
+    let value = crate::schema::json_to_vm_value(&serde_json::json!({
         "name": "legacy",
         "act": {"mode": "llm"},
         "verify": {"kind": "verify"},
@@ -26,7 +26,7 @@ fn workflow_normalization_upgrades_legacy_act_verify_repair_shape() {
 #[test]
 fn a_stage_option_nobody_reads_is_refused_by_name() {
     let refusal = |graph: serde_json::Value| {
-        let value = crate::stdlib::json_to_vm_value(&graph);
+        let value = crate::schema::json_to_vm_value(&graph);
         normalize_workflow_value(&value).unwrap_err().to_string()
     };
     for graph in [
@@ -45,18 +45,18 @@ fn a_stage_option_nobody_reads_is_refused_by_name() {
 
 #[test]
 fn a_normalized_graph_is_accepted_again() {
-    let value = crate::stdlib::json_to_vm_value(&serde_json::json!({
+    let value = crate::schema::json_to_vm_value(&serde_json::json!({
         "act": {"mode": "llm", "context": {"sections": []}, "unset": null},
         "verify": {"assert_text": "ok"},
     }));
     let graph = normalize_workflow_value(&value).unwrap();
-    let again = crate::stdlib::json_to_vm_value(&serde_json::to_value(&graph).unwrap());
+    let again = crate::schema::json_to_vm_value(&serde_json::to_value(&graph).unwrap());
     assert_eq!(normalize_workflow_value(&again).unwrap(), graph);
 }
 
 #[test]
 fn a_stage_names_its_own_model_before_the_flow() {
-    let value = crate::stdlib::json_to_vm_value(&serde_json::json!({
+    let value = crate::schema::json_to_vm_value(&serde_json::json!({
         "provider": "mock",
         "model": "flow-model",
         "act": {"mode": "llm"},
@@ -74,7 +74,7 @@ fn a_stage_names_its_own_model_before_the_flow() {
 
 #[test]
 fn workflow_normalization_accepts_tool_registry_nodes() {
-    let value = crate::stdlib::json_to_vm_value(&serde_json::json!({
+    let value = crate::schema::json_to_vm_value(&serde_json::json!({
         "name": "registry_tools",
         "entry": "implement",
         "nodes": {
