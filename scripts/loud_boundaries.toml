@@ -186,5 +186,5 @@ marker = "build_llm_error_dict"
 id = "acp_prompt_ingest"
 title = "ACP inbound prompt content blocks"
 event = "typed_error:unsupported content block type"
-anchors = ["crates/harn-serve/src/adapters/acp/schema.rs"]
+anchors = ["crates/harn-vm/src/prompt_content.rs"]
 marker = "unsupported content block type"
