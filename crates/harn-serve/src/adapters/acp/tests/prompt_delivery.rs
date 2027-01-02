@@ -109,7 +109,7 @@ fn restarting_helper_tools(harness: Harness) {{
     "Restart as a spent budget does",
     {{
       handler: {{ _args ->
-        const helper = harness.agent.current_id()
+        const helper = to_string(harness.agent.current_id())
         harness.agent.session_push_user_message(helper, {{content: "for the helper", mode: "finish_step"}})
         const restarted = replan(
           harness,
@@ -121,7 +121,7 @@ fn restarting_helper_tools(harness: Harness) {{
           }},
         )
         const seen = harness.agent.snapshot(restarted.session_id)?.messages ?? []
-        harness.fs.write({restarted_literal}, json_stringify(seen))
+        harness.fs.append({restarted_literal}, json_stringify(seen))
         "restarted"
       }},
       parameters: {{}},
@@ -168,7 +168,7 @@ pipeline default(harness: Harness, task: unknown) {{
     harness.llm.mock_enqueue({{text: "", tool_calls: [{{id: "d", name: "delegate", arguments: {{}}}}]}})
     harness.llm.mock_enqueue({{text: "", tool_calls: [{{id: "r", name: "restart", arguments: {{}}}}]}})
     mock_tick(harness)
-    for _ in 0 to 4 {{
+    for _ in 0..4 {{
       harness.llm.mock_enqueue({{text: "done"}})
     }}
     agent_loop(harness, prompt, nil, loop_options(restarting_helper_tools(harness)))
@@ -193,7 +193,7 @@ pipeline default(harness: Harness, task: unknown) {{
     agent_loop(harness, prompt, nil, loop_options(tick_tools(harness)))
     harness.fs.append({ticks_literal}, "tick\n")
     wait_for_gate(harness)
-    for _ in 0 to 6 {{
+    for _ in 0..6 {{
       harness.llm.mock_enqueue({{text: "nothing to learn"}})
     }}
     const learned = crystallization_curate(
@@ -211,7 +211,7 @@ pipeline default(harness: Harness, task: unknown) {{
         agent: {{provider: "mock", model: "mock", tool_format: "native", max_iterations: 2}},
       }},
     )
-    harness.fs.write({learned_literal}, to_string(learned.curator_session_id))
+    harness.fs.append({learned_literal}, to_string(learned.curator_session_id))
     return
   }}
   harness.llm.mock_clear()
