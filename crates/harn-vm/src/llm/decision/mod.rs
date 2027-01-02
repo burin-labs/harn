@@ -629,6 +629,12 @@ async fn evaluate_live(
         publish(&receipt);
         return Ok((outcome, Vec::new(), policy, receipt));
     }
+    if crate::llm::cost::spent_token_ceiling().is_some() {
+        let outcome = outcome::budget_cut(&reference, "parent_budget", bound, 0.0);
+        let outcome = refuse(&mut receipt, outcome);
+        publish(&receipt);
+        return Ok((outcome, Vec::new(), policy, receipt));
+    }
     let spent = crate::llm::cost::peek_total_cost();
     if let Some(limit) =
         crate::llm::cost::peek_llm_cost_budget().filter(|limit| spent + bound > *limit)

@@ -807,6 +807,16 @@ pub(crate) fn classify_vm_llm_error(error: &VmError) -> LlmErrorInfo {
 }
 
 pub(crate) fn classify_llm_error(category: ErrorCategory, message: &str) -> LlmErrorInfo {
+    // Only Harn's own ceilings carry this category. Their wording ("token
+    // budget exceeded") must not be read as a provider's context overflow,
+    // which the agent loop answers by compacting and calling again.
+    if category == ErrorCategory::BudgetExceeded {
+        return LlmErrorInfo {
+            kind: LlmErrorKind::Terminal,
+            reason: LlmErrorReason::Unknown,
+            message: message.to_string(),
+        };
+    }
     if let Some((kind, reason)) = classify_error_message_taxonomy(message) {
         return LlmErrorInfo {
             kind,
