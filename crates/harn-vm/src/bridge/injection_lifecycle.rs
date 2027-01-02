@@ -29,6 +29,46 @@ impl HostBridgeInjectionState {
     }
 }
 
+impl QueuedTranscriptInjection {
+    /// Whether a loop may take this. A helper shares its parent chat's queue,
+    /// so its loops take only what was sent to one of `helper`, the sessions
+    /// it runs under. Every other loop (`helper` is empty) works for the chat,
+    /// under whatever session id, and takes everything.
+    pub(super) fn is_for(&self, helper: &[String]) -> bool {
+        let sent_to = match self {
+            Self::User(message) => &message.session_id,
+            Self::Reminder(reminder) => &reminder.session_id,
+        };
+        helper.is_empty() || sent_to.as_ref().is_some_and(|id| helper.contains(id))
+    }
+}
+
+impl HostBridge {
+    /// Queue a user message for one named session on this bridge.
+    pub async fn push_queued_user_message_to(
+        &self,
+        session_id: &str,
+        content: String,
+        mode: &str,
+    ) -> String {
+        let message_id = new_inject_message_id();
+        self.queued_transcript_injections
+            .inner
+            .lock()
+            .await
+            .queue
+            .push_back(QueuedTranscriptInjection::User(QueuedUserMessage {
+                message_id: message_id.clone(),
+                transcript_content: serde_json::Value::String(content.clone()),
+                content,
+                mode: QueuedUserMessageMode::from_str(mode),
+                delivery_owner: UserMessageDeliveryOwner::Session,
+                session_id: Some(session_id.to_string()),
+            }));
+        message_id
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
