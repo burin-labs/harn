@@ -72,7 +72,7 @@ pub async fn save_prompt_on_arrival(
             hold_again(session_id, message_id, saved, target.state_dir.clone())?;
             return Ok(PromptSave::AlreadySaved);
         }
-        Stored::Now(saved) => saved,
+        Stored::Now(saved) => *saved,
     };
     crate::agent_sessions::hold_saved_prompt(
         session_id,
@@ -162,7 +162,7 @@ fn other_content(message_id: &str) -> VmError {
 }
 
 enum Stored {
-    Now(NewPrompt),
+    Now(Box<NewPrompt>),
     /// The store already held this prompt, still waiting for its reply.
     Before(StoredPrompt),
 }
@@ -224,7 +224,7 @@ async fn store_prompt(
         .map(|event| event.event_id)
         .ok_or_else(|| VmError::Runtime("saved prompt has no stored event".into()))?;
     let meta = store.describe(session_id).await.map_err(save_error)?;
-    Ok(Stored::Now(NewPrompt {
+    Ok(Stored::Now(Box::new(NewPrompt {
         prompt: StoredPrompt {
             source_event_id,
             event_id,
@@ -232,7 +232,7 @@ async fn store_prompt(
         },
         run: (config.run_id, config.turn_id),
         meta,
-    }))
+    })))
 }
 
 /// The store of a session no run is writing. The lease is held from the
