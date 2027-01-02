@@ -84,6 +84,39 @@ fn a_normalized_graph_is_accepted_again() {
 }
 
 #[test]
+fn the_shorthand_accepts_every_option_it_reads() {
+    let value = crate::stdlib::json_to_vm_value(&serde_json::json!({
+        "name": "all", "metadata": {"ticket": 42},
+        "provider": "mock", "model": "m", "model_tier": "mid", "tier": "mid",
+        "temperature": 0.5, "max_tokens": 9, "mode": "llm", "done_sentinel": "END",
+        "act": {}, "verify": {"assert_text": "ok"}, "repair": {},
+    }));
+    let graph = normalize_workflow_value(&value).unwrap();
+    let act = &graph.nodes["act"];
+    assert_eq!(act.mode.as_deref(), Some("llm"));
+    assert_eq!(act.done_sentinel.as_deref(), Some("END"));
+    assert_eq!(act.model_policy.max_tokens, Some(9));
+    assert_eq!(graph.metadata["ticket"], 42);
+}
+
+#[test]
+fn a_stored_bundle_with_leftover_options_still_loads() {
+    let mut stored =
+        serde_json::to_value(crate::orchestration::workflow_test_fixtures::pr_monitor_bundle())
+            .unwrap();
+    stored["workflow"]["left_over"] = true.into();
+    for node in stored["workflow"]["nodes"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+    {
+        node["left_over"] = true.into();
+    }
+    let bundle = parse_workflow_bundle_manifest(&serde_json::to_vec(&stored).unwrap()).unwrap();
+    assert!(!bundle.workflow.nodes.is_empty());
+}
+
+#[test]
 fn a_stage_names_its_own_model_before_the_flow() {
     let value = crate::stdlib::json_to_vm_value(&serde_json::json!({
         "provider": "mock",

@@ -345,6 +345,24 @@ fn stage_spec_matches_workflow_node() {
 }
 
 #[test]
+fn a_workflow_accepts_every_stage_spec_option() {
+    let refusal = |option: &str| {
+        let graph = serde_json::json!({"nodes": {"act": {option: true}}});
+        // `true` can be the wrong type; only an unknown name counts here.
+        super::normalize_workflow_value(&crate::stdlib::json_to_vm_value(&graph))
+            .err()
+            .map(|error| error.to_string())
+            .filter(|message| message.contains("unknown stage option"))
+    };
+    let options = harn_alias_keys(workflow_options_harn(), "StageSpec");
+    assert!(options.contains("prompt"), "{options:?}");
+    for option in &options {
+        assert_eq!(refusal(option), None);
+    }
+    assert!(refusal("nobody_reads_this").is_some());
+}
+
+#[test]
 fn turn_policy_matches_turn_policy() {
     assert_key_parity(
         "TurnPolicy ↔ TurnPolicy",

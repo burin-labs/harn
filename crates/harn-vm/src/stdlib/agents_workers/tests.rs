@@ -253,6 +253,33 @@ fn worker_snapshot_uses_the_branch_mapped_execution_environment_root() {
 }
 
 #[test]
+fn a_stored_worker_with_leftover_workflow_options_can_run_again() {
+    let (dir, path) = temp_snapshot_path();
+    let graph = serde_json::json!({"nodes": {"act": {"mode": "llm"}}});
+    let config = WorkerConfig::Workflow {
+        graph: Box::new(serde_json::from_value(graph).unwrap()),
+        artifacts: Vec::new(),
+        options: crate::value::DictMap::new(),
+    };
+    super::config::persist_worker_state_snapshot(&minimal_worker_state(config, path.clone()))
+        .unwrap();
+    let mut stored: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    stored["config"]["graph"]["left_over"] = true.into();
+    stored["config"]["graph"]["nodes"]["act"]["left_over"] = true.into();
+    std::fs::write(&path, stored.to_string()).unwrap();
+
+    let loaded = super::config::load_worker_state_snapshot(&path).unwrap();
+    let WorkerConfig::Workflow { graph, .. } = loaded.config else {
+        panic!("expected a workflow worker");
+    };
+    // What a resumed worker hands to `workflow_execute`.
+    let again = super::super::workflow::workflow_graph_to_vm(&graph).unwrap();
+    crate::orchestration::normalize_workflow_value(&again).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn persist_worker_snapshot_rejects_closure_in_workflow_options() {
     // A closure in user-provided workflow options used to persist as a
     // display-string and rehydrate as a plain string — a latent type error
