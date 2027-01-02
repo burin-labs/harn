@@ -96,7 +96,7 @@ fn run(folder: &Path, odd: &serde_json::Value) -> (String, Vec<String>) {
 /// What the call with this id got back, from the last printed transcript.
 fn tool_result(output: &str, id: &str) -> String {
     fn find(value: &serde_json::Value, id: &str) -> Option<String> {
-        if value["tool_call_id"] == id {
+        if value["tool_call_id"] == id && value["content"].is_string() {
             return Some(value.to_string());
         }
         match value {
