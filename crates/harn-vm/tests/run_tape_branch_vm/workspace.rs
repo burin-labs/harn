@@ -101,6 +101,50 @@ pipeline main(harness: Harness, task: unknown) {{
     }
 }
 
+#[test]
+fn a_recorded_path_resolves_in_the_branch_workspace() {
+    let _serial = SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let relative = Path::new("packages/demo");
+    let outside_a_replay = harn_vm::run_tape::workspace_path(relative.into()).unwrap();
+    assert_eq!(outside_a_replay, relative);
+    let recorded = dirs();
+    let isolated = dirs();
+    let source = r#"
+import { with_llm_script } from "std/testing"
+pipeline main(harness: Harness, task: unknown) {
+  with_llm_script(harness.llm, [{text: "prefix", model: "mock"}, {text: "live", model: "mock"}], { ->
+    const root = harness.fs.cwd()
+    harness.llm.call("prefix", nil, {provider: "mock", model: "mock"})
+    harness.llm.call("live", nil, {provider: "mock", model: "mock"})
+    for path in [path_join(root, "input.txt"), "input.txt"] {
+      const found = try {
+        harness.fs.workspace_canonicalize_existing(path, root)
+      }
+      harness.stdio.println(is_err(found) ? "refused" : "found:${unwrap(found)}")
+    }
+  })
+}
+"#;
+    std::fs::write(recorded.workspace.join("input.txt"), "recorded").unwrap();
+    std::fs::write(isolated.workspace.join("input.txt"), "isolated").unwrap();
+    let both = "found:input.txt\nfound:input.txt\n";
+    let baseline = record(source, &recorded.tapes, &recorded.workspace);
+    assert!(baseline.contains(both), "{baseline}");
+    let replay = branch(source, &recorded.tapes, &isolated.workspace, 1);
+    let output = replay.output.unwrap();
+    assert!(output.contains(both), "{output}");
+
+    std::fs::remove_file(isolated.workspace.join("input.txt")).unwrap();
+    std::os::unix::fs::symlink(
+        recorded.workspace.join("input.txt"),
+        isolated.workspace.join("input.txt"),
+    )
+    .unwrap();
+    let escape = branch(source, &recorded.tapes, &isolated.workspace, 1);
+    let output = escape.output.unwrap();
+    assert!(output.contains("refused\nrefused\n"), "{output}");
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn relocated_live_commands_cannot_touch_recorded_absolute_paths() {

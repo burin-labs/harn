@@ -384,13 +384,9 @@ fn path_workspace_canonicalize_existing_impl(
     _out: &mut String,
 ) -> Result<VmValue, VmError> {
     let path = args.first().map(|a| a.display()).unwrap_or_default();
-    let workspace_root = workspace_root_from_args(args);
-    let target = std::path::PathBuf::from(&path);
-    let scoped_target = if target.is_absolute() {
-        target
-    } else {
-        workspace_root.join(target)
-    };
+    // A replay names the recorded workspace and works in its own copy.
+    let workspace_root = harn_vm::run_tape::workspace_path(workspace_root_from_args(args))?;
+    let scoped_target = harn_vm::run_tape::workspace_path(workspace_root.join(&path))?;
     harn_vm::stdlib::sandbox::enforce_fs_path(
         "path_workspace_canonicalize_existing",
         &workspace_root,
