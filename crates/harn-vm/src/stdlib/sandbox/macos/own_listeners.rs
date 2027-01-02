@@ -195,13 +195,9 @@ fn measure_shape(base_profile: &str) -> Result<(), String> {
     let profile = format!("{base_profile}{}", render(denied, [port(&proxy); 2]));
 
     let sandboxed = |program: &str, args: &[&str]| {
-        std::process::Command::new(super::SANDBOX_EXEC_PATH)
-            .env_clear()
+        probe(super::SANDBOX_EXEC_PATH)
             .args(["-p", &profile, program])
             .args(args)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
             .status()
             .map(|status| status.success())
             .map_err(|error| format!("shape probe: {error}"))
@@ -373,6 +369,18 @@ impl Probes {
     }
 }
 
+/// A command for the checks here: an absolute program with an empty
+/// environment and no input or output.
+fn probe(program: &str) -> std::process::Command {
+    let mut command = std::process::Command::new(program);
+    command
+        .env_clear()
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    command
+}
+
 /// A listener that a helper process of this user holds, ended on drop. It
 /// checks the table against a socket this process does not hold itself.
 struct OtherProcess {
@@ -383,12 +391,8 @@ struct OtherProcess {
 
 impl OtherProcess {
     fn listen() -> Result<Self, String> {
-        let child = std::process::Command::new("/usr/bin/nc")
+        let child = probe("/usr/bin/nc")
             .args(["-l", "127.0.0.1", "0"])
-            .env_clear()
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
             .spawn()
             .map_err(|error| format!("probe process: {error}"))?;
         // Owned from here on, so every return below ends the process.
