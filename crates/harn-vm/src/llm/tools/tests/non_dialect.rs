@@ -121,6 +121,44 @@ fn normalize_tool_args_coerces_schema_guided_scalars_and_lists() {
 }
 
 #[test]
+fn normalize_tool_args_reads_json_text_only_where_an_object_is_the_one_choice() {
+    let tools = crate::schema::json_to_vm_value(&json!({"tools": [{
+        "name": "submit",
+        "inputSchema": {"type": "object", "properties": {
+            "loose": {"type": "object"},
+            "typed": {"type": "object", "properties": {"inner": {"type": "object"}}},
+            "nullable": {"type": ["object", "null"]},
+            "either": {"type": ["object", "string"]},
+            "text": {"type": "string"},
+        }},
+    }]}));
+    let submit = |name: &str, value: serde_json::Value| {
+        normalize_tool_args("submit", json!({name: value}), Some(&tools))[name].clone()
+    };
+    // Objects inside come along. Text inside stays text, also when it is JSON.
+    let object = json!({"inner": {"file": "a.rs", "limit": "3"}, "note": "{\"file\":\"b.rs\"}"});
+    for name in ["loose", "typed", "nullable"] {
+        let read = submit(name, json!(object.to_string()));
+        assert_eq!(read, submit(name, object.clone()), "{name}");
+        assert_eq!(read["inner"], json!({"file": "a.rs", "limit": 3}), "{name}");
+        assert_eq!(read["note"], object["note"], "{name}");
+    }
+    for name in ["either", "text"] {
+        assert_eq!(submit(name, json!("{\"a\":1}")), json!("{\"a\":1}"));
+    }
+    for other in [
+        "{\"a\":1",
+        "{'a': 1}",
+        "{\"a\":1} done",
+        "```json\n{\"a\":1}\n```",
+        "[1]",
+        "null",
+    ] {
+        assert_eq!(submit("loose", json!(other)), json!(other));
+    }
+}
+
+#[test]
 fn normalize_tool_args_flattens_only_unambiguous_registered_actions() {
     let tools = normalization_registry();
     let normalized = normalize_tool_args(
