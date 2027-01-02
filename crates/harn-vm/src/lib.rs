@@ -35,7 +35,8 @@ mod agent_session_auxiliary_usage_tests;
 pub(crate) mod agent_session_journal;
 pub use agent_session_journal::install_workspace_roots as install_session_workspace_roots;
 pub use agent_session_journal::{
-    continue_saved_prompt, save_prompt, save_prompt_on_arrival, PromptSave,
+    continue_saved_prompt, save_prompt, save_prompt_on_arrival, save_prompt_unopened, PromptSave,
+    UnopenedSession,
 };
 pub mod agent_session_restore;
 pub mod agent_session_spend;
@@ -163,6 +164,7 @@ pub use harn_vm_core::process_liveness;
 pub mod prepared_run;
 pub mod process_sandbox;
 pub mod profile;
+pub mod prompt_content;
 pub mod provenance;
 pub mod provider_catalog;
 pub mod receipts;

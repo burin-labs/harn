@@ -97,12 +97,11 @@ pub(super) fn take_content(prompt: &mut schema::NormalizedAcpPrompt, content: se
         serde_json::Value::Array(blocks) => blocks,
         text => vec![serde_json::json!({"type": "text", "text": text})],
     };
-    prompt.text = schema::prompt_text_from_content(&prompt.content);
+    prompt.text = harn_vm::prompt_content::text(&prompt.content);
     prompt.messages = schema::prompt_messages_for_content(&prompt.content, &prompt.correlation);
 }
 
-/// The message id and content to save, or `None` for an empty prompt. Plain text
-/// is saved as text, the way an agent loop adds it.
+/// The message id and content to save, or `None` for an empty prompt.
 fn prompt_to_save(
     prompt: &schema::NormalizedAcpPrompt,
     asked_by: &str,
@@ -110,14 +109,6 @@ fn prompt_to_save(
     let Some(message_id) = prompt.correlation.message_id.clone() else {
         return Err(format!("{asked_by} requires a messageId"));
     };
-    let only_text = prompt.content.iter().all(|block| block["type"] == "text");
-    let content = if only_text {
-        if prompt.text.trim().is_empty() {
-            return Ok(None);
-        }
-        serde_json::Value::String(prompt.text.clone())
-    } else {
-        serde_json::Value::Array(prompt.content.clone())
-    };
-    Ok(Some((message_id, content)))
+    let content = harn_vm::prompt_content::stored(&prompt.content);
+    Ok(content.map(|content| (message_id, content)))
 }

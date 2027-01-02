@@ -17,6 +17,9 @@ pipeline default(harness: Harness) {
   const content = harness.runtime.prompt_content()
   const attached = if len(content) > 1 { {initial_user_content: content} } else { {} }
   agent_loop(harness, prompt, nil, options + attached)
+  if contains(prompt, "show the request") {
+    harness.fs.write_text("seen.json", json_stringify(harness.llm.mock_calls()))
+  }
 }
 "#;
 
@@ -121,6 +124,19 @@ impl Served {
         resumed["result"]["unansweredMessageId"].clone()
     }
 
+    /// The user messages of the last request the model was given.
+    fn seen(&self) -> serde_json::Value {
+        let calls = std::fs::read_to_string(self.dir.path().join("seen.json")).expect("request");
+        let calls: serde_json::Value = serde_json::from_str(&calls).expect("requests");
+        let last = calls
+            .as_array()
+            .and_then(|calls| calls.last())
+            .expect("a request");
+        let messages = last["messages"].as_array().expect("messages");
+        let mine = messages.iter().filter(|message| message["role"] == "user");
+        mine.map(|message| message["content"].clone()).collect()
+    }
+
     /// How many replies of the model are stored.
     async fn replies(&self) -> usize {
         let store = harn_vm::open_canonical_store(self.dir.path()).expect("store");
@@ -167,7 +183,7 @@ impl Drop for Reset {
 
 fn isolate() -> Reset {
     harn_vm::reset_thread_local_state();
-    let replies = (0..4)
+    let replies = (0..6)
         .map(|_| {
             harn_vm::llm::parse_llm_mock_value(&serde_json::json!({
                 "text": "all done", "model": "served-proof", "provider": "mock",
@@ -502,6 +518,67 @@ async fn a_failed_turn_is_tried_again_under_its_message_id() {
         let message = again["error"]["message"].as_str().unwrap_or_default();
         assert!(message.contains("preparation failed"), "{again}");
         assert_eq!(served.stored().await, ["fail early"]);
+    })
+    .await;
+}
+
+/// A host saves the prompt itself, before any server knows the session. The
+/// turn that continues it gives the model what an ordinary prompt would.
+#[tokio::test(flavor = "current_thread")]
+async fn a_prompt_saved_by_the_host_reaches_the_model_like_an_ordinary_one() {
+    let _reset = isolate();
+    harn_clock::test_support::with_local_tasks(async {
+        let text = serde_json::json!({"type": "text", "text": "show the request"});
+        let image =
+            serde_json::json!({"type": "image", "mimeType": "image/png", "data": "iVBORw0KGgo="});
+        let note = serde_json::json!({"type": "resource", "resource": {
+            "uri": "file:///note.txt", "mimeType": "text/plain", "text": "attached words",
+        }});
+        for (blocks, expected) in [
+            (vec![text.clone()], "show the request"),
+            (vec![note.clone(), text.clone()], "attached words"),
+            (vec![note, image, text], "attached words"),
+        ] {
+            let mut ordinary = Served::start().await;
+            let params = serde_json::json!({
+                "sessionId": ordinary.session_id, "messageId": "m1", "prompt": blocks.clone(),
+            });
+            let answered = ordinary.send("session/prompt", params).await;
+            assert_eq!(answered["result"]["stopReason"], "end_turn", "{answered}");
+            let given = ordinary.seen();
+            assert!(given.to_string().contains(expected), "{given}");
+
+            let mut served = Served::start().await;
+            served.session_id = "chosen-by-the-host".to_string();
+            let launcher =
+                harn_vm::security::LauncherEnvironment::from_snapshot(Default::default());
+            let scope = harn_vm::SessionStoreScope::resolve(served.dir.path(), &launcher)
+                .expect("store scope");
+            let session = harn_vm::UnopenedSession::New("chosen-by-the-host");
+            for expected in [
+                harn_vm::PromptSave::Saved,
+                harn_vm::PromptSave::AlreadySaved,
+            ] {
+                let saved = harn_vm::save_prompt_unopened(&scope, session, "m1", &blocks).await;
+                assert_eq!(saved.expect("save"), expected);
+            }
+            let before = served.stored_contents().await;
+            assert_eq!(before.len(), 1);
+            if blocks.len() > 1 {
+                assert_eq!(before[0][0]["_harn"]["source_content"], blocks[0]);
+            }
+
+            let mut served = served.restart().await;
+            assert_eq!(served.unanswered().await, "m1");
+            let params = serde_json::json!({
+                "sessionId": served.session_id, "messageId": "m1", "prompt": [],
+            });
+            let answered = served.send("session/prompt", params).await;
+            assert_eq!(answered["result"]["stopReason"], "end_turn", "{answered}");
+            assert_eq!(served.seen(), given);
+            assert_eq!(served.stored_contents().await, before);
+            assert_eq!(served.replies().await, 1);
+        }
     })
     .await;
 }
