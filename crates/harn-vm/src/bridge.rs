@@ -330,12 +330,16 @@ pub struct QueuedUserMessage {
     pub transcript_content: serde_json::Value,
     pub mode: QueuedUserMessageMode,
     pub delivery_owner: UserMessageDeliveryOwner,
+    /// The session this was sent to. `None` is the chat that owns the queue.
+    pub session_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueuedReminder {
     pub reminder: crate::llm::helpers::SystemReminder,
     pub mode: QueuedUserMessageMode,
+    /// The session this was sent to. `None` is the chat that owns the queue.
+    pub session_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -461,6 +465,7 @@ impl HostBridgeInjectionState {
                 transcript_content,
                 mode,
                 delivery_owner,
+                session_id: None,
             }));
         Ok(message_id)
     }
@@ -553,10 +558,16 @@ impl HostBridgeInjectionState {
     }
 
     pub async fn pending_injections_json(&self) -> serde_json::Value {
+        self.pending_injections_json_for(&[]).await
+    }
+
+    /// What waits for one loop: all of it, or a helper's own.
+    pub async fn pending_injections_json_for(&self, helper: &[String]) -> serde_json::Value {
         let state = self.inner.lock().await;
         let injections = state
             .queue
             .iter()
+            .filter(|injection| injection.is_for(helper))
             .enumerate()
             .map(|(position, injection)| injection.pending_json(position))
             .collect::<Vec<_>>();
@@ -1108,6 +1119,7 @@ impl HostBridge {
         include_interrupt_immediate: bool,
         include_finish_step: bool,
         include_audit_only: bool,
+        helper: &[String],
     ) -> Vec<QueuedTranscriptInjection> {
         let mut state = self.queued_transcript_injections.inner.lock().await;
         let mut selected = Vec::new();
@@ -1119,7 +1131,7 @@ impl HostBridge {
                 QueuedUserMessageMode::AuditOnly => include_audit_only,
                 QueuedUserMessageMode::NextTurn => false,
             };
-            if should_take {
+            if should_take && injection.is_for(helper) {
                 match &injection {
                     QueuedTranscriptInjection::User(message) => {
                         state
@@ -1162,17 +1174,27 @@ impl HostBridge {
         &self,
         checkpoint: DeliveryCheckpoint,
     ) -> Vec<QueuedTranscriptInjection> {
+        self.take_queued_transcript_injections_for_loop(checkpoint, &[])
+            .await
+    }
+
+    /// Take what one loop may have; `helper` names the sessions of a helper.
+    pub async fn take_queued_transcript_injections_for_loop(
+        &self,
+        checkpoint: DeliveryCheckpoint,
+        helper: &[String],
+    ) -> Vec<QueuedTranscriptInjection> {
         match checkpoint {
             DeliveryCheckpoint::InterruptImmediate => {
-                self.take_queued_transcript_injections(true, false, false)
+                self.take_queued_transcript_injections(true, false, false, helper)
                     .await
             }
             DeliveryCheckpoint::AfterCurrentOperation => {
-                self.take_queued_transcript_injections(false, true, false)
+                self.take_queued_transcript_injections(false, true, false, helper)
                     .await
             }
             DeliveryCheckpoint::EndOfInteraction => {
-                self.take_queued_transcript_injections(false, false, true)
+                self.take_queued_transcript_injections(false, false, true, helper)
                     .await
             }
         }

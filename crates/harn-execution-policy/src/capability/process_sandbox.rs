@@ -59,7 +59,8 @@ pub struct ProcessSandboxPolicy {
     pub presets: Option<Vec<ProcessSandboxPreset>>,
     pub read_roots: Vec<String>,
     pub write_roots: Vec<String>,
-    /// Subtrees a confined child may never read, whatever else grants them.
+    /// Subtrees a confined child may never read or change, whatever else grants
+    /// them.
     ///
     /// This is the ONLY subtractive term in the policy. It composes
     /// most-restrictive over every additive source: a preset, a workspace root,
@@ -68,7 +69,7 @@ pub struct ProcessSandboxPolicy {
     /// `~/.config/composer`, so a denylist that merely competed
     /// with presets would leave credentials readable by default.
     ///
-    /// macOS renders it as a trailing `deny file-read*` (last-match-wins),
+    /// macOS renders it as trailing read and write denials (last-match-wins),
     /// plus unlink denials on the path to it so a rename cannot carry it out
     /// of the denial. Linux, whose Landlock is allow-only, grants the siblings
     /// that do not lead to it; it keeps a writable root that contains a denial
@@ -82,6 +83,14 @@ pub struct ProcessSandboxPolicy {
     /// every spawn on that platform. The table's receipt says plainly that the
     /// term is unenforced there instead.
     pub read_deny_roots: Vec<String>,
+    /// Files denied by pattern, with the same force as `read_deny_roots`. A file
+    /// created later is denied too. A backend that can't hold a pattern refuses
+    /// under `os_hardened` and warns under every other profile.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_deny_patterns: Vec<DeniedPattern>,
+    /// Folders denied except for some of their entries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub closed_folders: Vec<ClosedFolder>,
     /// Permit a confined child to bind and connect TCP loopback sockets while
     /// retaining the deny on non-loopback destinations. Backends that cannot
     /// enforce this distinction reject the spawn rather than widening it.
@@ -249,6 +258,37 @@ pub struct ProcessNetworkProxy {
     pub socks_port: u16,
 }
 
+/// Files no confined child and no Harn file builtin may read or change.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DeniedPattern {
+    /// The folder a pattern that doesn't start with `/` is relative to.
+    pub root: String,
+    /// A path pattern as in a `path` rule: `*` also crosses `/`.
+    pub pattern: String,
+}
+
+/// A folder no confined child and no Harn file builtin may read or change,
+/// except for the entries named here.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ClosedFolder {
+    pub path: String,
+    /// Entries the policy's other grants still decide about. They can be read
+    /// but not changed, unless one is or holds a workspace root.
+    pub except: Vec<String>,
+    /// The host keeps its own records here and uses them through Harn's file
+    /// functions, so the folder is closed to commands only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub commands_only: bool,
+}
+
+fn union<T: Clone + PartialEq>(ceiling: &[T], requested: &[T]) -> Vec<T> {
+    let mut all = ceiling.to_vec();
+    extend_unique(&mut all, requested);
+    all
+}
+
 impl ProcessSandboxPolicy {
     pub fn effective_presets(&self) -> Vec<ProcessSandboxPreset> {
         self.presets
@@ -263,6 +303,8 @@ impl ProcessSandboxPolicy {
         extend_unique(&mut self.read_roots, &other.read_roots);
         extend_unique(&mut self.write_roots, &other.write_roots);
         extend_unique(&mut self.read_deny_roots, &other.read_deny_roots);
+        extend_unique(&mut self.read_deny_patterns, &other.read_deny_patterns);
+        extend_unique(&mut self.closed_folders, &other.closed_folders);
         self.allow_tcp_loopback |= other.allow_tcp_loopback;
         self.deny_network |= other.deny_network;
         extend_unique(&mut self.unix_socket_roots, &other.unix_socket_roots);
@@ -295,11 +337,9 @@ impl ProcessSandboxPolicy {
             // here narrows as it nests; this one is a denial, so narrowing it
             // would WIDEN the resulting authority. A nested request may add a
             // denial and may never drop one the outer policy made.
-            read_deny_roots: {
-                let mut denied = self.read_deny_roots.clone();
-                extend_unique(&mut denied, &requested.read_deny_roots);
-                denied
-            },
+            read_deny_roots: union(&self.read_deny_roots, &requested.read_deny_roots),
+            read_deny_patterns: union(&self.read_deny_patterns, &requested.read_deny_patterns),
+            closed_folders: union(&self.closed_folders, &requested.closed_folders),
             // Loopback is host-owned authority like `process_network_proxy`:
             // a nested request may neither invent it nor erase an outer grant.
             // Host configuration still composes additively through `extend`.

@@ -801,6 +801,12 @@ the store's event log. A prompt that already has a reply is refused. While a tur
 runs, the request is refused at once and the turn goes on; send `session/cancel`
 first to take back the prompt it is answering.
 
+With `beforeMessageId` in its place, `session/truncate` cuts the history back to
+before that prompt, answered or not. Everything after it goes too. Send the
+prompt again under a new `messageId` to have it answered anew. An id the history
+does not show is an error, and a running turn refuses the request as above. Files
+a turn changed stay as they are.
+
 `session/load` and `session/resume` answer with `unansweredMessageId` when the
 session ends with a prompt that nothing has answered. A client can show that
 prompt as unanswered, continue it or remove it.

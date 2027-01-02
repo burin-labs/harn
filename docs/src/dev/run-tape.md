@@ -27,6 +27,14 @@ their own, because a branch serves the result without running anything inside.
 The same holds for everything the call starts: tasks, workers, threads, and
 commands they run.
 
+The check of a self-hosted model server's tool support is recorded each time a
+model call outside such a dispatch or command needs it: whether it succeeded and
+what the server supports, without its address. A branch takes that answer in the
+prefix and keeps it for its live calls, so the server isn't asked again. The
+answer stays in the process: a host that starts ordinary runs after a branch must
+start them in a new process. A recording without these answers has to be made
+again to replay a self-hosted model.
+
 ## Branch execution
 
 `start_branch` takes the tape, the number of model calls to serve, a
@@ -103,9 +111,13 @@ recorded root, and the physical root is its private working copy. Pipeline and
 model data retain the logical root, including tool results and request digests.
 The original tape and its content-addressed payloads remain unchanged. Filesystem builtins
 resolve paths before normal permission checks and refuse parent-component or
-symlink escapes. Host filesystem adapters use `workspace_path` at their I/O
-boundary. `BranchScope.workspace_identity()` exposes the two roots without
-assigning path policy to the host.
+symlink escapes. In the arguments of a host call or a direct host tool call, a
+value that is a path in the logical root names the physical root, and the host's
+answer is mapped back the same way. Text that only mentions a path, such as file
+contents, passes unchanged. Host filesystem adapters use `workspace_path` at
+their I/O boundary.
+`BranchScope.workspace_identity()` exposes the two roots without assigning path
+policy to the host.
 
 Tool permission checks also resolve recorded path arguments and command working
 directories into the current working copy. Command-reader checks use that

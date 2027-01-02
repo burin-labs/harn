@@ -51,6 +51,8 @@ pub(super) fn run(index: &SharedIndex, args: &[VmValue]) -> Result<VmValue, Host
     let task_terms = task_terms(&task);
     let ranks = personalized_pagerank(graph, &task_terms, &context_file_ids);
     let mut entries = ranked_definition_entries(graph, &ranks, &task_terms, &context_file_ids);
+    let closed = harn_vm::process_sandbox::ClosedPaths::below(&state.root, false);
+    entries.retain(|entry| !closed.contains(&state.root.join(&entry.path)));
     let truncated_by_entries = entries.len() > max_entries;
     if truncated_by_entries {
         entries.truncate(max_entries);

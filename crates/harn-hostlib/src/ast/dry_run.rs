@@ -586,17 +586,7 @@ fn run_safe_text_patch(session_id: &str, raw: &Arc<harn_vm::value::DictMap>) -> 
 // ---------------------------------------------------------------------------
 
 fn read_for_session(path: &Path, session_id: &str) -> Result<String, HostlibError> {
-    let bytes = if let Some(result) = crate::fs::read(path, Some(session_id)) {
-        result.map_err(|err| HostlibError::Backend {
-            builtin: BUILTIN,
-            message: format!("read `{}`: {err}", path.display()),
-        })?
-    } else {
-        std::fs::read(path).map_err(|err| HostlibError::Backend {
-            builtin: BUILTIN,
-            message: format!("read `{}`: {err}", path.display()),
-        })?
-    };
+    let bytes = crate::fs::read_file(BUILTIN, path, Some(session_id))?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
@@ -620,7 +610,7 @@ fn write_for_session(path: &Path, contents: &str, session_id: &str) -> Result<()
 }
 
 fn read_before(path: &Path) -> (String, bool) {
-    match std::fs::read(path) {
+    match harn_vm::process_sandbox::read_open_file(path) {
         Ok(bytes) => (String::from_utf8_lossy(&bytes).into_owned(), true),
         Err(_) => (String::new(), false),
     }

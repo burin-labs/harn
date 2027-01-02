@@ -1008,13 +1008,18 @@
   },
   {
     "default": "dynamic: unset for a top-level run; the host sets \"subagent\" when the loop is entered through sub_agent_run",
-    "evidence": "Host-injected journal classification. Read at the session journal boundary, not by the loop.",
+    "evidence": "Host-injected classification. Read at the session journal boundary, and at session start to keep the messages of a chat away from its helpers.",
     "expiry": "2026-09-13",
     "kind": "configuration",
     "layer": "runner",
     "name": "AgentSpec.session_type",
     "reachability": "unknown",
-    "readers": [],
+    "readers": [
+      {
+        "file": "crates/harn-vm/src/llm/agent_session_host/lifecycle.rs",
+        "reader": "opt_str"
+      }
+    ],
     "reason": "Classifies the transcript the journal opens; retain until the journal takes it from run identity rather than from loop options.",
     "verdict": "KEEP-with-expiry"
   },

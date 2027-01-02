@@ -4,6 +4,8 @@ use sha2::{Digest, Sha256};
 
 pub const HARN_STATE_DIR_ENV: &str = "HARN_STATE_DIR";
 pub const HARN_RUN_DIR_ENV: &str = "HARN_RUN_DIR";
+/// Where a run keeps its records. A spawn that changes one changes both.
+pub(crate) const RECORD_ENV_KEYS: [&str; 2] = [HARN_STATE_DIR_ENV, HARN_RUN_DIR_ENV];
 pub const HARN_WORKTREE_DIR_ENV: &str = "HARN_WORKTREE_DIR";
 /// Overrides where the memory builtins keep their event log and vector cache.
 ///

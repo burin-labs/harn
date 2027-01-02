@@ -34,6 +34,7 @@ mod ast_builtins;
 mod ast_fixtures;
 mod ast_function_body_imports;
 mod ast_language_coverage;
+mod closed_files;
 mod code_index;
 mod code_index_cypher_recall;
 mod code_index_graph_surface;

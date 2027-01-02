@@ -166,9 +166,11 @@ pub(crate) fn normalize_tool_args(
         strip_wrapping_heredoc_in_place(value);
     }
 
-    let mut normalized = serde_json::Value::Object(obj);
+    // Numbers last, so a value sent as JSON text is treated like a plain one.
+    let mut normalized =
+        super::compat::coerce_args_to_schema(serde_json::Value::Object(obj), schema.as_ref());
     coerce_integer_like_tool_args(&mut normalized);
-    super::compat::coerce_args_to_schema(normalized, schema.as_ref())
+    normalized
 }
 
 /// Drop optional path arguments a model sent empty, against the annotations

@@ -96,7 +96,7 @@ fn verify_imports_impl(args: &[VmValue], _out: &mut String) -> Result<VmValue, V
         let display_path = path.to_string_lossy().into_owned();
         let language = language_for_path(path);
         scanned_paths.push(display_path.clone());
-        let Ok(source) = std::fs::read_to_string(path) else {
+        let Ok(source) = harn_vm::process_sandbox::read_open_text(path) else {
             unresolved.push(json!({
                 "kind": "source_unreadable",
                 "path": display_path,
@@ -359,7 +359,7 @@ fn collect_manifest_packages(root: &Path, paths: &[PathBuf]) -> ManifestPackages
 
 fn collect_package_json(dir: &Path, out: &mut ManifestPackages) {
     let path = dir.join("package.json");
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Ok(text) = harn_vm::process_sandbox::read_open_text(&path) else {
         return;
     };
     let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
@@ -386,7 +386,7 @@ fn collect_package_json(dir: &Path, out: &mut ManifestPackages) {
 
 fn collect_pyproject(dir: &Path, out: &mut ManifestPackages) {
     let path = dir.join("pyproject.toml");
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Ok(text) = harn_vm::process_sandbox::read_open_text(&path) else {
         return;
     };
     let Ok(parsed) = toml::from_str::<toml::Value>(&text) else {
@@ -421,7 +421,7 @@ fn collect_requirements(dir: &Path, out: &mut ManifestPackages) {
         "requirements-test.txt",
     ] {
         let path = dir.join(name);
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok(text) = harn_vm::process_sandbox::read_open_text(&path) else {
             continue;
         };
         out.paths.insert(path.to_string_lossy().into_owned());
@@ -435,7 +435,7 @@ fn collect_requirements(dir: &Path, out: &mut ManifestPackages) {
 
 fn collect_cargo_toml(dir: &Path, out: &mut ManifestPackages) {
     let path = dir.join("Cargo.toml");
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Ok(text) = harn_vm::process_sandbox::read_open_text(&path) else {
         return;
     };
     let Ok(parsed) = toml::from_str::<toml::Value>(&text) else {

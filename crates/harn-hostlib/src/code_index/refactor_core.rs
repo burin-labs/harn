@@ -277,13 +277,8 @@ pub(super) fn files_in_scope(
 }
 
 fn file_contains_word(path: &Path, name: &str, session_id: Option<&str>) -> bool {
-    let bytes = match crate::fs::read(path, session_id) {
-        Some(Ok(bytes)) => bytes,
-        Some(Err(_)) => return false,
-        None => match std::fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(_) => return false,
-        },
+    let Ok(bytes) = crate::fs::read_file("code_index", path, session_id) else {
+        return false;
     };
     let Ok(text) = std::str::from_utf8(&bytes) else {
         return false;
@@ -723,17 +718,7 @@ pub(super) fn read_source(
 ) -> Result<String, HostlibError> {
     let path = contained_path(builtin, root, rel, FsAccess::Read)?;
     let path = path.as_path();
-    let bytes = if let Some(result) = crate::fs::read(path, session_id) {
-        result.map_err(|err| HostlibError::Backend {
-            builtin,
-            message: format!("read `{}`: {err}", path.display()),
-        })?
-    } else {
-        std::fs::read(path).map_err(|err| HostlibError::Backend {
-            builtin,
-            message: format!("read `{}`: {err}", path.display()),
-        })?
-    };
+    let bytes = crate::fs::read_file(builtin, path, session_id)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 

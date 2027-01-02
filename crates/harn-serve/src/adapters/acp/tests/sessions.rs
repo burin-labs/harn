@@ -491,7 +491,7 @@ async fn acp_session_truncate_validates_inputs() {
             (
                 2,
                 serde_json::json!({"sessionId": session_id.clone()}),
-                "Missing keepFirst or messageId",
+                "Pass one of keepFirst, messageId and beforeMessageId",
             ),
             (
                 3,

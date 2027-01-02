@@ -60,11 +60,8 @@ pub(super) fn run(args: &[VmValue]) -> Result<VmValue, HostlibError> {
     enforce_path_scope(BUILTIN, &path, FsAccess::Read)?;
     let language = Language::from_path(&path);
 
-    let content = match crate::fs::read_to_string(&path, session_id.as_deref()) {
-        Some(result) => result,
-        None => std::fs::read_to_string(&path),
-    }
-    .map_err(|err| HostlibError::Backend {
+    let content = crate::fs::read_file(BUILTIN, &path, session_id.as_deref())?;
+    let content = String::from_utf8(content).map_err(|err| HostlibError::Backend {
         builtin: BUILTIN,
         message: format!("read `{path_str}`: {err}"),
     })?;

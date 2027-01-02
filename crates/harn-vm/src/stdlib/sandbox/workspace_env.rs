@@ -2,6 +2,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::orchestration::CapabilityPolicy;
+use crate::runtime_paths::RECORD_ENV_KEYS;
 
 use super::{base_workspace_roots, normalize_for_policy, path_is_within, warn_once};
 
@@ -24,6 +25,10 @@ pub(crate) mod grant_spawn;
 #[cfg(test)]
 #[path = "workspace_env_owner_tests.rs"]
 mod owner_tests;
+
+#[cfg(all(test, target_os = "macos"))]
+#[path = "record_folder_tests.rs"]
+mod record_folder_tests;
 
 pub(crate) const TMPDIR_ENV_KEYS: [&str; 3] = ["TMPDIR", "TMP", "TEMP"];
 
@@ -1105,12 +1110,65 @@ pub(crate) fn inject_workspace_process_env(
     inject_workspace_tmpdir(env, policy);
     #[cfg(target_os = "macos")]
     super::macos::private_temp::inject_env(env, policy);
+    #[cfg(target_os = "macos")]
+    inject_record_folder(env, policy);
     push_absent(env, workspace_toolchain_env(policy));
     inject_jvm_env(env, policy);
     #[cfg(target_os = "macos")]
     super::macos::swiftpm::inject_env(env, policy);
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pinned_pnpm::inject_env(env, policy);
+}
+
+/// This process's record folders, one per project, removed when it ends.
+#[cfg(target_os = "macos")]
+static RECORD_FOLDERS: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(target_os = "macos")]
+extern "C" fn remove_record_folders() {
+    for folder in RECORD_FOLDERS.try_lock().iter().flat_map(|all| all.iter()) {
+        let _ = std::fs::remove_dir_all(folder);
+    }
+}
+
+/// A host can close the run's own record places to commands. A `harn run`
+/// inside one then couldn't write its records, so it gets a folder for them.
+#[cfg(target_os = "macos")]
+fn inject_record_folder(env: &mut Vec<(String, String)>, policy: &CapabilityPolicy) {
+    use crate::runtime_paths::{run_root, state_root};
+    let roots = base_workspace_roots(policy);
+    let Some(root) = roots.first() else { return };
+    let records = [state_root(root), run_root(root)].map(|path| normalize_for_policy(&path));
+    let mut closed = policy
+        .process_sandbox
+        .closed_folders
+        .iter()
+        .filter(|folder| {
+            let path = normalize_for_policy(Path::new(&folder.path));
+            let touches = |own: &PathBuf| path_is_within(&path, own) || path_is_within(own, &path);
+            folder.commands_only && records.iter().any(touches)
+        });
+    if !policy.sandbox_profile.confines_processes() || closed.next().is_none() {
+        return;
+    }
+    let name = format!("records-{}", std::process::id());
+    let Ok(folder) = ensure_runtime_dir(root, Some(&name)) else {
+        return;
+    };
+    for (key, name) in RECORD_ENV_KEYS.into_iter().zip(["state", "runs"]) {
+        env.retain(|(existing, _)| existing != key);
+        env.push((key.to_string(), folder.join(name).display().to_string()));
+    }
+    let Ok(mut folders) = RECORD_FOLDERS.lock() else {
+        return;
+    };
+    if folders.is_empty() {
+        // SAFETY: the registered function takes nothing and doesn't unwind.
+        unsafe { libc::atexit(remove_record_folders) };
+    }
+    if !folders.contains(&folder) {
+        folders.push(folder);
+    }
 }
 
 /// The workspace defaults an in-process environment read sees, computed
@@ -1239,6 +1297,7 @@ pub fn active_workspace_process_env() -> Vec<(String, String)> {
 /// from, so the workspace launchers (SwiftPM, pnpm) are added to that value
 /// rather than dropped in its favor. Dropping them sent a granted session's
 /// `swift build` to the real SwiftPM, whose own nested sandbox macOS refuses.
+/// The record folder is another: it is only here when the granted one is closed.
 pub fn active_workspace_process_env_for(program: &str) -> Vec<(String, String)> {
     let Some(policy) = crate::orchestration::current_execution_policy() else {
         return Vec::new();
@@ -1265,8 +1324,17 @@ pub fn active_workspace_process_env_for(program: &str) -> Vec<(String, String)> 
     let seeded = granted_path.is_some();
     env.extend(granted_path);
     inject_workspace_process_env(&mut env, &policy);
-    env.retain(|(key, _)| !granted(key) || (seeded && key == "PATH"));
+    env.retain(|(key, _)| {
+        !granted(key) || (seeded && key == "PATH") || RECORD_ENV_KEYS.contains(&key.as_str())
+    });
     env
+}
+
+/// Whether the caller of a spawn decides about `key`, given the names it sets
+/// or removes itself. The two record folders count as one, so that a command
+/// never keeps half of its records in each place.
+pub fn caller_decides(key: &str, names: impl Fn(&str) -> bool) -> bool {
+    names(key) || (RECORD_ENV_KEYS.contains(&key) && RECORD_ENV_KEYS.into_iter().any(names))
 }
 
 /// [`active_workspace_process_env`] for an in-process read: the same values a

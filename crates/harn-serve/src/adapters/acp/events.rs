@@ -316,7 +316,7 @@ impl AgentEventSink for AcpAgentEventSink {
                     "update": update,
                 }));
                 if let Some(receipts) = &self.receipts {
-                    receipts.inserted(session_id, message_id);
+                    receipts.inserted(message_id);
                 }
             }
             AgentEvent::ToolCall { .. } | AgentEvent::ToolCallUpdate { .. } => {

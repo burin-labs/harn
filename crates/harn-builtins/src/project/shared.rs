@@ -31,5 +31,5 @@ pub(super) fn value_as_bool(value: &VmValue) -> Option<bool> {
 }
 
 pub(super) fn read_text_if_exists(path: PathBuf) -> Option<String> {
-    std::fs::read_to_string(path).ok()
+    harn_vm::process_sandbox::read_open_text(path).ok()
 }

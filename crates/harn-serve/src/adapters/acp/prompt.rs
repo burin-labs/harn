@@ -548,7 +548,8 @@ impl AcpServer {
             if let Some(boundary_id) = prompt.correlation.message_id.as_deref() {
                 // A failed capture must not prevent the person's prompt running.
                 // The scan runs off this thread so other requests keep moving;
-                // only this turn waits for it.
+                // only this turn waits for it. It runs under the turn's policy,
+                // so the copies hold nothing the turn may not read.
                 let tracking = self
                     .sessions
                     .get(&session_id)
@@ -561,11 +562,16 @@ impl AcpServer {
                     cwd.clone(),
                     store_scope.clone(),
                 );
-                let capture = harn_vm::orchestration::run_blocking_with_ambient({
-                    let tracking = tracking.clone();
-                    move || tracking.capture_boundary(&owner_id, &boundary, &root, &scope, true)
-                })
-                .await;
+                let blocking_tracking = tracking.clone();
+                let capture = mode_policy
+                    .run(async {
+                        harn_vm::orchestration::run_blocking_with_ambient(move || {
+                            blocking_tracking
+                                .capture_boundary(&owner_id, &boundary, &root, &scope, true);
+                        })
+                        .await
+                    })
+                    .await;
                 if let Err(error) = capture {
                     tracking.fail(
                         boundary_id,
@@ -591,6 +597,7 @@ impl AcpServer {
                 output.clone(),
                 owner,
                 super::delivery::PromptReceipts::new(
+                    &session_id,
                     self.concurrent_controls.pending_prompts.clone(),
                     self.output.clone(),
                 ),

@@ -124,10 +124,21 @@ impl CypherValue {
 pub type CypherRow = BTreeMap<String, CypherValue>;
 
 /// Parse + execute `query` against `graph`. Returns one row per match.
+#[cfg(test)]
 pub fn execute(query: &str, graph: &SymbolGraph) -> Result<Vec<CypherRow>, CypherError> {
+    execute_shown(query, graph, &|_| true)
+}
+
+/// Parse + execute `query` against `graph`. Returns one row per match, without
+/// those that involve a file `shown` refuses.
+pub(super) fn execute_shown(
+    query: &str,
+    graph: &SymbolGraph,
+    shown: &dyn Fn(&str) -> bool,
+) -> Result<Vec<CypherRow>, CypherError> {
     let tokens = lex(query)?;
     let ast = parse(&tokens)?;
-    exec(&ast, graph)
+    exec(&ast, graph, shown)
 }
 
 // ---------------------------------------------------------------------------
@@ -881,7 +892,11 @@ fn resolve_projection_aliases(projections: &mut [Projection]) -> Result<(), Cyph
 // Executor
 // ---------------------------------------------------------------------------
 
-fn exec(query: &Query, graph: &SymbolGraph) -> Result<Vec<CypherRow>, CypherError> {
+fn exec(
+    query: &Query,
+    graph: &SymbolGraph,
+    shown: &dyn Fn(&str) -> bool,
+) -> Result<Vec<CypherRow>, CypherError> {
     let mut all_rows: Vec<HashMap<String, NodeId>> = vec![HashMap::new()];
     for pattern in &query.matches {
         let mut new_rows: Vec<HashMap<String, NodeId>> = Vec::new();
@@ -911,6 +926,10 @@ fn exec(query: &Query, graph: &SymbolGraph) -> Result<Vec<CypherRow>, CypherErro
 
     let mut out: Vec<CypherRow> = Vec::new();
     for binding in all_rows {
+        let mut nodes = binding.values().filter_map(|id| graph.node(*id));
+        if !nodes.all(|node| shown(&node.path)) {
+            continue;
+        }
         if let Some(expr) = &query.where_clause {
             if !eval_bool(expr, &binding, graph)? {
                 continue;

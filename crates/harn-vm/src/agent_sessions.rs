@@ -1278,7 +1278,9 @@ pub use durable_fork::{
     fork_canonical, fork_canonical_retained, CanonicalForkError, CanonicalForkResult,
 };
 use truncation::truncate_state;
-pub use truncation::{remove_unanswered_prompt, trim, truncate, truncate_canonical};
+pub use truncation::{
+    remove_unanswered_prompt, trim, truncate, truncate_before_message, truncate_canonical,
+};
 
 mod pop_last_assistant;
 pub use pop_last_assistant::pop_last_if_assistant;

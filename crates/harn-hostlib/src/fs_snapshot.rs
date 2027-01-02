@@ -284,6 +284,7 @@ pub fn snapshot(
     let mut byte_count = 0u64;
     for raw in paths {
         let path = normalize_logical(Path::new(raw));
+        crate::tools::permissions::refuse_closed_path(SNAPSHOT_BUILTIN, &path)?;
         let added =
             capture_path(bundle, session_id, scope_id, &path, &root).map_err(|message| {
                 HostlibError::Backend {
@@ -693,8 +694,10 @@ fn store_body(
 fn restore_entry(state: &SnapshotState, path: &Path, entry: &SnapshotEntry) -> Result<(), String> {
     match entry {
         SnapshotEntry::Absent => match stdfs::symlink_metadata(path) {
-            Ok(metadata) if metadata.is_dir() => stdfs::remove_dir_all(path)
-                .map_err(|err| format!("remove_dir_all {}: {err}", path.display())),
+            // Only files are captured, so the call did not make this folder.
+            Ok(metadata) if metadata.is_dir() => {
+                Err(format!("`{}` is now a folder", path.display()))
+            }
             Ok(_) => stdfs::remove_file(path)
                 .map_err(|err| format!("remove_file {}: {err}", path.display())),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -1027,6 +1030,48 @@ mod tests {
         assert!(
             !file.exists(),
             "restore must delete files that the snapshot saw as absent"
+        );
+    }
+
+    #[test]
+    fn restore_leaves_a_folder_that_took_the_name_of_a_file() {
+        let dir = TempDir::new().unwrap();
+        let created = dir.path().join("created");
+        let changed = dir.path().join("changed");
+        stdfs::write(&changed, b"before").unwrap();
+        let session = unique_session("snap-folder");
+        let scope = unique_scope();
+        let _session_guard = enter_session(&session);
+        let paths = [&created, &changed].map(|path| path.to_string_lossy().into_owned());
+        snapshot(&session, &scope, &paths, Some(dir.path())).unwrap();
+
+        stdfs::remove_file(&changed).unwrap();
+        for folder in [&created, &changed] {
+            stdfs::create_dir(folder).unwrap();
+            stdfs::write(folder.join("later.txt"), b"later work").unwrap();
+            assert!(folder
+                .canonicalize()
+                .unwrap()
+                .starts_with(dir.path().canonicalize().unwrap()));
+        }
+        let restored = restore(&session, &scope, &[]).unwrap();
+
+        for folder in [&created, &changed] {
+            assert_eq!(
+                stdfs::read(folder.join("later.txt")).ok().as_deref(),
+                Some(b"later work".as_slice()),
+                "restore removed {}",
+                folder.display()
+            );
+        }
+        assert!(restored.restored_paths.is_empty());
+        let skipped = restored.skipped_paths_with_reasons;
+        assert_eq!(skipped.len(), 2, "{skipped:?}");
+        assert!(
+            skipped
+                .iter()
+                .any(|(path, reason)| path.ends_with("created") && reason.contains("now a folder")),
+            "{skipped:?}"
         );
     }
 

@@ -152,7 +152,7 @@ pub(super) fn collect_workflow_evidence(
 
     let mut scan = WorkflowScan::default();
     for path in files {
-        let Ok(content) = std::fs::read_to_string(&path) else {
+        let Ok(content) = harn_vm::process_sandbox::read_open_text(&path) else {
             continue;
         };
         if !scan.combined_text.is_empty() {
@@ -354,7 +354,7 @@ pub(super) fn collect_hook_evidence(root: &Path) -> HookEvidence {
                 .and_then(|value| value.to_str())
                 .unwrap_or("hook")
                 .to_string();
-            let Ok(content) = std::fs::read_to_string(&path) else {
+            let Ok(content) = harn_vm::process_sandbox::read_open_text(&path) else {
                 continue;
             };
             for command in shell_commands(&content) {
@@ -367,7 +367,7 @@ pub(super) fn collect_hook_evidence(root: &Path) -> HookEvidence {
     if pre_commit_path.is_file() {
         push_unique_string(&mut providers, "pre-commit".to_string());
         push_unique_string(&mut files, relative_posix(root, &pre_commit_path));
-        if let Ok(content) = std::fs::read_to_string(&pre_commit_path) {
+        if let Ok(content) = harn_vm::process_sandbox::read_open_text(&pre_commit_path) {
             collect_pre_commit_hooks(&content, &mut stages);
         }
     }
@@ -376,7 +376,7 @@ pub(super) fn collect_hook_evidence(root: &Path) -> HookEvidence {
     if lefthook_path.is_file() {
         push_unique_string(&mut providers, "lefthook".to_string());
         push_unique_string(&mut files, relative_posix(root, &lefthook_path));
-        if let Ok(content) = std::fs::read_to_string(&lefthook_path) {
+        if let Ok(content) = harn_vm::process_sandbox::read_open_text(&lefthook_path) {
             if let Err(error) = collect_lefthook_hooks(&content, &mut stages) {
                 warnings.push(format!("lefthook.yml: {error}"));
             }
@@ -412,7 +412,7 @@ pub(super) fn collect_hook_evidence(root: &Path) -> HookEvidence {
                 .and_then(|value| value.to_str())
                 .unwrap_or("hook")
                 .to_string();
-            let Ok(content) = std::fs::read_to_string(&path) else {
+            let Ok(content) = harn_vm::process_sandbox::read_open_text(&path) else {
                 continue;
             };
             for command in shell_commands(&content) {
@@ -679,7 +679,7 @@ pub(super) fn collect_merge_policy_evidence(
     let mut codeowner_rules = Vec::new();
     for rel_path in &codeowners_files {
         let path = root.join(rel_path);
-        let Ok(content) = std::fs::read_to_string(path) else {
+        let Ok(content) = harn_vm::process_sandbox::read_open_text(path) else {
             continue;
         };
         codeowner_rules.extend(parse_codeowners(&content));
@@ -689,7 +689,7 @@ pub(super) fn collect_merge_policy_evidence(
     let mut merge_method_hints = Vec::new();
     for rel_path in &contributing_files {
         let path = root.join(rel_path);
-        let Ok(content) = std::fs::read_to_string(path) else {
+        let Ok(content) = harn_vm::process_sandbox::read_open_text(path) else {
             continue;
         };
         for hint in merge_method_hints_from_text(&content) {
