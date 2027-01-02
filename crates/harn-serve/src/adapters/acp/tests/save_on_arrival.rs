@@ -108,6 +108,19 @@ impl Served {
         }
     }
 
+    async fn take_back(&mut self, message_id: &str) -> serde_json::Value {
+        let params = serde_json::json!({"sessionId": self.session_id, "messageId": message_id});
+        self.send("session/truncate", params).await
+    }
+
+    /// The unanswered prompt Harn names when a client returns to the session.
+    async fn unanswered(&mut self) -> serde_json::Value {
+        let params = serde_json::json!({"sessionId": self.session_id, "cwd": self.dir.path()});
+        let resumed = self.send("session/resume", params).await;
+        assert!(resumed["result"].is_object(), "{resumed}");
+        resumed["result"]["unansweredMessageId"].clone()
+    }
+
     /// How many replies of the model are stored.
     async fn replies(&self) -> usize {
         let store = harn_vm::open_canonical_store(self.dir.path()).expect("store");
@@ -372,6 +385,100 @@ async fn an_empty_prompt_continues_the_saved_message_with_its_attachment() {
         let refused = served.send("session/prompt", retry).await;
         let message = refused["error"]["message"].as_str().unwrap_or_default();
         assert!(message.contains("no unanswered message"), "{refused}");
+        assert_eq!(served.replies().await, 1);
+    })
+    .await;
+}
+
+/// A client learns from Harn which prompt has no reply, and can remove only
+/// that one, before and after a restart.
+#[tokio::test(flavor = "current_thread")]
+async fn only_an_unanswered_prompt_is_named_and_removed() {
+    let _reset = isolate();
+    harn_clock::test_support::with_local_tasks(async {
+        let mut served = Served::start().await;
+        let answered = served
+            .prompt("answer me", serde_json::json!({"messageId": "m1"}))
+            .await;
+        assert_eq!(answered["result"]["stopReason"], "end_turn", "{answered}");
+        assert!(served.unanswered().await.is_null());
+
+        for (restart, id) in [(false, "m2"), (true, "m3")] {
+            let params = serde_json::json!({"messageId": id});
+            let saved = served
+                .request("session/save_prompt", "one more", params)
+                .await;
+            assert_eq!(saved["result"]["saved"], true, "{saved}");
+            if restart {
+                served = served.restart().await;
+            }
+            assert_eq!(served.unanswered().await, id);
+
+            let refused = served.take_back("m1").await;
+            let message = refused["error"]["message"].as_str().unwrap_or_default();
+            assert!(message.contains("no unanswered message"), "{refused}");
+            assert_eq!(served.unanswered().await, id, "a refusal changes nothing");
+
+            let removed = served.take_back(id).await;
+            assert_eq!(removed["result"]["removedTurnCount"], 1, "{removed}");
+            assert!(served.unanswered().await.is_null());
+            served = served.restart().await;
+            assert!(served.unanswered().await.is_null(), "gone from the store");
+            assert_eq!(served.replies().await, 1);
+        }
+    })
+    .await;
+}
+
+/// A refused removal must not cost the turn that is running.
+#[tokio::test(flavor = "current_thread")]
+async fn a_removal_during_a_turn_is_refused_and_the_turn_finishes() {
+    let _reset = isolate();
+    harn_clock::test_support::with_local_tasks(async {
+        let mut served = Served::start().await;
+        let request = |id: u64, method: &str, mut params: serde_json::Value| {
+            params["sessionId"] = served.session_id.clone().into();
+            params["messageId"] = "m1".into();
+            let message = serde_json::json!({
+                "jsonrpc": "2.0", "id": id, "method": method, "params": params,
+            });
+            served.request_tx.send(message).expect("send request");
+        };
+        let prompt = [serde_json::json!({"type": "text", "text": "answer me"})];
+        request(
+            50,
+            "session/prompt",
+            serde_json::json!({"prompt": prompt, "saveOnArrival": true}),
+        );
+        // The turn waits for this answer, so it is running until it gets one.
+        let question = loop {
+            let message = recv_json(&mut served.response_rx).await;
+            if message["method"] == "host/capabilities" {
+                break message;
+            }
+            assert_ne!(message["id"], 50, "the turn ended early: {message}");
+        };
+        request(51, "session/truncate", serde_json::json!({}));
+        let refused = loop {
+            let message = recv_json(&mut served.response_rx).await;
+            if message["id"] == 51 {
+                break message;
+            }
+        };
+        let reason = refused["error"]["message"].as_str().unwrap_or_default();
+        assert!(reason.contains("a turn is running"), "{refused}");
+
+        reply_empty_result(&served.request_tx, &question);
+        let answered = loop {
+            let message = recv_json(&mut served.response_rx).await;
+            if message["method"] == "host/capabilities" {
+                reply_empty_result(&served.request_tx, &message);
+            } else if message["id"] == 50 {
+                break message;
+            }
+        };
+        assert_eq!(answered["result"]["stopReason"], "end_turn", "{answered}");
+        assert_eq!(served.stored().await, ["answer me"]);
         assert_eq!(served.replies().await, 1);
     })
     .await;

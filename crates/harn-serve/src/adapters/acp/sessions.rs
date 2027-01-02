@@ -428,6 +428,31 @@ impl ConcurrentSessionControls {
         true
     }
 
+    /// Refuse to remove a prompt by its id while a turn runs or is about to.
+    /// A cancelled turn that is still ending lets the request wait for it.
+    pub(super) fn refuse_removal_during_turn(
+        &self,
+        msg: &serde_json::Value,
+        output: &AcpOutput,
+    ) -> bool {
+        let params = &msg["params"];
+        if msg["method"] != "session/truncate" || !params["messageId"].is_string() {
+            return false;
+        }
+        let id = &msg["id"];
+        if self.reject_unauthenticated(id, output) {
+            return true;
+        }
+        let running = session_id_param(params)
+            .and_then(|session_id| self.registered_control(&session_id))
+            .is_some_and(|control| control.cancellation.can_preempt_live_control(false));
+        if running && !id.is_null() {
+            let message = "session/truncate: a turn is running; cancel it before removing a prompt";
+            send_routed_error(output, id, -32000, message);
+        }
+        running
+    }
+
     pub(super) fn preempt_active_tool_call_cancel(
         &self,
         msg: &serde_json::Value,
@@ -955,6 +980,8 @@ pub(super) fn preempt_session_interruption(
                 true
             }
         }
+        // Removing an unanswered prompt by its id never cancels a turn.
+        Some("session/truncate") if params["messageId"].is_string() => false,
         Some("session/truncate" | "session/close" | "session/stop") => {
             mark_cancelled_session(cancellations, params);
             false
