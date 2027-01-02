@@ -69,6 +69,10 @@ fn main(harness: Harness) {
 
 /// What the program printed and the calls that reached the server.
 fn run(folder: &Path, odd: &serde_json::Value) -> (String, Vec<String>) {
+    harn_vm::on_vm_stack(|| run_on_vm_stack(folder, odd))
+}
+
+fn run_on_vm_stack(folder: &Path, odd: &serde_json::Value) -> (String, Vec<String>) {
     harn_vm::reset_thread_local_state();
     let (script, calls) = (folder.join("server.py"), folder.join("calls.log"));
     std::fs::write(&script, SERVER).unwrap();
