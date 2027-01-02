@@ -350,7 +350,7 @@ fn a_workflow_accepts_every_stage_spec_option() {
     let refusal = |option: &str| {
         let graph = serde_json::json!({"nodes": {"act": {option: true}}});
         // `true` can be the wrong type; only an unknown name counts here.
-        super::normalize_workflow_value(&crate::stdlib::json_to_vm_value(&graph))
+        super::normalize_workflow_value(&crate::schema::json_to_vm_value(&graph))
             .err()
             .map(|error| error.to_string())
             .filter(|message| message.contains("unknown stage option"))

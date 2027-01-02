@@ -82,7 +82,7 @@ fn a_normalized_graph_is_accepted_again() {
 
 #[test]
 fn the_shorthand_accepts_every_option_it_reads() {
-    let value = crate::stdlib::json_to_vm_value(&serde_json::json!({
+    let value = crate::schema::json_to_vm_value(&serde_json::json!({
         "name": "all", "metadata": {"ticket": 42},
         "provider": "mock", "model": "m", "model_tier": "mid", "tier": "mid",
         "temperature": 0.5, "max_tokens": 9, "mode": "llm", "done_sentinel": "END",
