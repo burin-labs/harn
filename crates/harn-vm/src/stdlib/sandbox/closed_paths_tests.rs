@@ -53,6 +53,7 @@ pub(crate) fn in_partly_closed_folder(text: &str, work: impl FnOnce(&Path)) {
 }
 
 /// The names of the files a walk may open, for comparing with what it found.
+#[cfg(unix)]
 pub(crate) fn open_files() -> Vec<&'static str> {
     let open = FILES.iter().filter(|(_, open)| *open);
     let mut names: Vec<_> = open.map(|(name, _)| *name).collect();

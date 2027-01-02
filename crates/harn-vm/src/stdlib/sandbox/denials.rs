@@ -300,7 +300,7 @@ impl Denials {
         self.rule(path, |folder| &folder.except)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     pub(super) fn compares_once(&self) -> bool {
         self.any.is_some()
     }
