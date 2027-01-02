@@ -158,13 +158,6 @@ pub(in super::super) async fn emit_worker_event(
     }
 
     if let Some(bridge) = crate::llm::current_host_bridge() {
-        bridge.send_worker_update(
-            &snapshot.worker_id,
-            &snapshot.worker_name,
-            status,
-            snapshot.metadata.clone(),
-            Some(&snapshot.audit),
-        );
         bridge.send_progress(
             "worker",
             &format!("{} {}", snapshot.worker_name, status),
@@ -213,8 +206,7 @@ pub(in super::super) fn emit_subagent_join(
 ///
 /// Returns `None` when no parent session is in scope (e.g. a worker
 /// spawned from a CLI-only context with no session). In that case the
-/// canonical `AgentEvent` fan-out is skipped — the bridge path still
-/// fires, so existing single-bridge consumers stay unaffected.
+/// canonical `AgentEvent` fan-out is skipped: nobody is listening.
 fn parent_session_id_for_emit(audit: &MutationSessionRecord) -> Option<String> {
     audit
         .parent_session_id

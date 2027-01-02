@@ -38,7 +38,6 @@ use std::time::Duration;
 use tokio::io::AsyncBufReadExt;
 use tokio::sync::{oneshot, Mutex, Notify};
 
-use crate::orchestration::MutationSessionRecord;
 use crate::value::{ErrorCategory, VmClosure, VmError, VmValue};
 use crate::visible_text::VisibleTextState;
 use crate::vm::Vm;
@@ -1367,54 +1366,6 @@ impl HostBridge {
                         "script": script,
                         "duration_ms": duration_ms,
                         "status": status,
-                        "metadata": metadata,
-                    },
-                },
-            }),
-        );
-    }
-
-    /// Send a worker lifecycle update for delegated/background execution.
-    pub fn send_worker_update(
-        &self,
-        worker_id: &str,
-        worker_name: &str,
-        status: &str,
-        metadata: serde_json::Value,
-        audit: Option<&MutationSessionRecord>,
-    ) {
-        let session_id = self.get_session_id();
-        let script = self.get_script_name();
-        let started_at = metadata.get("started_at").cloned().unwrap_or_default();
-        let finished_at = metadata.get("finished_at").cloned().unwrap_or_default();
-        let snapshot_path = metadata.get("snapshot_path").cloned().unwrap_or_default();
-        let run_id = metadata.get("child_run_id").cloned().unwrap_or_default();
-        let run_path = metadata.get("child_run_path").cloned().unwrap_or_default();
-        let lifecycle = serde_json::json!({
-            "event": status,
-            "worker_id": worker_id,
-            "worker_name": worker_name,
-            "started_at": started_at,
-            "finished_at": finished_at,
-        });
-        self.notify(
-            "session/update",
-            serde_json::json!({
-                "sessionId": session_id,
-                "update": {
-                    "sessionUpdate": "worker_update",
-                    "content": {
-                        "worker_id": worker_id,
-                        "worker_name": worker_name,
-                        "status": status,
-                        "script": script,
-                        "started_at": started_at,
-                        "finished_at": finished_at,
-                        "snapshot_path": snapshot_path,
-                        "run_id": run_id,
-                        "run_path": run_path,
-                        "lifecycle": lifecycle,
-                        "audit": audit,
                         "metadata": metadata,
                     },
                 },
