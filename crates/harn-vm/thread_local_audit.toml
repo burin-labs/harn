@@ -334,6 +334,12 @@ category = "logical_task"
 plan = "task_local_or_explicit"
 
 [[thread_local]]
+path = "src/llm/api/inference_boundary/location.rs"
+statics = ["TEST_READ_TIMEOUT"]
+category = "thread_private"
+plan = "thread_private_test"
+
+[[thread_local]]
 path = "src/llm/call.rs"
 statics = ["IN_FLIGHT_LLM_CALLS"]
 category = "logical_task"
