@@ -644,6 +644,47 @@ fn pending_user_message_state_survives_bridge_replacement() {
     });
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn a_helper_takes_only_what_was_sent_to_it() {
+    let bridge = test_bridge();
+    bridge
+        .push_queued_user_message("for the chat".to_string(), "finish_step")
+        .await;
+    bridge
+        .push_queued_user_message_to("helper", "for the helper".to_string(), "finish_step")
+        .await;
+    for (session, id) in [("chat", "one"), ("helper", "two")] {
+        bridge
+            .push_queued_session_remind_from_params(&serde_json::json!({
+                "sessionId": session, "mode": "finish_step", "reminder": {"id": id, "body": "note"},
+            }))
+            .await
+            .expect("valid reminder");
+    }
+    let (other, helper) = (["another helper".to_string()], ["helper".to_string()]);
+    let take = |helper| {
+        bridge.take_queued_transcript_injections_for_loop(
+            DeliveryCheckpoint::AfterCurrentOperation,
+            helper,
+        )
+    };
+    let waiting = bridge
+        .injection_state()
+        .pending_injections_json_for(&helper)
+        .await;
+    assert_eq!(waiting["pendingCount"], 2, "{waiting}");
+    assert!(take(&other).await.is_empty());
+    let helpers_own = take(&helper).await;
+    assert!(
+        matches!(&helpers_own[..], [
+            QueuedTranscriptInjection::User(message),
+            QueuedTranscriptInjection::Reminder(reminder),
+        ] if message.content == "for the helper" && reminder.reminder.id == "two"),
+        "{helpers_own:?}"
+    );
+    assert_eq!(take(&[]).await.len(), 2, "the chat's two still wait for it");
+}
+
 #[test]
 fn queued_transcript_injections_preserve_user_reminder_separation() {
     let runtime = tokio::runtime::Builder::new_current_thread()

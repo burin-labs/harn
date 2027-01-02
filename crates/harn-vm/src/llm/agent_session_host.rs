@@ -194,6 +194,9 @@ struct AgentHostSession {
     /// `agent_loop(options.daemon)`: the loop idles between replies instead
     /// of finalizing, so a stop can land on a reply it has not idled on yet.
     daemon: bool,
+    /// The sessions a helper runs under, this one last; empty for the chat's
+    /// own work. See `lifecycle::helper_sessions`.
+    helper: Vec<String>,
     host_bridge: Option<Arc<crate::bridge::HostBridge>>,
     /// Provider-reported `stop_reason` from the most recent `llm_call`
     /// in this loop. Used by finalize to detect ACP `max_tokens` (when
@@ -387,6 +390,7 @@ pub(crate) fn seed_host_session_provider_model(session_id: &str, provider: &str,
         daemon_watch_state: std::collections::BTreeMap::new(),
         daemon_idle_backoff_ms: 100,
         daemon: false,
+        helper: Vec::new(),
         host_bridge: None,
         last_llm_stop_reason: None,
         pending_finalization: None,

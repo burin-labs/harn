@@ -89,10 +89,11 @@ async fn steer_is_admitted_before_queue_with_same_message_identity() {
     }
 
     super::super::delivery::PromptReceipts::new(
+        &session_id,
         server.concurrent_controls.pending_prompts.clone(),
         server.output.clone(),
     )
-    .inserted(&session_id, &queued[0].message_id);
+    .inserted(&queued[0].message_id);
     let receipt = recv_json(&mut rx).await;
     assert_eq!(receipt["id"], 2);
     assert_eq!(receipt["result"]["messageId"], queued[0].message_id);

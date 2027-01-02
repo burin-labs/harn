@@ -4,6 +4,25 @@ use super::*;
 use crate::llm::agent_observe::TranscriptDirScope;
 use crate::value::VmDictExt;
 
+/// A marked start (`session_type: "subagent"`) is a new helper. Any other loop
+/// that starts while a helper's loop runs still works for that helper, so it
+/// stays one and also takes what was sent to the helper by name.
+fn helper_sessions(options: &crate::value::DictMap, session_id: &str) -> Vec<String> {
+    let mut sessions = Vec::new();
+    if opt_str(options, "session_type").as_deref() != Some("subagent") {
+        sessions = crate::agent_sessions::current_session_id()
+            .and_then(|id| with_session(&id, "helper", |outer| Ok(outer.helper.clone())).ok())
+            .unwrap_or_default();
+        if sessions.is_empty() {
+            return sessions;
+        }
+    }
+    if !sessions.iter().any(|id| id == session_id) {
+        sessions.push(session_id.to_string());
+    }
+    sessions
+}
+
 /// Initialize a Harn-driven agent session: open transcript, seed user message.
 #[harn_builtin(
     exposure = "runtime_internal",
@@ -43,6 +62,8 @@ async fn host_agent_session_init(
         }
     }
 
+    // Initialization makes this the current session, so look around before it.
+    let helper = helper_sessions(&opts_map, &session_id);
     let initialized = live_transcript_journal::initialize(
         &session_id,
         &opts_map,
@@ -285,6 +306,7 @@ async fn host_agent_session_init(
             daemon_watch_state: std::collections::BTreeMap::new(),
             daemon_idle_backoff_ms: 100,
             daemon: matches!(opts_map.get("daemon"), Some(VmValue::Bool(true))),
+            helper,
             host_bridge,
             last_llm_stop_reason: None,
             pending_finalization: None,
