@@ -433,8 +433,8 @@ pub async fn render_stage_context(
         "workflow stage context",
         &[
             harness_handle(ctx, "llm", "workflow stage context")?,
-            crate::stdlib::json_to_vm_value(&serde_json::json!(context)),
-            crate::stdlib::json_to_vm_value(&options),
+            crate::schema::json_to_vm_value(&serde_json::json!(context)),
+            crate::schema::json_to_vm_value(&options),
         ],
     )
     .await?;
@@ -482,7 +482,7 @@ pub async fn prepare_workflow_stage_prompt(
         "std/workflow/prompts",
         "workflow_prepare_stage_prompt",
         "workflow_prepare_stage_prompt",
-        &[fs, crate::stdlib::json_to_vm_value(&payload)],
+        &[fs, crate::schema::json_to_vm_value(&payload)],
     )
     .await?;
     let prepared = crate::llm::vm_value_to_json(&prepared);
