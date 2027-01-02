@@ -34,15 +34,16 @@ const MODEL_NAMES: &[&str] = &["model", "model_tier", "tier"];
 const SHORTHAND_VERIFY_OPTIONS: &[&str] =
     &["assert_text", "command", "expect_status", "expect_text"];
 
-/// The options every stage reads: the fields of [`WorkflowNode`], plus the two
-/// live values that [`parse_workflow_node_value`] lifts by hand.
+/// The options every stage reads: the fields of [`WorkflowNode`], plus the ones
+/// a default node doesn't serialize. `context` is left out when unset, and
+/// [`parse_workflow_node_value`] lifts the other two by hand.
 static STAGE_OPTIONS: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
     let fields = serde_json::to_value(WorkflowNode::default()).unwrap_or_default();
     fields
         .as_object()
         .into_iter()
         .flat_map(|fields| fields.keys().cloned())
-        .chain(["context_assembler".to_string(), "executor".to_string()])
+        .chain(["context", "context_assembler", "executor"].map(str::to_string))
         .collect()
 });
 

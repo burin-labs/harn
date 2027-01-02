@@ -36,7 +36,9 @@ pub struct WorkflowNode {
     pub system: Option<String>,
     pub task_label: Option<String>,
     /// What `context(...)` from `std/context` returns. The stage's request
-    /// carries it ahead of the selected artifacts.
+    /// carries it ahead of the selected artifacts. Left out when unset, so the
+    /// digests of existing workflow graphs stay the same.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<BTreeMap<String, serde_json::Value>>,
     pub done_sentinel: Option<String>,
     pub tools: serde_json::Value,
