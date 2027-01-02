@@ -22,9 +22,9 @@ fn failed_hash_refresh_preserves_all_previous_classifications() {
         compute_structure_hash(&base.path().join("a-valid")).unwrap(),
         stored
     );
-    state.dirty = false;
+    state.changes.clear();
     assert!(refresh_metadata_hashes(&mut state).is_err());
-    assert!(!state.dirty);
+    assert!(state.changes.is_empty());
     for dir in ["a-valid", "z\0unreadable"] {
         assert_eq!(
             classification_string(&state.entries[dir], "structureHash").as_deref(),
@@ -190,63 +190,6 @@ fn metadata_save_writes_namespace_shards() {
 }
 
 #[test]
-fn metadata_load_merges_legacy_and_namespace_shards() {
-    let base = temp_path("load");
-    let metadata_root = crate::runtime_paths::metadata_dir(base.path());
-    std::fs::create_dir_all(metadata_root.join("facts")).unwrap();
-    std::fs::write(
-        metadata_root.join(LEGACY_SHARD_NAME),
-        serde_json::json!({
-            "version": 2,
-            "entries": {
-                ".": {
-                    "namespaces": {
-                        "classification": {
-                            "language": "rust"
-                        }
-                    }
-                }
-            }
-        })
-        .to_string(),
-    )
-    .unwrap();
-    std::fs::write(
-        metadata_root.join("facts").join(NAMESPACE_ENTRIES_FILE),
-        serde_json::json!({
-            "version": 1,
-            "namespace": "facts",
-            "entries": {
-                "src": {
-                    "kind": "module"
-                }
-            }
-        })
-        .to_string(),
-    )
-    .unwrap();
-
-    let mut state = MetadataState::new(base.path());
-    state.ensure_loaded();
-    assert_eq!(
-        state
-            .entries
-            .get(".")
-            .and_then(|meta| meta.namespaces.get("classification"))
-            .and_then(|fields| fields.get("language")),
-        Some(&serde_json::json!("rust"))
-    );
-    assert_eq!(
-        state
-            .entries
-            .get("src")
-            .and_then(|meta| meta.namespaces.get("facts"))
-            .and_then(|fields| fields.get("kind")),
-        Some(&serde_json::json!("module"))
-    );
-}
-
-#[test]
 fn path_metadata_file_round_trip_does_not_inherit() {
     let base = temp_path("path_file_roundtrip");
     let mut state = MetadataState::new(base.path());
@@ -408,4 +351,179 @@ fn scan_options_filter_hidden_and_depth() {
         })
         .collect();
     assert_eq!(paths, vec!["project/root.txt".to_string()]);
+}
+
+fn fields(key: &str, value: &str) -> BTreeMap<FieldKey, serde_json::Value> {
+    BTreeMap::from([(key.to_string(), serde_json::json!(value))])
+}
+
+fn summary(base: &Path, path: &str) -> Option<String> {
+    let stored = MetadataState::new(base).file_namespace(path, "facts")?;
+    Some(stored.get("summary")?.as_str()?.to_string())
+}
+
+#[test]
+fn a_save_does_not_bring_back_an_entry_removed_since_loading() {
+    let base = temp_path("removed-elsewhere");
+    let entries = crate::runtime_paths::metadata_dir(base.path()).join("facts/entries.json");
+    let mut first = MetadataState::new(base.path());
+    first.set_file_namespace("old.rs", "facts", fields("summary", "old"));
+    first.save().unwrap();
+    let mut running = MetadataState::new(base.path());
+    assert!(running.file_namespace("old.rs", "facts").is_some());
+
+    std::fs::remove_file(entries).unwrap();
+    running.set_file_namespace("new.rs", "facts", fields("summary", "new"));
+    running.save().unwrap();
+
+    assert_eq!(summary(base.path(), "new.rs").as_deref(), Some("new"));
+    assert_eq!(summary(base.path(), "old.rs"), None);
+}
+
+#[test]
+fn a_field_removed_here_stays_removed_and_other_entries_stay() {
+    let base = temp_path("removed-here");
+    let mut state = MetadataState::new(base.path());
+    state.set_namespace("src", "facts", fields("summary", "old"));
+    state.save().unwrap();
+    let mut other = MetadataState::new(base.path());
+    other.set_namespace("docs", "facts", fields("summary", "other"));
+    other.save().unwrap();
+
+    state.replace_namespace("src", "facts", fields("kind", "module"));
+    state.save().unwrap();
+
+    let mut stored = MetadataState::new(base.path());
+    assert_eq!(
+        stored.get_namespace("src", "facts"),
+        Some(fields("kind", "module"))
+    );
+    assert_eq!(
+        stored.get_namespace("docs", "facts"),
+        Some(fields("summary", "other"))
+    );
+}
+
+#[test]
+fn a_removed_field_does_not_come_back_from_an_old_root_file() {
+    let base = temp_path("old-root-file");
+    let root = crate::runtime_paths::metadata_dir(base.path());
+    std::fs::create_dir_all(&root).unwrap();
+    let old =
+        serde_json::json!({"entries": {"src": {"namespaces": {"facts": {"summary": "old"}}}}});
+    std::fs::write(root.join("root.json"), old.to_string()).unwrap();
+    let mut state = MetadataState::new(base.path());
+    state.replace_namespace("src", "facts", fields("kind", "module"));
+    state.save().unwrap();
+
+    assert_eq!(
+        MetadataState::new(base.path()).get_namespace("src", "facts"),
+        Some(fields("kind", "module"))
+    );
+}
+
+const WRITER_ROOT: &str = "HARN_TEST_METADATA_WRITER_ROOT";
+const WRITER_NAME: &str = "HARN_TEST_METADATA_WRITER_NAME";
+
+/// Does nothing on its own; the next test starts it in two processes.
+#[test]
+fn metadata_writer_process() {
+    let (Ok(root), Ok(name)) = (std::env::var(WRITER_ROOT), std::env::var(WRITER_NAME)) else {
+        return;
+    };
+    let mut state = MetadataState::new(Path::new(&root));
+    for index in 0..20 {
+        state.set_file_namespace(
+            &format!("{name}-{index}"),
+            "facts",
+            fields("summary", &name),
+        );
+        state.save().unwrap();
+    }
+}
+
+#[test]
+fn two_processes_saving_different_entries_both_keep_theirs() {
+    let base = temp_path("two-processes");
+    let writers = ["a", "b"].map(|name| {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "metadata::tests::metadata_writer_process"])
+            .env(WRITER_ROOT, base.path())
+            .env(WRITER_NAME, name)
+            .spawn()
+            .unwrap()
+    });
+    for mut writer in writers {
+        assert!(writer.wait().unwrap().success());
+    }
+    for name in ["a", "b"] {
+        for index in 0..20 {
+            let path = format!("{name}-{index}");
+            assert_eq!(summary(base.path(), &path).as_deref(), Some(name), "{path}");
+        }
+    }
+}
+
+#[test]
+fn a_save_changes_nothing_while_another_program_holds_the_lock() {
+    let base = temp_path("held-lock");
+    let entries = base.path().join(NAMESPACE_ENTRIES_FILE);
+    std::fs::write(&entries, r#"{"first":1}"#).unwrap();
+    let save = || {
+        backend::merge_into_file(&entries, std::time::Duration::ZERO, |object| {
+            object.insert("second".into(), serde_json::json!(2));
+        })
+    };
+    let holder = rusqlite::Connection::open(backend::lock_path(&entries)).unwrap();
+    holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+    assert!(save().is_err());
+    assert_eq!(std::fs::read_to_string(&entries).unwrap(), r#"{"first":1}"#);
+    holder.execute_batch("COMMIT").unwrap();
+    save().unwrap();
+    assert_eq!(
+        read_json(&entries),
+        serde_json::json!({"first": 1, "second": 2})
+    );
+}
+
+#[test]
+fn a_save_starts_over_when_the_file_changes_before_the_swap() {
+    let base = temp_path("changed-meanwhile");
+    let entries = base.path().join(NAMESPACE_ENTRIES_FILE);
+    let rounds = std::cell::Cell::new(0);
+    backend::merge_into_file(&entries, std::time::Duration::from_secs(3), |object| {
+        rounds.set(rounds.get() + 1);
+        if rounds.get() == 1 {
+            std::fs::write(&entries, r#"{"other":1}"#).unwrap();
+        }
+        object.insert("own".into(), serde_json::json!(2));
+    })
+    .unwrap();
+
+    assert_eq!(rounds.get(), 2);
+    assert_eq!(
+        read_json(&entries),
+        serde_json::json!({"other": 1, "own": 2})
+    );
+}
+
+fn read_json(path: &Path) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_save_keeps_the_permissions_of_the_entries_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let base = temp_path("permissions");
+    let entries = crate::runtime_paths::metadata_dir(base.path()).join("facts/entries.json");
+    let mut state = MetadataState::new(base.path());
+    state.set_file_namespace("a.rs", "facts", fields("summary", "a"));
+    state.save().unwrap();
+    std::fs::set_permissions(&entries, std::fs::Permissions::from_mode(0o600)).unwrap();
+    state.set_file_namespace("b.rs", "facts", fields("summary", "b"));
+    state.save().unwrap();
+    let mode = std::fs::metadata(&entries).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
 }

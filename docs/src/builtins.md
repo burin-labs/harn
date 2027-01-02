@@ -2575,8 +2575,7 @@ prompt-visible Code Mode API. The default manifest hides denied tools; pass
 Project metadata store backed by host-managed sharded JSON files.
 Supports hierarchical namespace resolution (child directories inherit
 from parents). The default filesystem backend persists namespace shards
-under `.harn/metadata/<namespace>/entries.json` and still reads the legacy
-monolithic `root.json` shard.
+under `.harn/metadata/<namespace>/entries.json`.
 
 The `HarnessProject` adapter uses this same store when no attached host bridge
 handles an operation. CLI, debugger, and conformance runs therefore share the

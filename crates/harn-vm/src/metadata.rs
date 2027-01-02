@@ -29,7 +29,6 @@ use backend::{FilesystemMetadataBackend, LoadedEntries, MetadataBackend};
 
 type Namespace = String;
 type FieldKey = String;
-const LEGACY_SHARD_NAME: &str = "root.json";
 const NAMESPACE_ENTRIES_FILE: &str = "entries.json";
 
 /// Per-path metadata: namespaces -> keys -> JSON values. Used for both
@@ -42,6 +41,17 @@ pub(crate) struct PathMetadata {
 
 type DirectoryMetadata = PathMetadata;
 
+/// What this process changed in one namespace since its last save, keyed by
+/// section of the entries file (`entries` or `files`) and path.
+type NamespaceChanges = BTreeMap<(&'static str, String), EntryChange>;
+
+#[derive(Default)]
+struct EntryChange {
+    fields: BTreeMap<FieldKey, serde_json::Value>,
+    /// Drop the stored fields first, so a field removed here stays removed.
+    replace: bool,
+}
+
 /// The full metadata store: directory entries (hierarchical) plus file
 /// entries (exact-path).
 pub(crate) struct MetadataState {
@@ -51,7 +61,7 @@ pub(crate) struct MetadataState {
     metadata_dir: PathBuf,
     backend: Box<dyn MetadataBackend>,
     loaded: bool,
-    dirty: bool,
+    changes: BTreeMap<Namespace, NamespaceChanges>,
 }
 
 impl MetadataState {
@@ -74,7 +84,7 @@ impl MetadataState {
             metadata_dir,
             backend: Box::new(FilesystemMetadataBackend::new()),
             loaded: false,
-            dirty: false,
+            changes: BTreeMap::new(),
         }
     }
 
@@ -201,6 +211,32 @@ impl MetadataState {
         origin
     }
 
+    fn change(
+        &mut self,
+        section: &'static str,
+        path: &str,
+        namespace: &str,
+        data: BTreeMap<FieldKey, serde_json::Value>,
+        replace: bool,
+    ) {
+        self.ensure_loaded();
+        let known = match section {
+            "files" => &mut self.files,
+            _ => &mut self.entries,
+        };
+        let known = known.entry(path.to_string()).or_default();
+        let known = known.namespaces.entry(namespace.to_string()).or_default();
+        let change = self.changes.entry(namespace.to_string()).or_default();
+        let change = change.entry((section, path.to_string())).or_default();
+        if replace {
+            known.clear();
+            change.fields.clear();
+            change.replace = true;
+        }
+        known.extend(data.clone());
+        change.fields.extend(data);
+    }
+
     /// Set metadata for a directory + namespace.
     fn set_namespace(
         &mut self,
@@ -208,13 +244,7 @@ impl MetadataState {
         namespace: &str,
         data: BTreeMap<FieldKey, serde_json::Value>,
     ) {
-        self.ensure_loaded();
-        let meta = self.entries.entry(directory.to_string()).or_default();
-        let ns = meta.namespaces.entry(namespace.to_string()).or_default();
-        for (k, v) in data {
-            ns.insert(k, v);
-        }
-        self.dirty = true;
+        self.change("entries", directory, namespace, data, false);
     }
 
     /// Replace a namespace at a directory wholesale. Unlike
@@ -227,10 +257,7 @@ impl MetadataState {
         namespace: &str,
         data: BTreeMap<FieldKey, serde_json::Value>,
     ) {
-        self.ensure_loaded();
-        let meta = self.entries.entry(directory.to_string()).or_default();
-        meta.namespaces.insert(namespace.to_string(), data);
-        self.dirty = true;
+        self.change("entries", directory, namespace, data, true);
     }
 
     /// Look up file metadata at an exact normalized path. File entries do
@@ -258,23 +285,20 @@ impl MetadataState {
         namespace: &str,
         data: BTreeMap<FieldKey, serde_json::Value>,
     ) {
-        self.ensure_loaded();
-        let meta = self.files.entry(path.to_string()).or_default();
-        let ns = meta.namespaces.entry(namespace.to_string()).or_default();
-        for (k, v) in data {
-            ns.insert(k, v);
-        }
-        self.dirty = true;
+        self.change("files", path, namespace, data, false);
     }
 
-    /// Save all metadata back to sharded JSON files.
+    /// Save what this process changed. Entries that another process saved or
+    /// removed since this one loaded the store stay as they are on disk.
     pub(crate) fn save(&mut self) -> Result<(), String> {
-        if !self.dirty {
+        if self.changes.is_empty() {
             return Ok(());
         }
         let meta_dir = self.metadata_dir()?;
-        self.backend.save(&meta_dir, &self.entries, &self.files)?;
-        self.dirty = false;
+        while let Some((namespace, changes)) = self.changes.first_key_value() {
+            self.backend.save(&meta_dir, namespace, changes)?;
+            self.changes.pop_first();
+        }
         Ok(())
     }
 }
@@ -357,49 +381,6 @@ fn parse_namespace_fields(val: &serde_json::Value) -> BTreeMap<FieldKey, serde_j
         fields.insert(key.clone(), value.clone());
     }
     fields
-}
-
-fn serialize_namespace_fields(fields: &BTreeMap<FieldKey, serde_json::Value>) -> serde_json::Value {
-    let mut fields_obj = serde_json::Map::new();
-    for (k, v) in fields {
-        fields_obj.insert(k.clone(), v.clone());
-    }
-    serde_json::Value::Object(fields_obj)
-}
-
-fn parse_path_metadata(val: &serde_json::Value) -> PathMetadata {
-    let mut meta = PathMetadata::default();
-    let obj = match val.as_object() {
-        Some(o) => o,
-        None => return meta,
-    };
-    if let Some(ns_obj) = obj.get("namespaces").and_then(|n| n.as_object()) {
-        for (ns_name, fields_val) in ns_obj {
-            if let Some(fields) = fields_val.as_object() {
-                let mut field_map = BTreeMap::new();
-                for (k, v) in fields {
-                    field_map.insert(k.clone(), v.clone());
-                }
-                meta.namespaces.insert(ns_name.clone(), field_map);
-            }
-        }
-    }
-    meta
-}
-
-fn parse_legacy_entries(contents: &str) -> BTreeMap<String, PathMetadata> {
-    let mut entries = BTreeMap::new();
-    let parsed: serde_json::Value = match serde_json::from_str(contents) {
-        Ok(v) => v,
-        Err(_) => return entries,
-    };
-    let Some(shard_entries) = parsed.get("entries").and_then(|e| e.as_object()) else {
-        return entries;
-    };
-    for (dir, meta_val) in shard_entries {
-        entries.insert(dir.clone(), parse_path_metadata(meta_val));
-    }
-    entries
 }
 
 fn merge_namespace_shard(loaded: &mut LoadedEntries, contents: &str) {
@@ -838,14 +819,9 @@ fn refresh_metadata_hashes(st: &mut MetadataState) -> Result<(), VmError> {
         })
         .collect::<Result<Vec<_>, VmError>>()?;
     for (dir, hash) in hashes.into_iter().flatten() {
-        let entry = st.entries.entry(dir).or_default();
-        let ns = entry
-            .namespaces
-            .entry("classification".to_string())
-            .or_default();
-        ns.insert("structureHash".to_string(), serde_json::Value::String(hash));
+        let hash = BTreeMap::from([("structureHash".into(), serde_json::Value::String(hash))]);
+        st.set_namespace(&dir, "classification", hash);
     }
-    st.dirty = true;
     Ok(())
 }
 

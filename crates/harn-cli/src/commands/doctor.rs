@@ -1259,13 +1259,8 @@ fn check_metadata_cache() -> Vec<DoctorCheck> {
     };
 
     let mut namespace_summaries = Vec::new();
-    let mut saw_legacy_root = false;
     for entry in read_dir.flatten() {
         let path = entry.path();
-        if path.is_file() && entry.file_name() == "root.json" {
-            saw_legacy_root = true;
-            continue;
-        }
         if !path.is_dir() {
             continue;
         }
@@ -1289,17 +1284,10 @@ fn check_metadata_cache() -> Vec<DoctorCheck> {
 
     namespace_summaries.sort();
     let detail = if namespace_summaries.is_empty() {
-        if saw_legacy_root {
-            format!(
-                "legacy metadata shard present at {}",
-                metadata_dir.join("root.json").display()
-            )
-        } else {
-            format!(
-                "metadata directory present at {} but no namespace shards found",
-                metadata_dir.display()
-            )
-        }
+        format!(
+            "metadata directory present at {} but no namespace shards found",
+            metadata_dir.display()
+        )
     } else {
         namespace_summaries.join(", ")
     };
