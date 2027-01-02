@@ -119,7 +119,7 @@ fn hosts_by_source(region: &str) -> Vec<(&'static str, [Option<String>; 2])> {
 #[test]
 fn well_formed_regions_from_every_source_reach_amazon() {
     for region in ["us-east-1", "us-gov-west-1", "eusc-de-east-1"] {
-        let expected = Some(format!("bedrock-runtime.{}.amazonaws.com", region));
+        let expected = Some(format!("bedrock-runtime.{region}.amazonaws.com"));
         for (source, hosts) in hosts_by_source(region) {
             assert_eq!(hosts, [expected.clone(), expected.clone()], "{source}");
         }
