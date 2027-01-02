@@ -498,9 +498,10 @@ fn type_expr_admits_null(ty: &super::type_expr::TypeExpr) -> bool {
 /// * bool: the param type admits booleans (and at most `null`) — a
 ///   `string | bool` union stays untouched — and the value is one of the
 ///   exact spellings `true`/`True`/`TRUE`/`false`/`False`/`FALSE`.
-/// * list: the param type admits arrays (and at most `null`) and the string
-///   parses cleanly as a JSON array. A string that fails to parse rides
-///   through unchanged so the precise type error still surfaces.
+/// * list, object: the param type admits that one shape (and at most `null`)
+///   and the whole string is valid JSON of that shape. A string that fails to
+///   parse rides through unchanged so the precise type error still surfaces.
+///   Strings inside the parsed value stay strings.
 pub(crate) fn coerce_args_to_schema(
     arguments: serde_json::Value,
     schema: Option<&super::ToolSchema>,
@@ -518,20 +519,18 @@ pub(crate) fn coerce_args_to_schema(
         let serde_json::Value::String(raw) = &*value else {
             continue;
         };
-        if type_expr_wants_bool(&param.ty) {
-            match raw.trim() {
+        let raw = raw.trim();
+        if type_expr_wants(&param.ty, type_expr_is_bool) {
+            match raw {
                 "true" | "True" | "TRUE" => *value = serde_json::Value::Bool(true),
                 "false" | "False" | "FALSE" => *value = serde_json::Value::Bool(false),
                 _ => {}
             }
-        } else if type_expr_wants_list(&param.ty) {
-            let trimmed = raw.trim();
-            if trimmed.starts_with('[') {
-                if let Ok(parsed @ serde_json::Value::Array(_)) =
-                    serde_json::from_str::<serde_json::Value>(trimmed)
-                {
-                    *value = parsed;
-                }
+        } else if (raw.starts_with('[') && type_expr_wants(&param.ty, type_expr_is_list))
+            || (raw.starts_with('{') && type_expr_wants(&param.ty, type_expr_is_object))
+        {
+            if let Ok(parsed) = serde_json::from_str(raw) {
+                *value = parsed;
             }
         }
     }
@@ -605,45 +604,43 @@ fn type_expr_admits_string_literal(ty: &super::type_expr::TypeExpr, candidate: &
     }
 }
 
-/// True when the schema type UNAMBIGUOUSLY expects a boolean: a bare bool
-/// primitive/literal, or a union whose members are all bool (plus at most
-/// `null`). A union that also admits strings is ambiguous — never coerce.
-fn type_expr_wants_bool(ty: &super::type_expr::TypeExpr) -> bool {
+/// True when the schema type UNAMBIGUOUSLY expects one shape: that shape, or a
+/// union whose members all have it (plus at most `null`). A union that also
+/// admits strings is ambiguous — never coerce.
+fn type_expr_wants(
+    ty: &super::type_expr::TypeExpr,
+    is_shape: fn(&super::type_expr::TypeExpr) -> bool,
+) -> bool {
     use super::type_expr::TypeExpr;
-    match ty {
-        // Pipeline VM-dict schemas keep the raw Harn spelling (`bool`);
-        // JSON-schema-derived ones use `boolean`. Accept both.
-        TypeExpr::Primitive(name) => name == "boolean" || name == "bool",
-        TypeExpr::Literal(value) => value.is_boolean(),
-        TypeExpr::Union(items) => {
-            items.iter().any(type_expr_wants_bool)
-                && items.iter().all(|item| {
-                    type_expr_wants_bool(item)
-                        || matches!(item, TypeExpr::Primitive(name) if name == "null")
-                })
-        }
-        _ => false,
-    }
+    let TypeExpr::Union(items) = ty else {
+        return is_shape(ty);
+    };
+    items.iter().any(|item| type_expr_wants(item, is_shape))
+        && items.iter().all(|item| {
+            type_expr_wants(item, is_shape)
+                || matches!(item, TypeExpr::Primitive(name) if name == "null")
+        })
 }
 
-/// True when the schema type UNAMBIGUOUSLY expects a list: an array type, or
-/// a union whose members are all arrays (plus at most `null`).
-fn type_expr_wants_list(ty: &super::type_expr::TypeExpr) -> bool {
+// Pipeline VM-dict schemas keep the raw Harn spelling (`bool`, `list`, `dict`);
+// JSON-schema-derived ones use `boolean`, `array`, `object`. Accept both.
+
+fn type_expr_is_bool(ty: &super::type_expr::TypeExpr) -> bool {
     use super::type_expr::TypeExpr;
-    match ty {
-        TypeExpr::Array(_) => true,
-        // Pipeline VM-dict schemas keep the raw Harn spelling (`list`);
-        // JSON-schema-derived ones use `array`. Accept both.
-        TypeExpr::Primitive(name) => name == "array" || name == "list",
-        TypeExpr::Union(items) => {
-            items.iter().any(type_expr_wants_list)
-                && items.iter().all(|item| {
-                    type_expr_wants_list(item)
-                        || matches!(item, TypeExpr::Primitive(name) if name == "null")
-                })
-        }
-        _ => false,
-    }
+    matches!(ty, TypeExpr::Primitive(name) if name == "boolean" || name == "bool")
+        || matches!(ty, TypeExpr::Literal(value) if value.is_boolean())
+}
+
+fn type_expr_is_list(ty: &super::type_expr::TypeExpr) -> bool {
+    use super::type_expr::TypeExpr;
+    matches!(ty, TypeExpr::Array(_))
+        || matches!(ty, TypeExpr::Primitive(name) if name == "array" || name == "list")
+}
+
+fn type_expr_is_object(ty: &super::type_expr::TypeExpr) -> bool {
+    use super::type_expr::TypeExpr;
+    matches!(ty, TypeExpr::Object(_))
+        || matches!(ty, TypeExpr::Primitive(name) if name == "object" || name == "dict")
 }
 
 fn unwrap_generic_tool_arguments(
