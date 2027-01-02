@@ -913,8 +913,8 @@ async fn a_stop_ends_the_helper_and_keeps_the_waiting_message() {
 
         h.inserted(4).await;
         h.state_update(0, "idle").await;
-        assert_inserted_once_into(&h.finish().await, &chat, 4);
         assert_eq!(count(), 1 + TICKS, "only the next turn added ticks");
+        assert_inserted_once_into(&h.finish().await, &chat, 4);
     })
     .await;
 }
@@ -950,10 +950,10 @@ async fn a_restarted_helper_leaves_the_chats_message_and_gets_its_own() {
         let receipt_at = h.inserted(4).await;
         let (turn_end_at, _) = h.reply(3).await;
         assert!(receipt_at < turn_end_at, "the running turn takes it");
-        assert_inserted_once_into(&h.finish().await, &chat, 4);
         let seen = std::fs::read_to_string(restarted).expect("the helper restarted");
         assert!(seen.contains("for the helper"), "{seen}");
         assert!(!seen.contains("change course"), "{seen}");
+        assert_inserted_once_into(&h.finish().await, &chat, 4);
     })
     .await;
 }

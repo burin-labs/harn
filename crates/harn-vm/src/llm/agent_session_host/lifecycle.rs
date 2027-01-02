@@ -62,6 +62,8 @@ async fn host_agent_session_init(
         }
     }
 
+    // Initialization makes this the current session, so look around before it.
+    let helper = helper_sessions(&opts_map, &session_id);
     let initialized = live_transcript_journal::initialize(
         &session_id,
         &opts_map,
@@ -260,7 +262,6 @@ async fn host_agent_session_init(
 
         let initialization =
             crate::agent_session_journal::take_initialization_accounting(&resolved)?;
-        let helper = helper_sessions(&opts_map, &resolved);
         let current_session_frame = crate::agent_sessions::push_current_session(resolved.clone())
             .expect("initialized agent session id is non-empty");
         let transcript_dir_frame = transcript_scope.into_frame();
