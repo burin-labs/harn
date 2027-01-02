@@ -9,7 +9,7 @@ use crate::orchestration::*;
 use std::collections::BTreeMap;
 #[test]
 fn workflow_normalization_upgrades_legacy_act_verify_repair_shape() {
-    let value = crate::stdlib::json_to_vm_value(&serde_json::json!({
+    let value = crate::schema::json_to_vm_value(&serde_json::json!({
         "name": "legacy",
         "act": {"mode": "llm"},
         "verify": {"kind": "verify"},
@@ -24,8 +24,57 @@ fn workflow_normalization_upgrades_legacy_act_verify_repair_shape() {
 }
 
 #[test]
+fn a_stage_option_nobody_reads_is_refused_by_name() {
+    let refusal = |graph: serde_json::Value| {
+        let value = crate::schema::json_to_vm_value(&graph);
+        normalize_workflow_value(&value).unwrap_err().to_string()
+    };
+    for graph in [
+        serde_json::json!({"act": {"mode": "llm", "sytem": "Be brief."}}),
+        serde_json::json!({"nodes": {"act": {"mode": "llm", "sytem": "Be brief."}}}),
+    ] {
+        let message = refusal(graph);
+        assert!(message.contains("workflow stage `act`"), "{message}");
+        assert!(message.contains("sytem"), "{message}");
+        assert!(!message.contains("Be brief."), "{message}");
+    }
+    // The shorthand reads a check's text beside the stage; a full node doesn't.
+    let message = refusal(serde_json::json!({"nodes": {"check": {"assert_text": "ok"}}}));
+    assert!(message.contains("assert_text"), "{message}");
+}
+
+#[test]
+fn a_normalized_graph_is_accepted_again() {
+    let value = crate::schema::json_to_vm_value(&serde_json::json!({
+        "act": {"mode": "llm", "context": {"sections": []}, "unset": null},
+        "verify": {"assert_text": "ok"},
+    }));
+    let graph = normalize_workflow_value(&value).unwrap();
+    let again = crate::schema::json_to_vm_value(&serde_json::to_value(&graph).unwrap());
+    assert_eq!(normalize_workflow_value(&again).unwrap(), graph);
+}
+
+#[test]
+fn a_stage_names_its_own_model_before_the_flow() {
+    let value = crate::schema::json_to_vm_value(&serde_json::json!({
+        "provider": "mock",
+        "model": "flow-model",
+        "act": {"mode": "llm"},
+        "verify": {"assert_text": "ok"},
+        "repair": {"mode": "llm", "model_tier": "frontier"},
+    }));
+    let graph = normalize_workflow_value(&value).unwrap();
+    let act = &graph.nodes["act"].model_policy;
+    let repair = &graph.nodes["repair"].model_policy;
+    assert_eq!(act.model.as_deref(), Some("flow-model"));
+    assert_eq!(repair.model, None);
+    assert_eq!(repair.model_tier.as_deref(), Some("frontier"));
+    assert_eq!(repair.provider.as_deref(), Some("mock"));
+}
+
+#[test]
 fn workflow_normalization_accepts_tool_registry_nodes() {
-    let value = crate::stdlib::json_to_vm_value(&serde_json::json!({
+    let value = crate::schema::json_to_vm_value(&serde_json::json!({
         "name": "registry_tools",
         "entry": "implement",
         "nodes": {

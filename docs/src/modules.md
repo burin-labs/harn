@@ -2109,7 +2109,7 @@ Workflow helpers built on transcripts and `agent_loop`:
 
 | Function | Description |
 |---|---|
-| `workflow(config)` | Create a workflow config |
+| `workflow(config)` | Create a workflow from `act`, `verify` and `repair` stages |
 | `action_graph(raw, options?)` | Normalize planner output into a canonical action-graph envelope |
 | `action_graph_batches(graph, completed?)` | Compute dependency-ready action batches grouped by phase and tool class |
 | `action_graph_render(graph)` | Render a human-readable markdown summary of an action graph |
@@ -2140,6 +2140,13 @@ Workflow helpers built on transcripts and `agent_loop`:
 | `worker_action_items(worker)` | Return the worker's canonical `action_items` list |
 | `worker_workflow_stages(worker)` | Return the worker's canonical `workflow_stages` list |
 | `worker_verification_steps(worker)` | Return the worker's canonical `verification_steps` list |
+
+Each stage takes the options of `StageSpec` in `std/workflow/options`. Its
+`context` is what `context(...)` from `std/context` returns, and the stage's
+request carries it ahead of the selected artifacts. A stage in `workflow(...)`
+can also name its own `provider`, `model`, `model_tier`, `temperature` and
+`max_tokens`, which win over the ones for the whole flow. An option that no
+stage reads is an error that names it; put your own data under `metadata`.
 
 `workflow_session(...)` returns a normalized session dict that includes the
 current transcript, message count, summary, persisted run metadata,

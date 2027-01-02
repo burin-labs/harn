@@ -35,6 +35,11 @@ pub struct WorkflowNode {
     pub prompt: Option<String>,
     pub system: Option<String>,
     pub task_label: Option<String>,
+    /// What `context(...)` from `std/context` returns. The stage's request
+    /// carries it ahead of the selected artifacts. Left out when unset, so the
+    /// digests of existing workflow graphs stay the same.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<BTreeMap<String, serde_json::Value>>,
     pub done_sentinel: Option<String>,
     pub tools: serde_json::Value,
     pub model_policy: ModelPolicy,
@@ -508,6 +513,7 @@ pub async fn prepare_stage_node(
     .await?;
     let selected = selected_stage.artifacts;
     let context_policy = selected_stage.context_policy;
+    let stage_context = super::render_stage_context(ctx, node).await?;
     let rendered_context_override = if let Some(assembler) = node.raw_context_assembler.as_ref() {
         let assembled =
             crate::stdlib::assemble::assemble_from_options(ctx, &selected, assembler).await?;
@@ -544,6 +550,7 @@ pub async fn prepare_stage_node(
         node.task_label.as_deref(),
         &selected,
         &context_policy,
+        stage_context.as_deref(),
         rendered_context_override.as_deref(),
         &verification_contracts,
     )

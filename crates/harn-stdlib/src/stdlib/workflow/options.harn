@@ -190,6 +190,8 @@ pub type StageSpec = {
   prompt?: string,
   system?: string,
   task_label?: string,
+  /** What `context(...)` from `std/context` returns; the stage's request carries it. */
+  context?: dict,
   done_sentinel?: string,
   tools?: any,
   model_policy?: ModelPolicySpec,
