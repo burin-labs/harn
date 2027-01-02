@@ -17,7 +17,7 @@
 
 use std::collections::BTreeMap;
 
-use harn_session_store::{SessionEventKind, StoredEvent};
+use harn_session_store::{SessionEventKind, StoredEvent, MESSAGE_REMOVED_KIND};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Number, Value};
 
@@ -82,7 +82,7 @@ impl SessionEventPayload {
                     .ok()
                     .map(Self::Compaction)
             }
-            SessionEventKind::Custom { custom_type } if custom_type == "message_removed" => {
+            SessionEventKind::Custom { custom_type } if custom_type == MESSAGE_REMOVED_KIND => {
                 serde_json::from_value(event.payload.clone())
                     .ok()
                     .map(Self::MessageRemoved)
@@ -106,7 +106,7 @@ impl SessionEventPayload {
             Self::Transcript(record) => record.store_kind(),
             Self::Compaction(_) => SessionEventKind::Compaction,
             Self::MessageRemoved(_) => SessionEventKind::Custom {
-                custom_type: "message_removed".to_string(),
+                custom_type: MESSAGE_REMOVED_KIND.to_string(),
             },
         }
     }

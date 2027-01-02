@@ -808,8 +808,9 @@ does not show is an error, and a running turn refuses the request as above. File
 a turn changed stay as they are.
 
 A removed message no longer appears when the session is loaded, in its timeline
-or recap, or as a place to return to. Its row stays in the store, so search, raw
-event reads and an exported session still contain it.
+or recap, or as a place to return to. That includes a saved prompt that was
+withdrawn or that its turn opened with other content. Its row stays in the
+store, so search, raw event reads and an exported session still contain it.
 
 `session/load` and `session/resume` answer with `unansweredMessageId` when the
 session ends with a prompt that nothing has answered. A client can show that

@@ -53,7 +53,7 @@ pub use control::{
     ControlAction, ControlEvent, ControlGoal, ControlProvenance, CONTROL_EVENT_KIND,
     CONTROL_EVENT_SCHEMA,
 };
-pub use cuts::{HistoryCuts, CUT_FROM_FIELD};
+pub use cuts::{HistoryCuts, CUT_FROM_FIELD, MESSAGE_REMOVED_KIND};
 pub use event::{
     canonical_event_bytes, canonical_json_bytes, AppendEvent, EventId, EventSignature,
     SessionEventKind, StoredEvent,

@@ -647,32 +647,18 @@ impl SessionStore for SqliteSessionStore {
         ))
     }
 
-    /// Reads only the few rows that can record a cut.
+    /// Reads only the rows that `HistoryCuts::of` looks at.
     async fn cuts(&self, session_id: &str) -> StoreResult<crate::HistoryCuts> {
         let conn = self.lock();
-        let mut stmt = conn
-            .prepare(
-                "SELECT event_id, payload_json FROM session_events
-                 WHERE session_id = ?1 AND kind = 'compaction' ORDER BY event_id ASC",
-            )
-            .map_err(map_sql)?;
-        let rows = stmt
-            .query_map(params![session_id], |row| {
-                Ok((row.get::<_, i64>(0)? as EventId, row.get::<_, String>(1)?))
-            })
-            .map_err(map_sql)?;
-        let mut replacements: Vec<(EventId, serde_json::Value)> = Vec::new();
-        for row in rows {
-            let (event_id, payload) = row.map_err(map_sql)?;
-            let payload = serde_json::from_str(&payload)
-                .map_err(|error| StoreError::Backend(error.to_string()))?;
-            replacements.push((event_id, payload));
-        }
-        Ok(crate::HistoryCuts::from_replacements(
-            replacements
-                .iter()
-                .map(|(event_id, payload)| (*event_id, payload)),
-        ))
+        let rows = load_events_where(
+            &conn,
+            session_id,
+            "AND (kind = 'compaction' OR custom_kind = 'message_removed'
+                  OR (kind = 'message' AND json_extract(headers_json, '$.source_event_id') IN (
+                      SELECT json_extract(payload_json, '$.source_event_id') FROM session_events
+                      WHERE session_id = ?1 AND custom_kind = 'message_removed')))",
+        )?;
+        Ok(crate::HistoryCuts::of(&rows))
     }
 
     async fn search(&self, query: SearchQuery) -> StoreResult<SearchResponse> {

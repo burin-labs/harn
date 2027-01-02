@@ -216,3 +216,61 @@ async fn a_goal_and_a_title_set_in_a_removed_turn_still_hold() {
     let meta = store.describe(SESSION).await.expect("session");
     assert_eq!(meta.title.as_deref(), Some("Insects"));
 }
+
+/// Save `id` as `saved` and answer it, with the turn opening as `opened`.
+async fn answer_changed(project: &Project, id: &str, saved: &str, opened: &str) {
+    project.save(id, saved).await.expect("save");
+    project.open_run(id, opened).await;
+    inject(json!({"role": "assistant", "content": format!("re {opened}")}));
+    end_run(project).await;
+}
+
+/// The row a turn replaced is gone for every reader, also around a cut.
+#[tokio::test(flavor = "current_thread")]
+async fn a_replaced_message_appears_once_in_its_place() {
+    let project = Project::new();
+    turn(&project, "ant").await;
+    answer_changed(&project, "m1", "bee", "bee and a note").await;
+    turn(&project, "cat").await;
+    let mut chat = steps(&["ant"]);
+    chat.extend(["bee and a note", "re bee and a note"].map(String::from));
+    let before_cat = chat.clone();
+    chat.extend(steps(&["cat"]));
+    assert_eq!(reopened(&project).await, chat);
+    let rows = project.rows().await;
+    assert!(
+        rows.iter()
+            .any(|row| row.payload["raw_message"]["content"] == "bee"),
+        "the old row stays stored"
+    );
+
+    project.truncate(6).await;
+    assert_eq!(reopened(&project).await, before_cat);
+    project.truncate(4).await;
+    assert_eq!(reopened(&project).await, steps(&["ant"]));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_refused_prompt_does_not_come_back() {
+    let project = Project::new();
+    turn(&project, "ant").await;
+    project.save("m1", "bee").await.expect("save");
+    project.start_journal().await;
+    crate::agent_sessions::withdraw_saved_prompt(SESSION);
+    end_run(&project).await;
+    turn(&project, "cat").await;
+    assert_eq!(reopened(&project).await, steps(&["ant", "cat"]));
+}
+
+/// A step judge withdraws an answer that a person may have watched arrive.
+#[tokio::test(flavor = "current_thread")]
+async fn a_withdrawn_answer_stays_in_the_chat() {
+    let project = Project::new();
+    project.open_run("m1", "ant").await;
+    inject(json!({"role": "assistant", "content": "re ant"}));
+    flush(SESSION).await.expect("flush answer");
+    assert!(crate::agent_sessions::pop_last_if_assistant(SESSION).expect("withdraw"));
+    end_run(&project).await;
+    assert_eq!(project.texts().await, ["ant"]);
+    assert_eq!(reopened(&project).await, ["ant", "re ant"]);
+}
