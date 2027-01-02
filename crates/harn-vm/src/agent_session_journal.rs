@@ -519,6 +519,7 @@ pub(crate) fn enqueue_messages_replaced(
             messages,
             summary,
             source_event_ids,
+            cut_from_event_id: None,
         }),
     );
 }
@@ -616,11 +617,13 @@ pub(crate) fn messages_replaced_event(
     messages: Vec<serde_json::Value>,
     summary: Option<String>,
     source_event_ids: Vec<Option<String>>,
+    cut_from_event_id: Option<harn_session_store::EventId>,
 ) -> AppendEvent {
     let payload = SessionEventPayload::Compaction(CompactionRecord {
         messages,
         summary,
         source_event_ids,
+        cut_from_event_id,
     });
     let mut event = AppendEvent::new(payload.store_kind(), payload.to_json());
     event.headers.insert(

@@ -647,6 +647,34 @@ impl SessionStore for SqliteSessionStore {
         ))
     }
 
+    /// Reads only the few rows that can record a cut.
+    async fn cuts(&self, session_id: &str) -> StoreResult<crate::HistoryCuts> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare(
+                "SELECT event_id, payload_json FROM session_events
+                 WHERE session_id = ?1 AND kind = 'compaction' ORDER BY event_id ASC",
+            )
+            .map_err(map_sql)?;
+        let rows = stmt
+            .query_map(params![session_id], |row| {
+                Ok((row.get::<_, i64>(0)? as EventId, row.get::<_, String>(1)?))
+            })
+            .map_err(map_sql)?;
+        let mut replacements: Vec<(EventId, serde_json::Value)> = Vec::new();
+        for row in rows {
+            let (event_id, payload) = row.map_err(map_sql)?;
+            let payload = serde_json::from_str(&payload)
+                .map_err(|error| StoreError::Backend(error.to_string()))?;
+            replacements.push((event_id, payload));
+        }
+        Ok(crate::HistoryCuts::from_replacements(
+            replacements
+                .iter()
+                .map(|(event_id, payload)| (*event_id, payload)),
+        ))
+    }
+
     async fn search(&self, query: SearchQuery) -> StoreResult<SearchResponse> {
         query.validate().map_err(StoreError::InvalidInput)?;
         let conn = self.lock();

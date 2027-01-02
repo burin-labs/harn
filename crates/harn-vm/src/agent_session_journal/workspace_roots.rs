@@ -101,6 +101,7 @@ pub(crate) async fn add_workspace_root_verified_persisted(
             snapshot.messages,
             snapshot.summary,
             snapshot.source_event_ids,
+            None,
         ));
     }
     events.push(append);

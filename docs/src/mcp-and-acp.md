@@ -807,6 +807,10 @@ prompt again under a new `messageId` to have it answered anew. An id the history
 does not show is an error, and a running turn refuses the request as above. Files
 a turn changed stay as they are.
 
+A removed message no longer appears when the session is loaded, in its timeline
+or recap, or as a place to return to. Its row stays in the store, so search, raw
+event reads and an exported session still contain it.
+
 `session/load` and `session/resume` answer with `unansweredMessageId` when the
 session ends with a prompt that nothing has answered. A client can show that
 prompt as unanswered, continue it or remove it.

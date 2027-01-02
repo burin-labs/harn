@@ -315,6 +315,11 @@ pub async fn query_session_store_timeline(
         return Ok(None);
     };
 
+    let cuts = match store.cuts(session_id).await {
+        Ok(cuts) => cuts,
+        Err(harn_session_store::StoreError::NotFound(_)) => return Ok(None),
+        Err(error) => return Err(SessionTimelineError::SessionStore(error.to_string())),
+    };
     let topic = canonical_session_topic(session_id);
     let mut from = query.from_cursor.topics.get(&topic).copied();
     let mut builder = TimelineBuilder::new(query.clone());
@@ -338,7 +343,11 @@ pub async fn query_session_store_timeline(
         };
         saw_event |= !page.events.is_empty();
         for event in page.events {
-            builder.add_stored_event(&topic, event);
+            if cuts.removed(event.event_id) {
+                builder.cursor.bump(&topic, event.event_id);
+            } else {
+                builder.add_stored_event(&topic, event);
+            }
         }
         if page.next_cursor.is_none() {
             break;

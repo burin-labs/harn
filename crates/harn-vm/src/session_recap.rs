@@ -371,6 +371,10 @@ pub async fn query_session_recap(
         Err(error) => return Err(SessionRecapError(error.to_string())),
     };
     let source_events = read_source_events(store, &query).await?;
+    let cuts = store
+        .cuts(&query.session_id)
+        .await
+        .map_err(|error| SessionRecapError(error.to_string()))?;
     let last_event_id = source_events.last().map(|event| event.event_id);
     let next_event_id = last_event_id
         .filter(|last| meta.last_event_id.is_some_and(|tail| tail > *last))
@@ -381,7 +385,10 @@ pub async fn query_session_recap(
         .unwrap_or(0);
     let policy = current_policy();
     let mut projector = RecapProjector::new(&query, &policy);
-    for event in &source_events {
+    for event in source_events
+        .iter()
+        .filter(|event| !cuts.removed(event.event_id))
+    {
         projector.absorb(event);
     }
     let (turns, matched, unassigned) = projector.finish();

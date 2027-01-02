@@ -131,6 +131,13 @@ impl SessionStore for CanonicalStore {
         self.store.read(session_id, range).await
     }
 
+    async fn cuts(
+        &self,
+        session_id: &str,
+    ) -> harn_session_store::StoreResult<harn_session_store::HistoryCuts> {
+        self.store.cuts(session_id).await
+    }
+
     async fn fork(
         &self,
         session_id: &str,
