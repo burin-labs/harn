@@ -149,6 +149,14 @@ fn mock_tick(harness: Harness) {{
   harness.llm.mock_enqueue({{text: "", tool_calls: [{{id: "t", name: "tick", arguments: {{n: 0}}}}]}})
 }}
 
+// Without an answer left, the mock provider makes up a call to the first tool.
+fn check_answers(harness: Harness, queued: int) {{
+  const asked = len(harness.llm.mock_calls())
+  if asked > queued {{
+    throw "the mock model ran out of answers: " + to_string(asked) + " of " + to_string(queued)
+  }}
+}}
+
 pipeline default(harness: Harness, task: unknown) {{
   if prompt == "hold" {{
     wait_for_gate(harness)
@@ -161,6 +169,7 @@ pipeline default(harness: Harness, task: unknown) {{
     harness.llm.mock_enqueue({{text: "helper done"}})
     harness.llm.mock_enqueue({{text: "done"}})
     agent_loop(harness, prompt, nil, loop_options(helper_tools(harness)))
+    check_answers(harness, 4)
     return
   }}
   if prompt == "restarted helper" {{
@@ -172,6 +181,7 @@ pipeline default(harness: Harness, task: unknown) {{
       harness.llm.mock_enqueue({{text: "done"}})
     }}
     agent_loop(harness, prompt, nil, loop_options(restarting_helper_tools(harness)))
+    check_answers(harness, 7)
     return
   }}
   if prompt == "spent budget" {{
@@ -185,6 +195,7 @@ pipeline default(harness: Harness, task: unknown) {{
       harness,
       {{session_id: harness.agent.current_id(), task: "go on", options: options, iteration: 1}},
     )
+    check_answers(harness, 3)
     return
   }}
   if prompt == "learning" {{
@@ -212,6 +223,7 @@ pipeline default(harness: Harness, task: unknown) {{
       }},
     )
     harness.fs.append({learned_literal}, to_string(learned.curator_session_id))
+    check_answers(harness, 7)
     return
   }}
   harness.llm.mock_clear()
@@ -361,6 +373,14 @@ pipeline default(harness: Harness, task: unknown) {{
             })
             .await;
         (index, self.seen[index].clone())
+    }
+
+    /// Where the sender hears that its message was inserted, which is the only
+    /// good answer to it.
+    async fn inserted(&mut self, id: u64) -> usize {
+        let (index, answer) = self.reply(id).await;
+        assert_eq!(answer["result"]["messageId"], format!("m{id}"), "{answer}");
+        index
     }
 
     async fn ticks_reach(&mut self, count: usize) {
@@ -832,12 +852,21 @@ fn assert_inserted_once_into(seen: &[serde_json::Value], session_id: &str, id: u
 }
 
 fn assert_answered_inserted_once(seen: &[serde_json::Value], id: u64) {
+    let turn = seen
+        .iter()
+        .find(|message| message["id"] == 3 && message.get("method").is_none());
+    let turn = turn.expect("the first turn ended");
+    assert!(turn.get("error").is_none(), "{turn}");
     let answers: Vec<_> = seen
         .iter()
         .filter(|message| message["id"] == id && message.get("method").is_none())
         .collect();
     assert_eq!(answers.len(), 1, "{answers:?}");
-    assert_eq!(answers[0]["result"]["delivery"], "inserted", "{answers:?}");
+    assert_eq!(
+        answers[0]["result"]["messageId"],
+        format!("m{id}"),
+        "{answers:?}"
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -850,7 +879,7 @@ async fn a_helper_leaves_the_chats_message_for_the_chat() {
         h.pending_prompt(4, "change course", "steer").await;
         h.open_gate();
 
-        let (receipt_at, _) = h.reply(4).await;
+        let receipt_at = h.inserted(4).await;
         let (turn_end_at, turn_end) = h.reply(3).await;
         assert_eq!(turn_end["result"]["stopReason"], "end_turn");
         assert!(receipt_at < turn_end_at, "the running turn takes it");
@@ -882,7 +911,7 @@ async fn a_stop_ends_the_helper_and_keeps_the_waiting_message() {
         assert_eq!(count(), 1, "the helper went on after the stop");
         h.open_gate();
 
-        h.reply(4).await;
+        h.inserted(4).await;
         h.state_update(0, "idle").await;
         assert_inserted_once_into(&h.finish().await, &chat, 4);
         assert_eq!(count(), 1 + TICKS, "only the next turn added ticks");
@@ -899,7 +928,7 @@ async fn a_restart_after_a_spent_budget_still_takes_the_message() {
         h.pending_prompt(4, "change course", "steer").await;
         h.open_gate();
 
-        let (receipt_at, _) = h.reply(4).await;
+        let receipt_at = h.inserted(4).await;
         let (turn_end_at, _) = h.reply(3).await;
         assert!(receipt_at < turn_end_at, "the restarted work takes it");
         assert_answered_inserted_once(&h.finish().await, 4);
@@ -918,7 +947,7 @@ async fn a_restarted_helper_leaves_the_chats_message_and_gets_its_own() {
         h.pending_prompt(4, "change course", "steer").await;
         h.open_gate();
 
-        let (receipt_at, _) = h.reply(4).await;
+        let receipt_at = h.inserted(4).await;
         let (turn_end_at, _) = h.reply(3).await;
         assert!(receipt_at < turn_end_at, "the running turn takes it");
         assert_inserted_once_into(&h.finish().await, &chat, 4);
@@ -943,7 +972,7 @@ async fn background_learning_leaves_the_message_for_the_next_turn() {
         let (turn_end_at, _) = h.reply(3).await;
         let learner = std::fs::read_to_string(learned).expect("learning ran");
         assert!(learner.starts_with("crystallization-curator-"), "{learner}");
-        let (receipt_at, _) = h.reply(4).await;
+        let receipt_at = h.inserted(4).await;
         assert!(turn_end_at < receipt_at, "the next turn takes it");
         h.state_update(0, "idle").await;
         assert_inserted_once_into(&h.finish().await, &chat, 4);
