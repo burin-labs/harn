@@ -3,6 +3,14 @@ use super::*;
 #[cfg(feature = "hostlib")]
 #[tokio::test(flavor = "current_thread")]
 async fn cold_loaded_session_captures_its_next_prompt() {
+    for mode in super::super::modes::known_mode_ids() {
+        capture_after_a_cold_load(mode).await;
+    }
+}
+
+/// The server gets a denied pattern and nothing else about the sandbox.
+#[cfg(feature = "hostlib")]
+async fn capture_after_a_cold_load(mode: &str) {
     harn_clock::test_support::with_local_tasks(async {
         use harn_session_store::{CreateSession, SessionStore, SqliteSessionStore};
         let dir = tempfile::TempDir::new().unwrap();
@@ -33,7 +41,6 @@ async fn cold_loaded_session_captures_its_next_prompt() {
         let (request_tx, request_rx) = mpsc::unbounded_channel();
         let (response_tx, mut response_rx) = mpsc::unbounded_channel();
         let mut config = AcpServerConfig::for_pipeline(pipeline.to_string_lossy().into_owned());
-        config.sandbox.requested_profile = Some(harn_vm::orchestration::SandboxProfile::Worktree);
         config.sandbox.process.read_deny_patterns = vec![harn_vm::orchestration::DeniedPattern {
             root: root.display().to_string(),
             pattern: "*.pem".to_string(),
@@ -45,6 +52,12 @@ async fn cold_loaded_session_captures_its_next_prompt() {
         })).unwrap();
         let loaded = recv_response_with_id(&mut response_rx, 1).await;
         assert_eq!(loaded["result"]["workspaceCheckpointTracking"], true, "{loaded}");
+        request_tx.send(serde_json::json!({
+            "jsonrpc":"2.0", "id":3, "method":"session/set_mode",
+            "params":{"sessionId":session, "modeId":mode},
+        })).unwrap();
+        let set = recv_response_with_id(&mut response_rx, 3).await;
+        assert!(set["error"].is_null(), "{set}");
         request_tx.send(serde_json::json!({
             "jsonrpc":"2.0", "id":2, "method":"session/prompt",
             "params":{"sessionId":session, "messageId":"after-load", "prompt":[{"type":"text", "text":"hello"}]},
@@ -66,8 +79,8 @@ async fn cold_loaded_session_captures_its_next_prompt() {
         let copies: Vec<_> = std::fs::read_dir(blobs).unwrap()
             .map(|blob| std::fs::read_to_string(blob.unwrap().path()).unwrap())
             .collect();
-        assert!(copies.iter().any(|copy| copy == "open text"), "{copies:?}");
-        assert!(!copies.iter().any(|copy| copy == "closed text"), "{copies:?}");
+        assert!(copies.iter().any(|copy| copy == "open text"), "{mode}: {copies:?}");
+        assert!(!copies.iter().any(|copy| copy == "closed text"), "{mode}: {copies:?}");
         harn_hostlib::workspace_checkpoint::drop_session(session);
     }).await;
 }
