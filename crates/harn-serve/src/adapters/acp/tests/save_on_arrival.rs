@@ -20,7 +20,7 @@ pipeline default(harness: Harness) {
   const attached = if listed { {initial_user_content: content} } else { {} }
   agent_loop(harness, prompt, nil, options + attached)
   if harness.fs.exists("show-request") {
-    harness.fs.write_text("seen.json", json_stringify(harness.llm.mock_calls()))
+    harness.stdio.println("requests:" + json_stringify(harness.llm.mock_calls()))
   }
 }
 "#;
@@ -31,6 +31,7 @@ struct Served {
     response_rx: mpsc::UnboundedReceiver<String>,
     session_id: String,
     next_id: u64,
+    printed: String,
 }
 
 impl Served {
@@ -73,6 +74,7 @@ impl Served {
             response_rx,
             session_id,
             next_id: 1,
+            printed: String::new(),
         }
     }
 
@@ -105,6 +107,10 @@ impl Served {
             .expect("send request");
         loop {
             let message = recv_json(&mut self.response_rx).await;
+            let update = &message["params"]["update"];
+            if update["sessionUpdate"] == "agent_message_chunk" {
+                self.printed += update["content"]["text"].as_str().unwrap_or_default();
+            }
             if message["method"] == "host/capabilities" {
                 reply_empty_result(&self.request_tx, &message);
             } else if message["id"] == id {
@@ -128,8 +134,9 @@ impl Served {
 
     /// The user messages of the last request the model was given.
     fn seen(&self) -> serde_json::Value {
-        let calls = std::fs::read_to_string(self.dir.path().join("seen.json")).expect("request");
-        let calls: serde_json::Value = serde_json::from_str(&calls).expect("requests");
+        let (_, calls) = self.printed.split_once("requests:").expect("the requests");
+        let mut calls = serde_json::Deserializer::from_str(calls).into_iter();
+        let calls: serde_json::Value = calls.next().expect("requests").expect("valid JSON");
         let last = calls
             .as_array()
             .and_then(|calls| calls.last())
@@ -583,10 +590,6 @@ async fn turn(
         params["prompt"] = serde_json::json!([]);
     }
     std::fs::write(served.dir.path().join("show-request"), "").expect("marker");
-    // The pipeline writes down what the model was given.
-    let may_write = serde_json::json!({"sessionId": served.session_id, "modeId": "code"});
-    let mode = served.send("session/set_mode", may_write).await;
-    assert!(mode["error"].is_null(), "{mode}");
     params["sessionId"] = served.session_id.clone().into();
     let answered = served.send("session/prompt", params).await;
     assert_eq!(answered["result"]["stopReason"], "end_turn", "{answered}");
