@@ -46,8 +46,14 @@ impl DeliveryHarness {
             ));
         }
         let (gate_literal, ticks_literal) = (harn_path(&gate), harn_path(&ticks));
+        let memory_literal = harn_path(&dir.path().join("memory"));
+        let learned_literal = harn_path(&dir.path().join("learned.txt"));
+        let restarted_literal = harn_path(&dir.path().join("restarted.json"));
         let source = format!(
-            r#"import {{ agent_loop }} from "std/agent/loop"
+            r#"import {{ crystallization_curate }} from "std/agent/crystallization_curator"
+import {{ agent_loop }} from "std/agent/loop"
+import {{ sub_agent_run }} from "std/agents"
+import {{ replan }} from "std/lifecycle/on_budget"
 
 fn wait_for_gate(harness: Harness) {{
   while !harness.fs.exists({gate_literal}) {{
@@ -75,9 +81,137 @@ fn tick_tools(harness: Harness) {{
   return tools
 }}
 
+fn loop_options(tools: dict) {{
+  return {{provider: "mock", tools: tools, tool_format: "native", max_iterations: 4}}
+}}
+
+fn helper_tools(harness: Harness) {{
+  return tool_define(
+    tool_registry(),
+    "delegate",
+    "Let a helper work",
+    {{
+      handler: {{ _args ->
+        sub_agent_run(harness, "help out", loop_options(tick_tools(harness)))
+        "helped"
+      }},
+      parameters: {{}},
+      returns: {{type: "string"}},
+      annotations: {{kind: "read"}},
+    }},
+  )
+}}
+
+fn restarting_helper_tools(harness: Harness) {{
+  const restart = tool_define(
+    tool_registry(),
+    "restart",
+    "Restart as a spent budget does",
+    {{
+      handler: {{ _args ->
+        const helper = harness.agent.current_id()
+        harness.agent.session_push_user_message(helper, {{content: "for the helper", mode: "finish_step"}})
+        const restarted = replan(
+          harness,
+          {{
+            session_id: helper,
+            task: "go on",
+            options: loop_options(tick_tools(harness)),
+            iteration: 1,
+          }},
+        )
+        const seen = harness.agent.snapshot(restarted.session_id)?.messages ?? []
+        harness.fs.write({restarted_literal}, json_stringify(seen))
+        "restarted"
+      }},
+      parameters: {{}},
+      returns: {{type: "string"}},
+      annotations: {{kind: "read"}},
+    }},
+  )
+  return tool_define(
+    tool_registry(),
+    "delegate",
+    "Let a helper work",
+    {{
+      handler: {{ _args ->
+        sub_agent_run(harness, "help out", loop_options(restart))
+        "helped"
+      }},
+      parameters: {{}},
+      returns: {{type: "string"}},
+      annotations: {{kind: "read"}},
+    }},
+  )
+}}
+
+fn mock_tick(harness: Harness) {{
+  harness.llm.mock_enqueue({{text: "", tool_calls: [{{id: "t", name: "tick", arguments: {{n: 0}}}}]}})
+}}
+
 pipeline default(harness: Harness, task: unknown) {{
   if prompt == "hold" {{
     wait_for_gate(harness)
+    return
+  }}
+  if prompt == "helper" {{
+    harness.llm.mock_clear()
+    harness.llm.mock_enqueue({{text: "", tool_calls: [{{id: "d", name: "delegate", arguments: {{}}}}]}})
+    mock_tick(harness)
+    harness.llm.mock_enqueue({{text: "helper done"}})
+    harness.llm.mock_enqueue({{text: "done"}})
+    agent_loop(harness, prompt, nil, loop_options(helper_tools(harness)))
+    return
+  }}
+  if prompt == "restarted helper" {{
+    harness.llm.mock_clear()
+    harness.llm.mock_enqueue({{text: "", tool_calls: [{{id: "d", name: "delegate", arguments: {{}}}}]}})
+    harness.llm.mock_enqueue({{text: "", tool_calls: [{{id: "r", name: "restart", arguments: {{}}}}]}})
+    mock_tick(harness)
+    for _ in 0 to 4 {{
+      harness.llm.mock_enqueue({{text: "done"}})
+    }}
+    agent_loop(harness, prompt, nil, loop_options(restarting_helper_tools(harness)))
+    return
+  }}
+  if prompt == "spent budget" {{
+    harness.llm.mock_clear()
+    harness.llm.mock_enqueue({{text: "started"}})
+    mock_tick(harness)
+    harness.llm.mock_enqueue({{text: "done"}})
+    const options = loop_options(tick_tools(harness))
+    agent_loop(harness, prompt, nil, options)
+    replan(
+      harness,
+      {{session_id: harness.agent.current_id(), task: "go on", options: options, iteration: 1}},
+    )
+    return
+  }}
+  if prompt == "learning" {{
+    harness.llm.mock_clear()
+    harness.llm.mock_enqueue({{text: "done"}})
+    agent_loop(harness, prompt, nil, loop_options(tick_tools(harness)))
+    harness.fs.append({ticks_literal}, "tick\n")
+    wait_for_gate(harness)
+    for _ in 0 to 6 {{
+      harness.llm.mock_enqueue({{text: "nothing to learn"}})
+    }}
+    const learned = crystallization_curate(
+      harness,
+      {{
+        memory_root: {memory_literal},
+        evidence: [{{
+          id: "run-one",
+          session_id: "earlier",
+          prompt: "Check the package",
+          tool_sequence: ["run"],
+          command_ledger: [{{tool: "run", command: "make check", exit_code: 0, ok: true}}],
+          observed_at: "2026-08-13T12:00:00Z",
+        }}],
+        agent: {{provider: "mock", model: "mock", tool_format: "native", max_iterations: 2}},
+      }},
+    )
+    harness.fs.write({learned_literal}, to_string(learned.curator_session_id))
     return
   }}
   harness.llm.mock_clear()
@@ -675,6 +809,144 @@ async fn steers_that_miss_their_turn_open_the_next_one_together() {
         );
         assert!(m4 < m6, "steers keep arrival order");
         h.finish().await;
+    })
+    .await;
+}
+
+/// The chat's own transcript got the message, and the sender heard so once.
+fn assert_inserted_once_into(seen: &[serde_json::Value], session_id: &str, id: u64) {
+    let inserted: Vec<_> = seen
+        .iter()
+        .filter(|message| {
+            message["params"]["update"]["sessionUpdate"] == "user_message"
+                && message["params"]["update"]["messageId"] == format!("m{id}")
+        })
+        .map(|message| message["params"]["sessionId"].clone())
+        .collect();
+    assert_eq!(
+        inserted,
+        [session_id],
+        "the message reached another session"
+    );
+    assert_answered_inserted_once(seen, id);
+}
+
+fn assert_answered_inserted_once(seen: &[serde_json::Value], id: u64) {
+    let answers: Vec<_> = seen
+        .iter()
+        .filter(|message| message["id"] == id && message.get("method").is_none())
+        .collect();
+    assert_eq!(answers.len(), 1, "{answers:?}");
+    assert_eq!(answers[0]["result"]["delivery"], "inserted", "{answers:?}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_helper_leaves_the_chats_message_for_the_chat() {
+    harn_clock::test_support::with_local_tasks(async {
+        let mut h = DeliveryHarness::start().await;
+        let chat = h.session_id.clone();
+        h.prompt(3, "helper", None);
+        h.ticks_reach(1).await;
+        h.pending_prompt(4, "change course", "steer").await;
+        h.open_gate();
+
+        let (receipt_at, _) = h.reply(4).await;
+        let (turn_end_at, turn_end) = h.reply(3).await;
+        assert_eq!(turn_end["result"]["stopReason"], "end_turn");
+        assert!(receipt_at < turn_end_at, "the running turn takes it");
+        assert_inserted_once_into(&h.finish().await, &chat, 4);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_stop_ends_the_helper_and_keeps_the_waiting_message() {
+    harn_clock::test_support::with_local_tasks(async {
+        let mut h = DeliveryHarness::start().await;
+        let (chat, ticks) = (h.session_id.clone(), h.ticks.clone());
+        let count = || {
+            std::fs::read_to_string(&ticks)
+                .expect("ticks")
+                .lines()
+                .count()
+        };
+        h.prompt(3, "helper", None);
+        h.ticks_reach(1).await;
+        h.pending_prompt(4, "change course", "steer").await;
+        h.send(serde_json::json!({
+            "jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": chat},
+        }));
+        // The gate is still closed, so only the stop can end this turn.
+        let (_, turn_end) = h.reply(3).await;
+        assert_eq!(turn_end["result"]["stopReason"], "cancelled");
+        assert_eq!(count(), 1, "the helper went on after the stop");
+        h.open_gate();
+
+        h.reply(4).await;
+        h.state_update(0, "idle").await;
+        assert_inserted_once_into(&h.finish().await, &chat, 4);
+        assert_eq!(count(), 1 + TICKS, "only the next turn added ticks");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_restart_after_a_spent_budget_still_takes_the_message() {
+    harn_clock::test_support::with_local_tasks(async {
+        let mut h = DeliveryHarness::start().await;
+        h.prompt(3, "spent budget", None);
+        h.ticks_reach(1).await;
+        h.pending_prompt(4, "change course", "steer").await;
+        h.open_gate();
+
+        let (receipt_at, _) = h.reply(4).await;
+        let (turn_end_at, _) = h.reply(3).await;
+        assert!(receipt_at < turn_end_at, "the restarted work takes it");
+        assert_answered_inserted_once(&h.finish().await, 4);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_restarted_helper_leaves_the_chats_message_and_gets_its_own() {
+    harn_clock::test_support::with_local_tasks(async {
+        let mut h = DeliveryHarness::start().await;
+        let chat = h.session_id.clone();
+        let restarted = h._dir.path().join("restarted.json");
+        h.prompt(3, "restarted helper", None);
+        h.ticks_reach(1).await;
+        h.pending_prompt(4, "change course", "steer").await;
+        h.open_gate();
+
+        let (receipt_at, _) = h.reply(4).await;
+        let (turn_end_at, _) = h.reply(3).await;
+        assert!(receipt_at < turn_end_at, "the running turn takes it");
+        assert_inserted_once_into(&h.finish().await, &chat, 4);
+        let seen = std::fs::read_to_string(restarted).expect("the helper restarted");
+        assert!(seen.contains("for the helper"), "{seen}");
+        assert!(!seen.contains("change course"), "{seen}");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn background_learning_leaves_the_message_for_the_next_turn() {
+    harn_clock::test_support::with_local_tasks(async {
+        let mut h = DeliveryHarness::start().await;
+        let chat = h.session_id.clone();
+        let learned = h._dir.path().join("learned.txt");
+        h.prompt(3, "learning", None);
+        h.ticks_reach(1).await;
+        h.pending_prompt(4, "change course", "steer").await;
+        h.open_gate();
+
+        let (turn_end_at, _) = h.reply(3).await;
+        let learner = std::fs::read_to_string(learned).expect("learning ran");
+        assert!(learner.starts_with("crystallization-curator-"), "{learner}");
+        let (receipt_at, _) = h.reply(4).await;
+        assert!(turn_end_at < receipt_at, "the next turn takes it");
+        h.state_update(0, "idle").await;
+        assert_inserted_once_into(&h.finish().await, &chat, 4);
     })
     .await;
 }
