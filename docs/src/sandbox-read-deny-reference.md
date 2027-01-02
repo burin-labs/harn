@@ -36,6 +36,10 @@ graph, repository map) leave denied files out. `file_hash_snapshot` reports such
 a file as `closed`. A checkpoint holds no copy of a denied file and lists it as
 not restorable.
 
+A denial holds where the sandbox profile scopes paths, so not under
+`unrestricted`. The ACP server confines a turn when its host denies a path and
+asks for no profile.
+
 A denial applies from the moment it is set. It doesn't change what was saved
 before: a stored code index, an earlier checkpoint and Git history keep their
 contents. A graph query over several steps can name an item that it reached

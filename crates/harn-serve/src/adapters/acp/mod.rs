@@ -1003,6 +1003,15 @@ impl AcpSandboxConfig {
             || !self.process.unix_socket_roots.is_empty()
             || self.process.ssh_agent_socket.is_some()
             || self.process.allow_child_workspace_write
+            || self.denies_paths()
+    }
+
+    /// Whether the embedder denied a path. A denial holds only for a confined
+    /// turn, so it asks for confinement by itself.
+    pub(super) fn denies_paths(&self) -> bool {
+        !self.process.read_deny_roots.is_empty()
+            || !self.process.read_deny_patterns.is_empty()
+            || !self.process.closed_folders.is_empty()
     }
 
     pub fn with_read_only_roots(roots: Vec<String>) -> Self {

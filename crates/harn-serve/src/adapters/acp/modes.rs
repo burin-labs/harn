@@ -441,6 +441,9 @@ pub(super) fn policy_for_mode(
         return Some(policy);
     }
     let mut policy = harn_vm::policy_for_autonomy_tier(mode.autonomy_tier);
+    if sandbox.denies_paths() {
+        policy.sandbox_profile = harn_vm::orchestration::SandboxProfile::Worktree;
+    }
     if let Some(requested) = sandbox.requested_profile {
         policy.sandbox_profile = requested;
     }
@@ -943,6 +946,52 @@ mod tests {
             "default embedder run policy must keep SystemRuntime (grants /opt/homebrew): {:?}",
             effective.process_sandbox.effective_presets()
         );
+    }
+
+    /// A denial alone confines every mode; a profile the embedder asked for
+    /// still wins, in both directions.
+    #[test]
+    fn a_denied_path_confines_every_mode() {
+        use harn_vm::orchestration::{
+            ClosedFolder, DeniedPattern, ProcessSandboxPolicy, SandboxProfile,
+        };
+        let path = || "/project/notes".to_string();
+        let denials = [
+            ProcessSandboxPolicy {
+                read_deny_roots: vec![path()],
+                ..Default::default()
+            },
+            ProcessSandboxPolicy {
+                read_deny_patterns: vec![DeniedPattern {
+                    root: "/project".to_string(),
+                    pattern: "*.pem".to_string(),
+                }],
+                ..Default::default()
+            },
+            ProcessSandboxPolicy {
+                closed_folders: vec![ClosedFolder {
+                    path: path(),
+                    except: Vec::new(),
+                    commands_only: true,
+                }],
+                ..Default::default()
+            },
+        ];
+        for mode in known_mode_ids() {
+            let profile = |sandbox: &AcpSandboxConfig| {
+                policy_for_mode(mode, sandbox).map(|policy| policy.sandbox_profile)
+            };
+            let without = profile(&AcpSandboxConfig::default());
+            assert_ne!(without, Some(SandboxProfile::Worktree), "{mode}");
+            for denial in &denials {
+                let mut sandbox = AcpSandboxConfig::with_process(denial.clone());
+                assert_eq!(profile(&sandbox), Some(SandboxProfile::Worktree), "{mode}");
+                for asked in [SandboxProfile::Unrestricted, SandboxProfile::OsHardened] {
+                    sandbox.requested_profile = Some(asked);
+                    assert_eq!(profile(&sandbox), Some(asked), "{mode}");
+                }
+            }
+        }
     }
 
     #[test]
