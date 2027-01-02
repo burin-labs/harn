@@ -10,6 +10,7 @@ import {
 } from "std/cli/models/batch_lifecycle"
 import {
   __api_key_for_job,
+  __bedrock_endpoint,
   __bedrock_http_result,
   __http_result,
   __join_url,
@@ -280,6 +281,10 @@ fn __cancel_gemini(harness: Harness, job: dict) -> dict {
 
 fn __cancel_bedrock(harness: Harness, job: dict) -> dict {
   const base_job = __cancel_status(job, false)
+  const endpoint = __bedrock_endpoint(harness.env)
+  if endpoint.error != "" {
+    return {ok: false, job: base_job + {status: "failed"}, errors: [endpoint.error]}
+  }
   const region = safe_string(
     job["region"],
     safe_string(safe_dict(job["provider_policy"])["region"], ""),
@@ -288,10 +293,7 @@ fn __cancel_bedrock(harness: Harness, job: dict) -> dict {
     job["provider_batch_handle"],
     safe_string(job["provider_batch_id"], ""),
   )
-  const url = __join_url(
-    __provider_base_url(harness.env, "bedrock"),
-    "/model-invocation-job/" + handle + "/stop",
-  )
+  const url = __join_url(endpoint.url, "/model-invocation-job/" + handle + "/stop")
   const response = __bedrock_http_result(
     harness,
     {

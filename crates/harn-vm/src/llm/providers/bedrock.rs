@@ -9,12 +9,15 @@ use std::collections::BTreeMap;
 #[cfg(feature = "cloud-aws")]
 use aws_config::default_provider::credentials::DefaultCredentialsChain;
 
+#[cfg(test)]
+mod region_tests;
 mod session_client;
 #[cfg(feature = "cloud-aws")]
 use aws_config::Region;
 #[cfg(feature = "cloud-aws")]
 use aws_credential_types::provider::ProvideCredentials;
 use chrono::Utc;
+use harn_builtin_macros::harn_builtin;
 
 use crate::aws_sigv4::{sign as sign_sigv4_request, AwsSigV4Input};
 use crate::llm::api::{DeltaSender, LlmRequestPayload, LlmRequestPayloadExt, LlmResult};
@@ -27,7 +30,7 @@ use crate::llm::providers::schema_compat::{
 };
 use crate::llm::usage::{InputTokenBasis, PromptTokenCounts};
 use crate::url_encoding::percent_encode_component;
-use crate::value::{categorized_error, ErrorCategory, VmError};
+use crate::value::{categorized_error, ErrorCategory, VmError, VmValue};
 
 pub(crate) struct BedrockProvider;
 
@@ -607,25 +610,64 @@ fn bedrock_base_url(region: &str) -> String {
 /// profile overrides, custom profile paths, and EC2 metadata. Catalog reads
 /// retain this non-networking snapshot so introspection never blocks on IMDS.
 fn resolve_region(override_region: Option<&str>) -> Result<String, VmError> {
-    if let Some(region) = override_region {
-        let trimmed = region.trim();
-        if !trimmed.is_empty() {
-            return Ok(trimmed.to_string());
-        }
+    if let Some(region) = checked_region(REGION_OPTION, override_region)? {
+        return Ok(region);
     }
-    for env_name in ["AWS_REGION", "AWS_DEFAULT_REGION", "BEDROCK_REGION"] {
-        if let Some(region) = crate::stdlib::process::session_env_var(env_name)? {
-            if !region.trim().is_empty() {
-                return Ok(region);
-            }
+    for env_name in BEDROCK_REGION_ENV_VARS {
+        let value = crate::stdlib::process::session_env_var(env_name)?;
+        if let Some(region) = checked_region(env_name, value.as_deref())? {
+            return Ok(region);
         }
     }
     if implicit_discovery_allowed() {
-        if let Some(region) = read_aws_profile_value("config", &aws_profile_name(), "region") {
+        let value = read_aws_profile_value("config", &aws_profile_name(), "region");
+        if let Some(region) = checked_region("the AWS profile", value.as_deref())? {
             return Ok(region);
         }
     }
     Err(region_unconfigured_error())
+}
+
+const REGION_OPTION: &str = "the `region` option";
+
+/// The one place a region enters. It becomes part of the host name and of the
+/// signature, so it must be a single lowercase host label. Blank means unset.
+fn checked_region(source: &str, value: Option<&str>) -> Result<Option<String>, VmError> {
+    let region = value.unwrap_or_default().trim();
+    if region.is_empty() {
+        return Ok(None);
+    }
+    let well_formed = region.len() <= 63
+        && !region.starts_with('-')
+        && !region.ends_with('-')
+        && region
+            .bytes()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-'));
+    if !well_formed {
+        return Err(categorized_error(
+            format!(
+                "AWS region from {source} is not valid; use lowercase letters, digits and hyphens, as in us-east-1"
+            ),
+            ErrorCategory::Environment,
+        ));
+    }
+    Ok(Some(region.to_string()))
+}
+
+/// [`checked_region`] for the batch scripts, which build their own addresses.
+#[harn_builtin(
+    exposure = "stdlib_internal",
+    sig = "__aws_region(source: string, value: string) -> string?",
+    category = "llm.config"
+)]
+fn aws_region_builtin(args: &[VmValue], _out: &mut String) -> Result<VmValue, VmError> {
+    let [VmValue::String(source), VmValue::String(value)] = args else {
+        return Err(VmError::TypeError(
+            "__aws_region expects a source and a value".to_string(),
+        ));
+    };
+    let region = checked_region(source.as_str(), Some(value.as_str()))?;
+    Ok(region.map_or(VmValue::Nil, VmValue::string))
 }
 
 /// A missing region is a host configuration gap, not a provider failure: no
@@ -718,30 +760,28 @@ fn offline_credential_source_present() -> bool {
 }
 
 pub(crate) async fn resolve_live_region(override_region: Option<&str>) -> Result<String, VmError> {
-    if let Some(region) = override_region {
-        let trimmed = region.trim();
-        if !trimmed.is_empty() {
-            return Ok(trimmed.to_string());
-        }
+    if let Some(region) = checked_region(REGION_OPTION, override_region)? {
+        return Ok(region);
     }
-    if let Some(region) = crate::stdlib::process::session_env_var("BEDROCK_REGION")? {
-        let trimmed = region.trim();
-        if !trimmed.is_empty() {
-            return Ok(trimmed.to_string());
-        }
+    let value = crate::stdlib::process::session_env_var("BEDROCK_REGION")?;
+    if let Some(region) = checked_region("BEDROCK_REGION", value.as_deref())? {
+        return Ok(region);
     }
     if !implicit_discovery_allowed() {
         return resolve_region(None);
     }
     #[cfg(feature = "cloud-aws")]
     {
-        return aws_config::default_provider::region::DefaultRegionChain::builder()
+        let region = aws_config::default_provider::region::DefaultRegionChain::builder()
             .configure(&session_client::provider_config())
             .build()
             .region()
-            .await
-            .map(|region| region.as_ref().to_string())
-            .ok_or_else(region_unconfigured_error);
+            .await;
+        checked_region(
+            "the AWS environment or profile",
+            region.as_ref().map(Region::as_ref),
+        )?
+        .ok_or_else(region_unconfigured_error)
     }
     #[cfg(not(feature = "cloud-aws"))]
     resolve_region(None)
