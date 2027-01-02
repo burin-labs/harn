@@ -93,8 +93,8 @@ harness.stdio.log(unwrap_err(bad))         // something went wrong
 
 | Function | Parameters | Returns | Description |
 |---|---|---|---|
-| `json_parse(str)` | str: string | value | Parse JSON into Harn values. Throws `{error: "json_parse_error", kind, message, line, column}` for malformed or over-depth input |
-| `json_stringify(value)` | value: any | string | Serialize Harn value to JSON. Closures and handles become `null` |
+| `json_parse(str)` | str: string | value | Parse JSON into Harn values. Throws `{error: "structured_parse_error", format: "json", kind, message, line, column}` for malformed or over-depth input |
+| `json_stringify(value)` | value: any | string | Serialize Harn value to JSON. Pairs become two-item arrays; durations, ranges, and enum values become their display text; closures and handles become `null` |
 | `json_stringify_pretty(value)` | value: any | string | Serialize Harn value to pretty-printed JSON with stable two-space indentation |
 | `yaml_parse(str)` | str: string | value | Parse one YAML document into Harn values. Only `true`/`false` are booleans, merge keys expand, and mapping keys become strings. Throws on invalid YAML, duplicate keys, or multiple documents |
 | `yaml_stringify(value)` | value: any | string | Serialize Harn value to YAML |
@@ -119,7 +119,7 @@ harness.stdio.log(unwrap_err(bad))         // something went wrong
 | `json_pointer(value, ptr)` | value: any, ptr: string | value | Read an RFC 6901 JSON Pointer path. Returns `nil` when missing |
 | `json_pointer_set(value, ptr, new)` | value: any, ptr: string, new: any | value | Return a copy with a JSON Pointer path replaced or inserted at an existing parent |
 | `json_pointer_delete(value, ptr)` | value: any, ptr: string | value | Return a copy with a JSON Pointer path removed. Missing paths are unchanged |
-| `jq(value, expr)` | value: any, expr: string | list | Evaluate a jq-like expression and return the emitted stream as a list |
+| `jq(value, expr)` | value: any, expr: string | list | Evaluate a jq-like expression and return the emitted stream as a list. Expressions nest at most 128 levels |
 | `jq_first(value, expr)` | value: any, expr: string | value | Return the first `jq` result, or `nil` when the expression emits nothing |
 
 Type mapping:
@@ -151,7 +151,16 @@ The canonical schema is a plain Harn dict. The validator also accepts compatible
 JSON Schema / OpenAPI Schema Object spellings such as `object`, `array`,
 `integer`, `number`, `boolean`, `oneOf`, `allOf`, `minLength`, `maxLength`,
 `minItems`, `maxItems`, and `additionalProperties`, normalizing them into the
-same internal form. Runtime constraints are evaluated with a JSON Schema Draft
+same internal form. Every other Draft 2020-12 assertion is enforced under its
+JSON Schema name too: `exclusiveMinimum`, `exclusiveMaximum`, `minProperties`,
+`maxProperties`, `not`, `if`/`then`/`else`, `prefixItems`, `contains`,
+`minContains`, `maxContains`, `patternProperties`, `propertyNames`,
+`dependentRequired`, `dependentSchemas`, `unevaluatedProperties`, and
+`unevaluatedItems`. `not`, `if`, `contains`, and the pattern, name, dependent, and
+`unevaluated*` keywords compare JSON forms, so a Harn-only type such as `decimal`
+under one of them is a schema error. OpenAPI 3.0's boolean `exclusiveMinimum` and
+`exclusiveMaximum` are accepted. `oneOf` accepts a value that matches more than
+one branch. Runtime constraints are evaluated with a JSON Schema Draft
 2020-12 validator; Harn keeps a small compatibility layer for Harn-only runtime
 types, recursive default application, and path-aware diagnostics.
 
@@ -328,7 +337,8 @@ index replaces that element, and `-` appends.
 quoted-key access, array iteration/index/slice, pipes, commas,
 `length`, `keys`, `values`, `type`, `map(...)`, `select(...)`,
 `==`, `!=`, `<`, `>`, `and`, `or`, `not`, object construction, and
-recursive descent. It always returns the emitted stream as a list;
+recursive descent. As in jq, `not` is a filter (`.a | not`), a slice applies to
+strings as well as lists, and only `false` and `null` are false. It always returns the emitted stream as a list;
 `jq_first` is the convenience form for single-result queries.
 
 ```harn
@@ -389,8 +399,8 @@ harness.stdio.log(bytes_to_hex(uploaded))
 | `round(n, digits?)` | n: number or decimal, digits: int (optional) | number or decimal | Round to nearest integer (halves away from zero for floats). Ints pass through unchanged. With `digits`, rounds to that many decimal places and keeps the input type: `round(2.567, 2)` is `2.57`; negative digits round to tens/hundreds buckets (`round(1250, -2)` is `1300`) |
 | `sqrt(n)` | n: int or float | float | Square root |
 | `pow(base, exp)` | base: number, exp: number | int or float | Exponentiation. Returns int when both args are int and exp is non-negative |
-| `min(a, b, ...)` | two or more numbers | int, float, or decimal | Smallest argument. Returns float if any argument is float |
-| `max(a, b, ...)` | two or more numbers | int, float, or decimal | Largest argument. Returns float if any argument is float |
+| `min(a, b, ...)` | numbers, strings, or durations, or one list of them | same type | Smallest value. Returns float if any number is a float, nil for an empty list, and throws for values that share no order |
+| `max(a, b, ...)` | numbers, strings, or durations, or one list of them | same type | Largest value. Returns float if any number is a float, nil for an empty list, and throws for values that share no order |
 | `harness.random.seed(seed)` | seed: int | rng | Create a reproducible RNG handle |
 | `harness.random.f64()` | none | float | Random float in [0, 1) |
 | `harness.random.f64(rng)` | rng: rng | float | Random float from a seeded RNG handle |
@@ -467,7 +477,7 @@ Finite averages and percentiles stay finite when an intermediate sum or endpoint
 | `trim(str)` | str: string | string | Remove leading and trailing whitespace |
 | `lowercase(str)` | str: string | string | Convert to lowercase |
 | `uppercase(str)` | str: string | string | Convert to uppercase |
-| `split(str, sep)` | str: string, sep: string | list | Split string by separator. `sep` is required in both `split(str, sep)` and `str.split(sep)`; omitting it throws |
+| `split(str, sep)` | str: string, sep: string | list | Split string by separator. An empty `sep` yields the characters. `sep` is required in both `split(str, sep)` and `str.split(sep)`; omitting it throws |
 | `starts_with(str, prefix)` | str: string, prefix: string | bool | Check if string starts with prefix |
 | `ends_with(str, suffix)` | str: string, suffix: string | bool | Check if string ends with suffix |
 | `contains(str, substr)` | str: string, substr: string | bool | Check if string contains substring. Also works on lists |

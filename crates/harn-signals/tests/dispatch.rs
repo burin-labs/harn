@@ -348,6 +348,36 @@ fn end_session_invalidates_claim_and_epoch_and_scope_capacity_is_explicit() {
 const HOUR: i64 = 60 * 60;
 const WEEK: i64 = 7 * 24 * HOUR;
 
+/// A host polls once a second for as long as its chat is open.
+#[test]
+fn polling_at_rest_writes_nothing_and_still_keeps_the_gate() {
+    let (dir, inbox) = open();
+    let path = dir.path().join("inbox.json");
+    let stored = || std::fs::read(&path).unwrap();
+    let mut last = stored();
+    let mut writes = Vec::new();
+    let mut poll = |second: i64| {
+        inbox.dispatch_start("A", "run1", None, at(second)).unwrap();
+        let poll = inbox.dispatch_claim("A", "run1", at(second)).unwrap();
+        assert!(poll.claim.is_none());
+        let now = stored();
+        if now != last {
+            writes.push(second);
+            last = now;
+        }
+    };
+    (1..60).for_each(&mut poll);
+    (1..3 * 60).for_each(|minute| poll(minute * 60));
+    assert_eq!(writes, [3600, 7200], "one sign of life an hour");
+
+    // The same inbox still hears a capture, and holds on to a polled session.
+    let bounded = with_max_signals(&dir, 1);
+    let refused = bounded.dispatch_start("B", "run1", None, at(3 * 3600));
+    assert!(refused.is_err(), "a polled session is not quiet");
+    capture(&inbox, "A", "run1", "log", 0, 3 * 3600);
+    assert_eq!(accept(&inbox, 3 * 3600 + 60).batch.occurrences.len(), 1);
+}
+
 fn with_max_signals(dir: &tempfile::TempDir, max: usize) -> Inbox {
     std::fs::write(
         dir.path().join("config.toml"),

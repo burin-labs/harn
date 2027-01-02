@@ -27,7 +27,8 @@ fn pure_names(receiver: MethodReceiver) -> Vec<&'static str> {
     methods::methods_of(receiver)
         .filter(|row| !row.is_mutating())
         .map(|row| row.name())
-        // `iter` is dispatched for every iterable in `call_method_sync`.
+        // `call_method_sync` dispatches `iter` for every iterable, which
+        // `every_iter_registry_row_is_handled` covers.
         .filter(|name| *name != "iter")
         .collect()
 }
@@ -99,6 +100,36 @@ fn every_pure_registry_row_is_handled_by_the_plain_dispatch() {
         assert!(
             result.as_ref().is_some_and(Result::is_ok),
             "range.{name} is in the registry but the VM does not handle it"
+        );
+    }
+}
+
+#[test]
+fn every_iter_registry_row_is_handled() {
+    let values = [
+        (MethodReceiver::String, VmValue::string("ab")),
+        (MethodReceiver::List, VmValue::list(vec![VmValue::Int(1)])),
+        (MethodReceiver::Set, VmValue::set([VmValue::Int(1)])),
+        (
+            MethodReceiver::Dict,
+            VmValue::dict([("k", VmValue::Int(1))]),
+        ),
+        (
+            MethodReceiver::Range,
+            VmValue::Range(Arc::new(crate::value::VmRange {
+                start: 1,
+                end: 3,
+                inclusive: true,
+            })),
+        ),
+    ];
+    for (receiver, value) in values {
+        assert!(methods::method(receiver, "iter").is_some());
+        let result = crate::vm::Vm::call_method_sync(&value, "iter", &[]);
+        assert!(
+            matches!(result, Some(Ok(VmValue::Iter(_)))),
+            "{}.iter is in the registry but the VM does not handle it",
+            value.type_name()
         );
     }
 }

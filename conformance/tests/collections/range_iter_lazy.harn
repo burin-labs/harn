@@ -24,4 +24,5 @@ pipeline test(harness: Harness, task: unknown) {
   harness.stdio.log((1..=100).last())
   // reduce/sum on a modest range to prove sinks route through iter.
   harness.stdio.log((1..=10).sum())
+  harness.stdio.println((1..=3).iter().to_list())
 }

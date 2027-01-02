@@ -55,7 +55,7 @@ pub struct ProvidersConfig {
     /// owning source seam without changing the public artifact schema.
     #[serde(default)]
     pub usage_accounting_audit: Option<UsageAccountingAuditRegistry>,
-    /// Evidence and the expiring unresearched queue behind every provider's
+    /// Evidence and the unresearched queue behind every provider's
     /// `data_controls` declaration. Providers are never merely missing from
     /// it: a provider is either researched or explicitly queued.
     #[serde(default)]

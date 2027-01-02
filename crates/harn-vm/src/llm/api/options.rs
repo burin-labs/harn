@@ -411,24 +411,34 @@ impl Default for LlmCallOptions {
     }
 }
 
+/// Whole-request limit when nobody names one.
+const DEFAULT_TIMEOUT_SECS: u64 = 120;
+/// The same for a model server on this computer, which can take minutes to read
+/// a prompt and is often slow to write.
+const DEFAULT_TIMEOUT_ON_THIS_COMPUTER_SECS: u64 = 1800;
+
 /// Resolve effective request timeout: explicit value > `HARN_LLM_TIMEOUT` env >
-/// model-catalog `stream_timeout` > 120s default.
+/// model-catalog `stream_timeout` > the default for where `provider` runs.
 ///
 /// `stream_timeout` (fractional seconds in the model catalog) feeds the same
 /// whole-request deadline every provider applies via
 /// `reqwest::RequestBuilder::timeout`, which covers both the non-streaming
 /// response read and the streamed body.
-fn resolve_timeout(explicit: Option<u64>, model: &str) -> u64 {
+fn resolve_timeout(explicit: Option<u64>, provider: &str, model: &str) -> u64 {
     let env = crate::stdlib::process::session_env_var("HARN_LLM_TIMEOUT")
         .ok()
         .flatten()
         .and_then(|v| v.parse::<u64>().ok());
-    resolve_timeout_from(explicit, env, catalog_stream_timeout_secs(model))
-}
-
-/// Pure precedence core of [`resolve_timeout`], split out for tests.
-fn resolve_timeout_from(explicit: Option<u64>, env: Option<u64>, catalog: Option<u64>) -> u64 {
-    explicit.or(env).or(catalog).unwrap_or(120)
+    explicit
+        .or(env)
+        .or_else(|| catalog_stream_timeout_secs(model))
+        .unwrap_or_else(|| {
+            if super::inference_boundary::runs_on_this_computer(provider) {
+                DEFAULT_TIMEOUT_ON_THIS_COMPUTER_SECS
+            } else {
+                DEFAULT_TIMEOUT_SECS
+            }
+        })
 }
 
 /// Model-catalog `stream_timeout` (fractional seconds) for `model`, rounded
@@ -463,7 +473,7 @@ impl LlmCallOptions {
     }
 
     pub(crate) fn resolve_timeout(&self) -> u64 {
-        resolve_timeout(self.timeout, &self.model)
+        resolve_timeout(self.timeout, &self.provider, &self.model)
     }
 
     /// The posture this request will carry: the caller's when they named one,
@@ -569,7 +579,7 @@ impl LlmRequestPayloadExt for LlmRequestPayload {
     }
 
     fn resolve_timeout(&self) -> u64 {
-        resolve_timeout(self.timeout, &self.model)
+        resolve_timeout(self.timeout, &self.provider, &self.model)
     }
 
     fn emit_reminder_lifecycle(&self) {
@@ -822,9 +832,9 @@ pub(crate) fn base_opts(provider: &str) -> LlmCallOptions {
 #[cfg(test)]
 mod tests {
     use super::{
-        base_opts, catalog_stream_timeout_secs, resolve_timeout, resolve_timeout_from,
-        LlmRequestPayload, ThinkingConfig,
+        base_opts, catalog_stream_timeout_secs, resolve_timeout, LlmRequestPayload, ThinkingConfig,
     };
+    use crate::llm::test_env::ScopedEnvVar;
 
     fn assert_send<T: Send>() {}
 
@@ -883,16 +893,30 @@ mod tests {
     }
 
     #[test]
-    fn resolve_timeout_precedence_explicit_then_env_then_catalog_then_default() {
-        // Explicit always wins.
-        assert_eq!(resolve_timeout_from(Some(7), Some(60), Some(300)), 7);
-        // Operator env override beats the catalog hint.
-        assert_eq!(resolve_timeout_from(None, Some(60), Some(300)), 60);
-        // Catalog `stream_timeout` replaces the hardcoded default.
-        assert_eq!(resolve_timeout_from(None, None, Some(300)), 300);
-        // No `stream_timeout` -> behavior unchanged (120s default, no new
-        // deadline tighter than today).
-        assert_eq!(resolve_timeout_from(None, None, None), 120);
+    fn resolve_timeout_takes_the_first_named_limit_then_the_default_for_the_server() {
+        let _here = ScopedEnvVar::set("OLLAMA_HOST", "http://127.0.0.1:11434");
+        let _env = ScopedEnvVar::remove("HARN_LLM_TIMEOUT");
+        let mut overlay = crate::llm_config::ProvidersConfig::default();
+        let model: crate::llm_config::ModelDef = toml::from_str(
+            "name = \"Slow\"\nprovider = \"ollama\"\ncontext_window = 8192\nstream_timeout = 300\n",
+        )
+        .expect("model def parses");
+        overlay.models.insert("slow-model".to_string(), model);
+        crate::llm_config::set_user_overrides(Some(overlay));
+
+        let unknown = "model-that-does-not-exist-xyz";
+        assert_eq!(resolve_timeout(None, "ollama", unknown), 1800);
+        assert_eq!(resolve_timeout(None, "openai", unknown), 120);
+        assert_eq!(resolve_timeout(None, "ollama", "slow-model"), 300);
+        {
+            let _env = ScopedEnvVar::set("HARN_LLM_TIMEOUT", "60");
+            assert_eq!(resolve_timeout(None, "ollama", "slow-model"), 60);
+            assert_eq!(resolve_timeout(Some(7), "ollama", "slow-model"), 7);
+        }
+        let _elsewhere = ScopedEnvVar::set("OLLAMA_HOST", "https://models.example.com");
+        assert_eq!(resolve_timeout(None, "ollama", unknown), 120);
+
+        crate::llm_config::clear_user_overrides();
     }
 
     #[test]
@@ -919,31 +943,6 @@ mod tests {
         );
     }
 
-    /// Scoped `HARN_LLM_TIMEOUT` override that restores the prior value on drop
-    /// so this env-reading test cannot leak into others.
-    struct ScopedTimeoutEnv {
-        previous: Option<String>,
-    }
-
-    impl ScopedTimeoutEnv {
-        fn set(value: &str) -> Self {
-            let previous = std::env::var("HARN_LLM_TIMEOUT").ok();
-            unsafe { std::env::set_var("HARN_LLM_TIMEOUT", value) };
-            Self { previous }
-        }
-    }
-
-    impl Drop for ScopedTimeoutEnv {
-        fn drop(&mut self) {
-            unsafe {
-                match &self.previous {
-                    Some(value) => std::env::set_var("HARN_LLM_TIMEOUT", value),
-                    None => std::env::remove_var("HARN_LLM_TIMEOUT"),
-                }
-            }
-        }
-    }
-
     /// Regression for the streaming overall-budget bug: when a caller leaves
     /// `opts.timeout` unset and relies on `HARN_LLM_TIMEOUT` (as the Burin eval
     /// runner does), the resolved whole-request deadline the streaming path
@@ -951,7 +950,7 @@ mod tests {
     /// fallback that `opts.timeout.unwrap_or(30 * 60)` silently used.
     #[test]
     fn stream_overall_budget_resolves_env_not_thirty_minute_default() {
-        let _env = ScopedTimeoutEnv::set("150");
+        let _env = ScopedEnvVar::set("HARN_LLM_TIMEOUT", "150");
         let mut opts = base_opts("fireworks");
         // Caller relies on the env, not an explicit per-call timeout.
         opts.timeout = None;
@@ -975,10 +974,10 @@ mod tests {
             EnvironmentPolicyKind, GrantSourceSpec, GrantSpec, SessionEnvironment,
         };
 
-        let _env = ScopedTimeoutEnv::set("150");
+        let _env = ScopedEnvVar::set("HARN_LLM_TIMEOUT", "150");
         crate::stdlib::process::set_session_environment(Some(SessionEnvironment::isolated()));
         assert_eq!(
-            resolve_timeout(None, "model-that-does-not-exist-xyz"),
+            resolve_timeout(None, "openai", "model-that-does-not-exist-xyz"),
             120,
             "isolated sessions must not read the launcher's timeout"
         );
@@ -998,7 +997,10 @@ mod tests {
         )
         .unwrap();
         crate::stdlib::process::set_session_environment(Some(granted));
-        assert_eq!(resolve_timeout(None, "model-that-does-not-exist-xyz"), 150);
+        assert_eq!(
+            resolve_timeout(None, "openai", "model-that-does-not-exist-xyz"),
+            150
+        );
         crate::stdlib::process::set_session_environment(None);
     }
 

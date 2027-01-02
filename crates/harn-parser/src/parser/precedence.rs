@@ -80,9 +80,14 @@ impl Parser {
     /// A left-associative group of binary operators.
     fn parse_binary_group(&mut self, group: Precedence) -> Result<Expression, ParserError> {
         debug_assert_eq!(group.associativity(), Associativity::Left);
+        self.with_chain(|parser| parser.parse_binary_chain(group))
+    }
+
+    fn parse_binary_chain(&mut self, group: Precedence) -> Result<Expression, ParserError> {
         let operand = self.grammar.tighter(group);
         let mut left = self.parse_precedence(operand)?;
         while let Some(op) = self.check_binary_operator(group) {
+            self.add_chain_link()?;
             let start = left.span;
             self.advance();
             if op == BinaryOperator::NotIn {

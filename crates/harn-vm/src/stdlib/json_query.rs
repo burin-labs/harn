@@ -8,6 +8,9 @@ use std::collections::BTreeMap;
 
 use crate::value::{string_char_count, values_equal, VmValue};
 
+/// Deepest expression nesting accepted from a jq program.
+const MAX_EXPR_DEPTH: usize = 128;
+
 pub(crate) fn eval_jq(input: &VmValue, source: &str) -> Result<Vec<VmValue>, String> {
     let mut parser = Parser::new(source);
     let expr = parser.parse_expr()?;
@@ -38,9 +41,8 @@ enum Expr {
         right: Box<Expr>,
     },
     Bool {
-        left: Box<Expr>,
         op: BoolOp,
-        right: Box<Expr>,
+        operands: Vec<Expr>,
     },
     Not(Box<Expr>),
 }
@@ -138,16 +140,17 @@ impl Expr {
                 let right = right.eval(input).into_iter().next().unwrap_or(VmValue::Nil);
                 compare_values(&left, *op, &right)
             }
-            Expr::Bool { left, op, right } => match op {
-                BoolOp::And => left.eval_bool(input) && right.eval_bool(input),
-                BoolOp::Or => left.eval_bool(input) || right.eval_bool(input),
+            Expr::Bool { op, operands } => match op {
+                BoolOp::And => operands.iter().all(|operand| operand.eval_bool(input)),
+                BoolOp::Or => operands.iter().any(|operand| operand.eval_bool(input)),
             },
             Expr::Not(expr) => !expr.eval_bool(input),
             other => other
                 .eval(input)
                 .into_iter()
                 .next()
-                .is_some_and(|value| value.is_truthy()),
+                // As in jq, only `false` and `null` are false.
+                .is_some_and(|value| !matches!(value, VmValue::Nil | VmValue::Bool(false))),
         }
     }
 }
@@ -191,7 +194,14 @@ fn eval_path(input: &VmValue, steps: &[PathStep]) -> Vec<VmValue> {
                 },
                 PathStep::Slice(start, end) => match value {
                     VmValue::List(items) => {
-                        next.push(VmValue::list(slice_list(&items, *start, *end)));
+                        let range = slice_range(items.len(), *start, *end);
+                        next.push(VmValue::list(items[range].to_vec()));
+                    }
+                    VmValue::String(text) => {
+                        let range = slice_range(string_char_count(&text), *start, *end);
+                        let slice: String =
+                            text.chars().skip(range.start).take(range.len()).collect();
+                        next.push(VmValue::string(slice));
                     }
                     _ => next.push(VmValue::list(Vec::new())),
                 },
@@ -211,14 +221,11 @@ fn index_list(items: &[VmValue], index: i64) -> Option<VmValue> {
     items.get(resolved as usize).cloned()
 }
 
-fn slice_list(items: &[VmValue], start: Option<i64>, end: Option<i64>) -> Vec<VmValue> {
-    let len = items.len() as i64;
+fn slice_range(len: usize, start: Option<i64>, end: Option<i64>) -> std::ops::Range<usize> {
+    let len = len as i64;
     let start = normalize_bound(start.unwrap_or(0), len);
-    let end = normalize_bound(end.unwrap_or(len), len);
-    if end <= start {
-        return Vec::new();
-    }
-    items[start as usize..end as usize].to_vec()
+    let end = normalize_bound(end.unwrap_or(len), len).max(start);
+    start as usize..end as usize
 }
 
 fn normalize_bound(value: i64, len: i64) -> i64 {
@@ -228,31 +235,17 @@ fn normalize_bound(value: i64, len: i64) -> i64 {
 
 fn collect_recursive(value: &VmValue, out: &mut Vec<VmValue>) {
     out.push(value.clone());
-    match value {
-        VmValue::List(items) => {
-            for item in items.iter() {
-                collect_recursive(item, out);
-            }
-        }
-        VmValue::Set(set) => {
-            for item in set.iter() {
-                collect_recursive(item, out);
-            }
-        }
-        VmValue::Dict(map) => {
-            for item in map.values() {
-                collect_recursive(item, out);
-            }
-        }
-        VmValue::StructInstance { .. } => {
-            if let Some(fields) = value.struct_fields_map() {
-                for item in fields.values() {
-                    collect_recursive(item, out);
-                }
-            }
-        }
+    crate::value::recursion::guard_recursion(|| match value {
+        VmValue::List(items) => items.iter().for_each(|item| collect_recursive(item, out)),
+        VmValue::Set(set) => set.iter().for_each(|item| collect_recursive(item, out)),
+        VmValue::Dict(map) => map.values().for_each(|item| collect_recursive(item, out)),
+        VmValue::StructInstance(_) => value
+            .struct_fields_map()
+            .unwrap_or_default()
+            .values()
+            .for_each(|item| collect_recursive(item, out)),
         _ => {}
-    }
+    });
 }
 
 fn eval_builtin(builtin: Builtin, input: &VmValue) -> VmValue {
@@ -301,31 +294,24 @@ fn compare_values(left: &VmValue, op: CompareOp, right: &VmValue) -> bool {
     match op {
         CompareOp::Eq => values_equal(left, right),
         CompareOp::Ne => !values_equal(left, right),
-        CompareOp::Lt => ordering_cmp(left, right).is_some_and(|ord| ord.is_lt()),
-        CompareOp::Gt => ordering_cmp(left, right).is_some_and(|ord| ord.is_gt()),
-    }
-}
-
-fn ordering_cmp(left: &VmValue, right: &VmValue) -> Option<std::cmp::Ordering> {
-    match (left, right) {
-        (VmValue::Int(a), VmValue::Int(b)) => Some(a.cmp(b)),
-        (VmValue::Float(a), VmValue::Float(b)) => a.partial_cmp(b),
-        (VmValue::Int(a), VmValue::Float(b)) => (*a as f64).partial_cmp(b),
-        (VmValue::Float(a), VmValue::Int(b)) => a.partial_cmp(&(*b as f64)),
-        (VmValue::String(a), VmValue::String(b)) => Some(a.cmp(b)),
-        (VmValue::Decimal(a), VmValue::Decimal(b)) => Some(a.cmp(b)),
-        _ => None,
+        CompareOp::Lt => crate::value::scalar_ordering(left, right).is_some_and(|ord| ord.is_lt()),
+        CompareOp::Gt => crate::value::scalar_ordering(left, right).is_some_and(|ord| ord.is_gt()),
     }
 }
 
 struct Parser<'a> {
     source: &'a str,
     pos: usize,
+    depth: usize,
 }
 
 impl<'a> Parser<'a> {
     fn new(source: &'a str) -> Self {
-        Self { source, pos: 0 }
+        Self {
+            source,
+            pos: 0,
+            depth: 0,
+        }
     }
 
     fn parse_expr(&mut self) -> Result<Expr, String> {
@@ -374,29 +360,27 @@ impl<'a> Parser<'a> {
 
     /// `or` binds looser than `and`, matching jq.
     fn parse_bool(&mut self) -> Result<Expr, String> {
-        let mut expr = self.parse_and()?;
-        while self.consume_keyword("or") {
-            let right = self.parse_and()?;
-            expr = Expr::Bool {
-                left: Box::new(expr),
-                op: BoolOp::Or,
-                right: Box::new(right),
-            };
-        }
-        Ok(expr)
+        self.parse_bool_chain("or", BoolOp::Or, |parser| {
+            parser.parse_bool_chain("and", BoolOp::And, Self::parse_compare)
+        })
     }
 
-    fn parse_and(&mut self) -> Result<Expr, String> {
-        let mut expr = self.parse_compare()?;
-        while self.consume_keyword("and") {
-            let right = self.parse_compare()?;
-            expr = Expr::Bool {
-                left: Box::new(expr),
-                op: BoolOp::And,
-                right: Box::new(right),
-            };
+    fn parse_bool_chain(
+        &mut self,
+        keyword: &str,
+        op: BoolOp,
+        mut operand: impl FnMut(&mut Self) -> Result<Expr, String>,
+    ) -> Result<Expr, String> {
+        let first = operand(self)?;
+        let mut operands = vec![first];
+        while self.consume_keyword(keyword) {
+            operands.push(operand(self)?);
         }
-        Ok(expr)
+        Ok(if operands.len() == 1 {
+            operands.remove(0)
+        } else {
+            Expr::Bool { op, operands }
+        })
     }
 
     fn parse_compare(&mut self) -> Result<Expr, String> {
@@ -426,10 +410,39 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_unary(&mut self) -> Result<Expr, String> {
-        if self.consume_keyword("not") {
-            return Ok(Expr::Not(Box::new(self.parse_unary()?)));
+        // Every nested expression passes through here, so this bounds both the
+        // parse and the recursive evaluation of its result.
+        if self.depth == MAX_EXPR_DEPTH {
+            return Err(format!(
+                "jq: expression nesting exceeds {MAX_EXPR_DEPTH} levels"
+            ));
         }
-        self.parse_primary()
+        self.depth += 1;
+        let expr = if !self.consume_keyword("not") {
+            self.parse_primary()
+        } else if self.at_operand_end() {
+            // jq's own spelling: `not` is a filter that negates its input.
+            Ok(Expr::Not(Box::new(Expr::Path(Vec::new()))))
+        } else {
+            self.parse_unary().map(|expr| Expr::Not(Box::new(expr)))
+        };
+        self.depth -= 1;
+        expr
+    }
+
+    fn at_operand_end(&mut self) -> bool {
+        self.skip_ws();
+        let start = self.pos;
+        let at_end = match self.peek_char() {
+            Some(ch) => {
+                matches!(ch, '|' | ',' | ')' | '}' | '=' | '!' | '<' | '>')
+                    || self.consume_keyword("and")
+                    || self.consume_keyword("or")
+            }
+            None => true,
+        };
+        self.pos = start;
+        at_end
     }
 
     fn parse_primary(&mut self) -> Result<Expr, String> {

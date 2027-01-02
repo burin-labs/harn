@@ -196,6 +196,12 @@ impl AcpServer {
                     .await;
                 }
             }
+            "session/save_prompt" => {
+                if self.reject_unauthenticated(&id) {
+                    return;
+                }
+                Box::pin(self.handle_session_save_prompt(&id, &params)).await;
+            }
             "session/cancel" => {
                 // `reject_unauthenticated` only answers when `id` is non-null,
                 // so the notification form is silently ignored when

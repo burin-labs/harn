@@ -67,7 +67,7 @@ pub(crate) async fn provider_endpoint_configuration_precedes_policy_without_tran
             assert_eq!(value["status"], "unknown");
             assert_eq!(
                 value["governing_rule"],
-                "inference_boundary.training_unknown"
+                "inference_boundary.endpoint_unrecognized"
             );
         } else {
             assert_eq!(value["status"], "admitted");

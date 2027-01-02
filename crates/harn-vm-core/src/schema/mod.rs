@@ -153,49 +153,11 @@ pub fn validate_value_against_canonical_schema(
     }
 }
 
+use crate::value::json::vm_value_to_json as vm_value_to_serde_json;
 pub use crate::value::json::{tagged_bytes_json, BYTES_B64_TAG};
-
-pub(super) fn vm_value_to_serde_json(value: &VmValue) -> serde_json::Value {
-    match value {
-        VmValue::Nil => serde_json::Value::Null,
-        VmValue::Bool(value) => serde_json::Value::Bool(*value),
-        VmValue::Int(value) => serde_json::json!(value),
-        VmValue::Float(value) => serde_json::json!(value),
-        VmValue::String(value) => serde_json::Value::String(value.to_string()),
-        VmValue::Bytes(bytes) => tagged_bytes_json(bytes),
-        VmValue::List(items) => {
-            serde_json::Value::Array(items.iter().map(vm_value_to_serde_json).collect())
-        }
-        VmValue::Set(set) => {
-            serde_json::Value::Array(set.iter().map(vm_value_to_serde_json).collect())
-        }
-        VmValue::Dict(items) => serde_json::Value::Object(
-            items
-                .iter()
-                .map(|(key, value)| (key.to_string(), vm_value_to_serde_json(value)))
-                .collect(),
-        ),
-        VmValue::StructInstance(_) => serde_json::Value::Object(
-            value
-                .struct_fields_map()
-                .unwrap_or_default()
-                .iter()
-                .map(|(key, value)| (key.to_string(), vm_value_to_serde_json(value)))
-                .collect(),
-        ),
-        _ => serde_json::Value::String(value.display()),
-    }
-}
 
 fn schema_bool(schema: &crate::value::DictMap, key: &str) -> bool {
     matches!(schema.get(key), Some(VmValue::Bool(true)))
-}
-
-fn schema_i64(schema: &crate::value::DictMap, key: &str) -> Option<i64> {
-    match schema.get(key) {
-        Some(VmValue::Int(value)) => Some(*value),
-        _ => None,
-    }
 }
 
 fn schema_number(schema: &crate::value::DictMap, key: &str) -> Option<serde_json::Number> {

@@ -24,4 +24,15 @@ pipeline default(harness: Harness) {
   harness.stdio.println(date_format(range[2] ?? jan1, "%Y-%m-%d", "UTC"))
   harness.stdio.println(date_format(next_weekday("2024-02-29", "monday", "UTC"), "%Y-%m-%d", "UTC"))
   harness.stdio.println(date_format(previous_weekday("2024-02-29", 1, "UTC"), "%Y-%m-%d", "UTC"))
+  const skipped_midnight = date_parse("2018-11-04T12:00:00Z")
+  harness.stdio.println(
+    date_to_zone(start_of_day(skipped_midnight, "America/Sao_Paulo"), "America/Sao_Paulo"),
+  )
+  harness.stdio.println(
+    date_to_zone(
+      end_of_day(date_parse("2018-11-03T12:00:00Z"), "America/Sao_Paulo"),
+      "America/Sao_Paulo",
+    ),
+  )
+  harness.stdio.println(date_to_zone(start_of_day("2011-12-30", "Pacific/Apia"), "Pacific/Apia"))
 }

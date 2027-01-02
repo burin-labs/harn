@@ -21,7 +21,7 @@ impl crate::vm::Vm {
                 let Some(sep) = args.first().map(|a| a.as_str_cow()) else {
                     return Err(crate::value::split_separator_required());
                 };
-                Ok(VmValue::strings(s.split(&*sep)))
+                Ok(crate::value::split_string(s, &sep))
             }
             "trim" => Ok(VmValue::string(s.trim())),
             "starts_with" => Ok(VmValue::Bool(

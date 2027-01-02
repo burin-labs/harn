@@ -3,7 +3,9 @@ use std::sync::{Arc, OnceLock};
 
 use crate::value::{StructLayout, VmValue};
 
-use super::canonicalize::{canonical_to_json_schema, resolve_canonical_ref_with_path};
+use super::canonicalize::{
+    canonical_to_json_schema, resolve_canonical_ref_with_path, SubschemaShape, SUBSCHEMA_KEYWORDS,
+};
 use super::limits::{with_child_ref_budget, SchemaTraversal};
 use super::result::{ValidationIssue, ValidationResult};
 use super::type_check::{actual_value_type, schema_type_name, value_matches_type};
@@ -57,7 +59,16 @@ fn compile_validator(schema: &serde_json::Value) -> CompiledValidator {
 }
 
 fn build_validator(schema: &serde_json::Value) -> CompiledValidator {
-    match jsonschema::draft202012::new(schema) {
+    let validator = jsonschema::options()
+        .with_draft(jsonschema::Draft::Draft202012)
+        .with_keyword(INTEGER_MULTIPLE_OF, |_, divisor, _| {
+            divisor
+                .as_i64()
+                .map(|divisor| Box::new(IntegerMultipleOf(divisor)) as _)
+                .ok_or_else(|| jsonschema::ValidationError::schema("expected an integer"))
+        })
+        .build(schema);
+    match validator {
         Ok(validator) => CompiledValidator::Ready(Arc::new(validator)),
         Err(error) => CompiledValidator::Invalid(Arc::from(error.to_string())),
     }
@@ -207,8 +218,19 @@ fn validate_exported_json_schema(
     mut json_schema: serde_json::Value,
     path_prefix: &str,
 ) -> Vec<ValidationIssue> {
-    sanitize_schema_types(&mut json_schema);
-    delegate_integer_multiple_of_to_harn(&mut json_schema);
+    let depth_limit = crate::runtime_limits::RuntimeLimits::DEFAULT.max_value_depth;
+    if !crate::value::recursion::depth_within(value, depth_limit) {
+        return vec![ValidationIssue::schema(
+            path_prefix,
+            format!("value nesting exceeds the maximum validation depth ({depth_limit})"),
+        )];
+    }
+    if let Err(error) =
+        reject_unchecked_harn_types(&json_schema, &json_schema, None, &mut BTreeSet::new())
+    {
+        return vec![ValidationIssue::schema(path_prefix, error)];
+    }
+    prepare_for_validator(&mut json_schema);
     let validator = match compile_validator(&json_schema) {
         CompiledValidator::Ready(validator) => validator,
         CompiledValidator::Invalid(error) => {
@@ -230,7 +252,8 @@ fn validate_exported_json_schema(
             } else {
                 child_path(path_prefix, &suffix)
             };
-            ValidationIssue::json_schema(&path, error.kind().keyword(), error.to_string())
+            let message = error.to_string().replace(INTEGER_MULTIPLE_OF, "multipleOf");
+            ValidationIssue::json_schema(&path, error.kind().keyword(), message)
         })
         .collect()
 }
@@ -238,30 +261,32 @@ fn validate_exported_json_schema(
 /// `jsonschema` represents `multipleOf` divisors as `f64` unless its
 /// `arbitrary-precision` feature is enabled. That feature also enables
 /// serde_json's process-wide arbitrary number representation, which changes
-/// ordinary typed serde round trips. Harn already owns integer values as i64,
-/// so keep integer-divisor semantics at this typed boundary and omit only that
-/// delegated keyword from the generic validator. Integer values use exact i64
-/// arithmetic; floats retain jsonschema's numeric semantics.
-fn delegate_integer_multiple_of_to_harn(schema: &mut serde_json::Value) {
-    match schema {
-        serde_json::Value::Object(object) => {
-            if object
-                .get("multipleOf")
-                .and_then(serde_json::Value::as_i64)
-                .is_some()
-            {
-                object.remove("multipleOf");
-            }
-            for child in object.values_mut() {
-                delegate_integer_multiple_of_to_harn(child);
-            }
+/// ordinary typed serde round trips. Integer divisors therefore move to this
+/// keyword, which checks integers with exact i64 arithmetic.
+const INTEGER_MULTIPLE_OF: &str = "x-harn-integer-multiple-of";
+
+struct IntegerMultipleOf(i64);
+
+impl<'i> jsonschema::Keyword<'i> for IntegerMultipleOf {
+    fn validate(
+        &self,
+        instance: &'i serde_json::Value,
+    ) -> Result<(), jsonschema::ValidationError<'i>> {
+        if self.is_valid(instance) {
+            return Ok(());
         }
-        serde_json::Value::Array(items) => {
-            for item in items {
-                delegate_integer_multiple_of_to_harn(item);
-            }
+        Err(jsonschema::ValidationError::custom(format!(
+            "{instance} is not a multiple of {}",
+            self.0
+        )))
+    }
+
+    fn is_valid(&self, instance: &'i serde_json::Value) -> bool {
+        match (instance.as_i64(), instance.as_f64()) {
+            (Some(value), _) => self.0 > 0 && value % self.0 == 0,
+            (None, Some(value)) => integral_float_is_multiple_of(value, self.0),
+            (None, None) => true,
         }
-        _ => {}
     }
 }
 
@@ -316,29 +341,116 @@ fn power_of_two_mod(mut exponent: u32, modulus: u128) -> u128 {
     result
 }
 
-fn sanitize_schema_types(schema: &mut serde_json::Value) {
-    match schema {
-        serde_json::Value::Object(object) => {
-            if let Some(serde_json::Value::String(kind)) = object.get_mut("type") {
-                // Preserve `"integer"`: the unified numeric rule rejects floats
-                // for int, so exported schemas must advertise integer (harn#6267).
-                if !matches!(
-                    kind.as_str(),
-                    "array" | "boolean" | "integer" | "null" | "number" | "object" | "string"
-                ) {
-                    object.remove("type");
+fn is_json_type(kind: &serde_json::Value) -> bool {
+    matches!(
+        kind.as_str(),
+        Some("array" | "boolean" | "integer" | "null" | "number" | "object" | "string")
+    )
+}
+
+/// Refuse a Harn-only type where only the generic validator looks. It sees the
+/// JSON form of a value, so it cannot tell a decimal from a string, and
+/// dropping the type would turn `not: {type: "decimal"}` into "never".
+/// `keyword` names the enclosing keyword that `validate_harn_types` skips.
+fn reject_unchecked_harn_types<'a>(
+    schema: &'a serde_json::Value,
+    root: &'a serde_json::Value,
+    keyword: Option<&str>,
+    seen_refs: &mut BTreeSet<&'a str>,
+) -> Result<(), String> {
+    let Some(object) = schema.as_object() else {
+        return Ok(());
+    };
+    if let Some(keyword) = keyword {
+        // Tagged bytes keep a distinct JSON form; the other annotated types
+        // are exported under an ordinary JSON type.
+        let annotated = object.get("x-harn-type").filter(|kind| *kind != "bytes");
+        let declared = match object.get("type") {
+            Some(serde_json::Value::Array(kinds)) => kinds.as_slice(),
+            Some(kind) => std::slice::from_ref(kind),
+            None => &[],
+        };
+        let unchecked = annotated
+            .into_iter()
+            .chain(declared.iter().filter(|kind| !is_json_type(kind)))
+            .filter_map(serde_json::Value::as_str)
+            .find(|kind| *kind != "any");
+        if let Some(kind) = unchecked {
+            return Err(format!("{keyword} cannot test the Harn type '{kind}'"));
+        }
+        if let Some(pointer) = object.get("$ref").and_then(serde_json::Value::as_str) {
+            if seen_refs.insert(pointer) {
+                if let Some(target) = root.pointer(pointer.trim_start_matches('#')) {
+                    reject_unchecked_harn_types(target, root, Some(keyword), seen_refs)?;
                 }
             }
-            for child in object.values_mut() {
-                sanitize_schema_types(child);
-            }
         }
-        serde_json::Value::Array(items) => {
-            for item in items {
-                sanitize_schema_types(item);
+    }
+    for (_, name, shape) in SUBSCHEMA_KEYWORDS {
+        let Some(nested) = object.get(*name) else {
+            continue;
+        };
+        let keyword = keyword.or(match *name {
+            "properties" | "items" | "prefixItems" | "anyOf" | "allOf" | "$defs"
+            | "definitions" => None,
+            "additionalProperties" if !object.contains_key("patternProperties") => None,
+            name => Some(name),
+        });
+        match (nested, shape) {
+            (serde_json::Value::Array(schemas), _) => schemas.iter().try_for_each(|schema| {
+                reject_unchecked_harn_types(schema, root, keyword, seen_refs)
+            })?,
+            (serde_json::Value::Object(schemas), SubschemaShape::Map) => {
+                schemas.values().try_for_each(|schema| {
+                    reject_unchecked_harn_types(schema, root, keyword, seen_refs)
+                })?;
             }
+            (schema, _) => reject_unchecked_harn_types(schema, root, keyword, seen_refs)?,
         }
-        _ => {}
+    }
+    Ok(())
+}
+
+/// Rewrite each schema for the generic validator: drop Harn-only type names,
+/// which `validate_harn_types` checks, and route integer divisors to
+/// [`INTEGER_MULTIPLE_OF`]. Literal data under `const` or `enum` is untouched.
+fn prepare_for_validator(schema: &mut serde_json::Value) {
+    let Some(object) = schema.as_object_mut() else {
+        return;
+    };
+    // Preserve `"integer"`: the unified numeric rule rejects floats for int, so
+    // exported schemas must advertise integer (harn#6267).
+    let types_are_json = match object.get("type") {
+        Some(serde_json::Value::Array(kinds)) => kinds.iter().all(is_json_type),
+        Some(kind) => is_json_type(kind),
+        None => true,
+    };
+    if !types_are_json {
+        object.remove("type");
+    }
+    if object.get("multipleOf").is_some_and(|value| value.is_i64()) {
+        if let Some(divisor) = object.remove("multipleOf") {
+            object.insert(INTEGER_MULTIPLE_OF.to_string(), divisor);
+        }
+    }
+    for (_, keyword, shape) in SUBSCHEMA_KEYWORDS {
+        match (object.get_mut(*keyword), shape) {
+            (Some(serde_json::Value::Array(schemas)), _) => {
+                schemas.iter_mut().for_each(prepare_for_validator);
+            }
+            (Some(serde_json::Value::Object(schemas)), SubschemaShape::Map) => {
+                schemas.values_mut().for_each(prepare_for_validator);
+            }
+            (Some(schema), _) => prepare_for_validator(schema),
+            (None, _) => {}
+        }
+    }
+    if let Some(schemas) = object
+        .get_mut("components")
+        .and_then(|components| components.get_mut("schemas"))
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        schemas.values_mut().for_each(prepare_for_validator);
     }
 }
 
@@ -451,8 +563,8 @@ fn validate_harn_types_inner(
                 path,
                 "value did not match any union branch",
             ));
+            return;
         }
-        return;
     }
     if let Some(VmValue::List(branches)) = schema.get("all_of") {
         for branch in branches.iter().filter_map(VmValue::as_dict) {
@@ -472,20 +584,6 @@ fn validate_harn_types_inner(
             return;
         }
     }
-    if let Some(VmValue::Int(divisor)) = schema.get("multiple_of") {
-        let valid = match value {
-            VmValue::Int(value) => *divisor > 0 && value % divisor == 0,
-            VmValue::Float(value) => integral_float_is_multiple_of(*value, *divisor),
-            _ => true,
-        };
-        if !valid {
-            errors.push(ValidationIssue::schema(
-                path,
-                format!("{} is not a multiple of {divisor}", value.display()),
-            ));
-        }
-    }
-
     let fields = match value {
         VmValue::Dict(fields) => Some(fields.as_ref()),
         VmValue::StructInstance(_) => None,
@@ -514,7 +612,7 @@ fn validate_harn_types_inner(
                 }
             }
         }
-        if let Some(VmValue::Dict(extra_schema)) = schema.get("additional_properties") {
+        if let Some(extra_schema) = additional_schema(schema) {
             for (name, child) in fields.iter().filter(|(name, _)| !known.contains(*name)) {
                 with_child_ref_budget(traversal, |traversal| {
                     validate_harn_types(
@@ -529,10 +627,11 @@ fn validate_harn_types_inner(
                 });
             }
         }
-    } else if let (Some(items), Some(VmValue::Dict(item_schema))) =
-        (collection_items(value), schema.get("items"))
-    {
+    } else if let Some(items) = collection_items(value) {
         for (index, child) in items.iter().enumerate() {
+            let Some(item_schema) = item_schema(schema, index) else {
+                continue;
+            };
             with_child_ref_budget(traversal, |traversal| {
                 validate_harn_types(
                     child,
@@ -546,6 +645,26 @@ fn validate_harn_types_inner(
             });
         }
     }
+}
+
+/// The schema for properties `properties` does not name. Once
+/// `pattern_properties` may also claim a name, only the generic validator
+/// decides which schema applies.
+fn additional_schema(schema: &crate::value::DictMap) -> Option<&crate::value::DictMap> {
+    if schema.contains_key("pattern_properties") {
+        return None;
+    }
+    schema.get("additional_properties")?.as_dict()
+}
+
+/// The schema for the element at `index`: `items` covers what `prefix_items`
+/// does not.
+fn item_schema(schema: &crate::value::DictMap, index: usize) -> Option<&crate::value::DictMap> {
+    let prefix = match schema.get("prefix_items") {
+        Some(VmValue::List(prefix)) => prefix.get(index),
+        _ => None,
+    };
+    prefix.or_else(|| schema.get("items"))?.as_dict()
 }
 
 fn collection_items(value: &VmValue) -> Option<&[VmValue]> {
@@ -647,7 +766,7 @@ fn normalize_input_inner(
             }
         }
         if options.representation == InputRepresentation::Json {
-            if let Some(VmValue::Dict(additional)) = schema.get("additional_properties") {
+            if let Some(additional) = additional_schema(schema) {
                 let properties = schema.get("properties").and_then(VmValue::as_dict);
                 let additional_options = NormalizationOptions {
                     apply_defaults: false,
@@ -669,12 +788,16 @@ fn normalize_input_inner(
             None => VmValue::dict(fields),
         };
     }
-    if let (Some(items), Some(VmValue::Dict(item_schema))) =
-        (collection_items(&normalized), schema.get("items"))
+    if let Some(items) = collection_items(&normalized)
+        .filter(|_| schema.contains_key("items") || schema.contains_key("prefix_items"))
     {
         let values = items
             .iter()
-            .map(|item| {
+            .enumerate()
+            .map(|(index, item)| {
+                let Some(item_schema) = item_schema(schema, index) else {
+                    return item.clone();
+                };
                 with_child_ref_budget(traversal, |traversal| {
                     normalize_input(item, item_schema, root, traversal, options)
                 })

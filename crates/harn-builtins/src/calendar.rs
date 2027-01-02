@@ -655,7 +655,27 @@ fn local_start_of_date(tz: Tz, date: NaiveDate, builtin: &str) -> Result<DateTim
     let naive = date
         .and_hms_opt(0, 0, 0)
         .ok_or_else(|| vm_error(format!("{builtin}: date out of range")))?;
-    resolve_local_datetime(tz, naive, LocalDisambiguation::Earlier, builtin)
+    if let Some(start) = tz.from_local_datetime(&naive).earliest() {
+        return Ok(start);
+    }
+    // Clocks skipped midnight, so the day starts at the first instant after
+    // the gap. No gap or offset reaches two days.
+    let midnight = naive.and_utc().timestamp();
+    let local_at = |seconds| {
+        DateTime::from_timestamp(seconds, 0)
+            .map(|instant| instant.with_timezone(&tz))
+            .ok_or_else(|| vm_error(format!("{builtin}: date out of range")))
+    };
+    let (mut before, mut after) = (midnight - 2 * 86_400, midnight + 2 * 86_400);
+    while after - before > 1 {
+        let middle = before + (after - before) / 2;
+        if local_at(middle)?.naive_local() < naive {
+            before = middle;
+        } else {
+            after = middle;
+        }
+    }
+    local_at(after)
 }
 
 fn resolve_local_datetime(

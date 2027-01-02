@@ -62,19 +62,26 @@ pub use changed_paths::{
 pub(crate) use health::observe_event;
 mod journal;
 pub mod reclaim_hooks;
+mod saved_prompt;
 mod state;
 mod subscribers;
 #[cfg(test)]
 pub(crate) use journal::next_journal_event;
 pub(crate) use journal::{
-    active_run_id, has_journal, journal_audit_writer, journal_first_event_id, journal_store,
-    with_journal_in_state_dir,
+    active_run_id, has_journal, journal_audit_writer, journal_first_event_id, journal_state_dir,
+    journal_store, with_journal_in_state_dir,
 };
 pub(crate) use journal::{
     claim_journal_task, clear_journal, install_journal, journal_flush_lock, journal_owns_session,
     journal_sessions_for_task, pending_journal_events, pending_workspace_directories,
     record_persisted_journal_events, record_persisted_workspace_directories, with_live_journal,
 };
+pub(crate) use saved_prompt::{
+    adopt_saved_prompt, held_prompt_content, held_prompt_says, hold_saved_prompt,
+    inject_opening_message, prompt_save_facts, prompt_says, shows_waiting_prompt, waiting_prompt,
+    withdraw_saved_prompt,
+};
+pub use saved_prompt::{saved_prompt_index, settle_saved_prompt};
 pub use subscribers::{append_subscriber, subscriber_count, subscribers_for, SessionSubscriber};
 const LIVE_CLIENT_EVENT_KIND: &str = "live_session_client";
 const LIVE_CLIENT_PERMISSION_EVENT_KIND: &str = "live_session_permission_route";
@@ -281,6 +288,8 @@ pub struct SessionState {
     pub(crate) canonical_store_dir: Option<crate::agent_session_journal::CanonicalStoreDir>,
     /// A reset's canonical write is in flight; mutations wait for it.
     pub(crate) reset_in_flight: bool,
+    /// The stored prompt the next agent loop opens with.
+    pub(crate) saved_prompt: Option<crate::agent_session_journal::SavedPrompt>,
     pub(crate) revoked_reminder_ids: HashSet<String>,
     pub(crate) expired_reminder_ids: HashSet<String>,
     pub(crate) health: Box<crate::agent_events::session_health::SessionHealth>,
@@ -1272,91 +1281,11 @@ pub use truncation::{trim, truncate, truncate_canonical};
 
 mod pop_last_assistant;
 pub use pop_last_assistant::pop_last_if_assistant;
+mod inject;
+pub use inject::inject_message;
+pub(crate) use inject::inject_message_with_source;
 mod restore_message_event_ids;
 pub(crate) use restore_message_event_ids::restore_message_event_ids;
-
-/// Append a message dict to the session transcript. The message must
-/// have at least a string `role`; anything else is merged verbatim.
-///
-/// Returns the index the message took in the session's message list. Callers
-/// that record a typed receipt for the message they just injected (tool
-/// results, which must name the call they answer) use it to bind the receipt
-/// to the exact message rather than to "whatever came next".
-pub fn inject_message(id: &str, message: VmValue) -> Result<usize, String> {
-    inject_message_with_source(id, message).map(|receipt| receipt.message_index)
-}
-
-pub(crate) struct InjectedMessage {
-    pub message_index: usize,
-    pub source_event_id: String,
-}
-
-pub(crate) fn inject_message_with_source(
-    id: &str,
-    message: VmValue,
-) -> Result<InjectedMessage, String> {
-    let Some(msg_dict) = message.as_dict().cloned() else {
-        return Err("agent_session_inject: message must be a dict".into());
-    };
-    let role_ok = matches!(msg_dict.get("role"), Some(VmValue::String(_)));
-    if !role_ok {
-        return Err(
-            "agent_session_inject: message must have a string `role` (user|assistant|tool_result|system)"
-                .into(),
-        );
-    }
-    SESSIONS.with(|s| {
-        let mut map = s.borrow_mut();
-        let Some(state) = map.get_mut(id) else {
-            return Err(format!("agent_session_inject: unknown session id '{id}'"));
-        };
-        let dict = state
-            .transcript
-            .as_dict()
-            .cloned()
-            .unwrap_or_else(crate::value::DictMap::new);
-        let mut messages: Vec<VmValue> = match dict.get("messages") {
-            Some(VmValue::List(list)) => list.iter().cloned().collect(),
-            _ => Vec::new(),
-        };
-        let mut events: Vec<VmValue> = match dict.get("events") {
-            Some(VmValue::List(list)) => list.iter().cloned().collect(),
-            _ => crate::llm::helpers::transcript_events_from_messages(&messages),
-        };
-        let new_message = VmValue::dict(msg_dict);
-        let message_index = messages.len();
-        let transcript_event = crate::llm::helpers::transcript_event_from_message(&new_message);
-        let source_event_id = transcript_event
-            .as_dict()
-            .and_then(|event| event.get("id"))
-            .map(VmValue::display)
-            .ok_or_else(|| "injected transcript event has no source identity".to_string())?;
-        events.push(transcript_event.clone());
-        messages.push(new_message);
-        let mut next = dict;
-        next.put("events", VmValue::List(std::sync::Arc::new(events)));
-        next.put("messages", VmValue::List(std::sync::Arc::new(messages)));
-        let persisted_message = next
-            .get("messages")
-            .and_then(|value| match value {
-                VmValue::List(list) => list.get(message_index).cloned(),
-                _ => None,
-            })
-            .unwrap_or(VmValue::Nil);
-        apply_transcript_with_budget(state, VmValue::dict(next), "inject_message")?;
-        crate::agent_session_journal::enqueue_message(
-            &mut state.transcript_journal,
-            crate::llm::helpers::vm_value_to_json(&transcript_event),
-            crate::llm::helpers::vm_value_to_json(&persisted_message),
-        );
-        emit_identified_user_message_event(id, &persisted_message, &source_event_id);
-        emit_llm_message_event(id, message_index, &persisted_message);
-        Ok(InjectedMessage {
-            message_index,
-            source_event_id,
-        })
-    })
-}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -1479,6 +1408,9 @@ pub fn replace_messages_with_summary(
             next.remove("summary");
         }
         apply_transcript_with_budget(state, VmValue::dict(next), "replace_messages")?;
+        // The replaced history no longer holds the stored prompt, so the
+        // agent loop appends it again.
+        state.saved_prompt = None;
         crate::agent_session_journal::enqueue_messages_replaced(
             &mut state.transcript_journal,
             messages.to_vec(),

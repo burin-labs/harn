@@ -41,6 +41,7 @@ mod prepared_process;
 mod prompt;
 mod prompt_owner;
 pub mod replay_inputs;
+mod save_prompt;
 mod schema;
 mod session;
 mod session_inputs;

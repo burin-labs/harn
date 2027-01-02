@@ -19,9 +19,9 @@ use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
 use crate::error::HostlibError;
-use crate::json::vm_value_to_json;
 use crate::registry::{BuiltinRegistry, HostlibCapability};
 use crate::tools::permissions::enforce_path_scope;
+use harn_vm::value::json::vm_value_to_json;
 
 /// Open-or-create builtin.
 pub const OPEN_BUILTIN: &str = "hostlib_session_open";

@@ -544,7 +544,9 @@ pub fn edit_apply_old_new_patch(
   }
   const mode = opts?.match ?? "auto"
   if mode != "line" && mode != "structural" {
-    const parts = split(source, old)
+    // An empty old_text matches at every position, so it is unique only in an
+    // empty file.
+    const parts = old == "" ? ["", ...split(source, ""), ""] : split(source, old)
     if len(parts) == 2 {
       const start_line = __edit_start_line(parts[0])
       const end_line_exclusive = start_line + len(split(old, "\n"))

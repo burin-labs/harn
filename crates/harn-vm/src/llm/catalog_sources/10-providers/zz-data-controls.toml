@@ -21,12 +21,9 @@
 # requested occurred. See `llm/api/data_controls.rs`.
 #
 # Every provider in the catalog is either declared here or named in
-# `[data_controls_audit].unverified`. Absence is not a classification.
+# `[data_controls_audit].unverified` (#7674). Absence is not a classification.
 
 [data_controls_audit]
-reviewed_on = "2026-08-30"
-expires_on = "2026-11-30"
-tracking_issue = 7674
 unverified = [
   "atlas",
   "baseten",

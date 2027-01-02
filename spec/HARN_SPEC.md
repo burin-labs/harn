@@ -135,7 +135,8 @@ identifier ::= [a-zA-Z_][a-zA-Z0-9_]*
 
 ```javascript
 int_literal   ::= digit+
-float_literal ::= digit+ '.' digit+
+float_literal ::= digit+ ('.' digit+ exponent? | exponent)
+exponent      ::= ('e' | 'E') ('+' | '-')? digit+
 ```
 
 A number followed by `.` where the next character is not a digit is lexed as an integer
@@ -1360,9 +1361,9 @@ Values are equal if they have the same type and same contents, with these except
 
 ### Comparison
 
-`int`, `float`, `decimal`, and `string` support ordering (`<`, `>`, `<=`,
-`>=`). `int` and `float` order numerically against each other; `decimal`
-orders only against `decimal`. Two compound values order structurally:
+`int`, `float`, `decimal`, `string`, and `duration` support ordering (`<`, `>`,
+`<=`, `>=`). `int` and `float` order numerically against each other; `decimal`
+orders only against `decimal`, and `duration` only against `duration`. Two compound values order structurally:
 
 - `Pair` compares `.first`, then `.second` on a tie.
 - `list` compares lexicographically, element by element; if one list is a
@@ -3946,7 +3947,8 @@ It evaluates the body and wraps the result in a `Result`:
 ```harn
 const result = try { json_parse(raw_input) }
 // result is Result.Ok(parsed_data) or
-// Result.Err({error: "json_parse_error", kind, message, line, column})
+// Result.Err({error: "structured_parse_error", format: "json",
+//   kind, message, line, column})
 
 const checked = try { schema_check(data, schema) }
 // checked is schema_check's Result directly, not
@@ -8651,8 +8653,8 @@ The following environment variables configure runtime behavior:
 | Variable | Description |
 |---|---|
 | `HARN_LLM_PROVIDER` | Override the default LLM provider. Any configured provider is accepted. Built-in names include `anthropic` (default), `openai`, `openrouter`, `huggingface`, `ollama`, `local`, and `mock`. |
-| `HARN_LLM_TIMEOUT` | LLM request timeout in seconds. Default `120`, unless the model catalog sets `stream_timeout`. |
-| `HARN_LLM_FIRST_TOKEN_TIMEOUT` | Maximum seconds a provider stream may take to produce its first chunk. Defaults to four times `HARN_LLM_IDLE_TIMEOUT`, with a minimum of `120`. |
+| `HARN_LLM_TIMEOUT` | LLM request timeout in seconds. Default `120`, or `1800` for a model server on this computer, unless the model catalog sets `stream_timeout`. |
+| `HARN_LLM_FIRST_TOKEN_TIMEOUT` | Maximum seconds a provider stream may take to produce its first chunk. Defaults to four times `HARN_LLM_IDLE_TIMEOUT`, with a minimum of `120`; for a model server on this computer, to the whole-request limit. |
 | `HARN_LLM_IDLE_TIMEOUT` | Maximum seconds between provider stream chunks after streaming begins. Default `30`; `idle_timeout_ms` overrides it for an individual call. |
 | `HARN_STATE_DIR` | Override the runtime state root used for store, checkpoint, metadata, session-store, and default worktree state. Relative values resolve from the active project/runtime root. |
 | `HARN_SESSION_STORE_ROOT` | Override the tree `std/session-store` keeps its database under; state lands in that tree's `.harn`. Narrower than `HARN_STATE_DIR` and wins over it. A `root` option passed to a session-store builtin wins over both. |

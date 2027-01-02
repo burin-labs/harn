@@ -2,3 +2,13 @@
 [harn] 37
 [harn] {"age":37,"name":"Ada"}
 [harn] {"age":37,"name":"Ada"}
+[harn] 2024-01-02
+[harn] 2024-01-02T03:04:05Z
+[harn] float
+[harn] {"bytes":{"$bytes_b64":"aGk="}}
+[harn] {"bytes":{"$bytes_b64":"aGk="}}
+[harn] true
+[harn] true
+[harn] true
+[harn] true
+[harn] dict

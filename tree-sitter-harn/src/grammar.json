@@ -7952,7 +7952,7 @@
     },
     "float_literal": {
       "type": "PATTERN",
-      "value": "\\d+\\.\\d+"
+      "value": "\\d+(\\.\\d+([eE][+-]?\\d+)?|[eE][+-]?\\d+)"
     },
     "duration_literal": {
       "type": "PATTERN",

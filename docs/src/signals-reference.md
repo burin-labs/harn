@@ -72,7 +72,8 @@ Acknowledged captures may be pruned to make room under `max_signals`; pending
 captures are never evicted to accept new input. A dispatch session that neither
 polls nor captures for `retain_for_seconds` is treated as dead, and its pending
 captures are cancelled. Producers must retain cursors and stop or retry on
-explicit capacity errors.
+explicit capacity errors. An empty poll writes the inbox only as a
+sign of life, once per half of `stale_after_seconds`.
 
 ## Hook adapter
 

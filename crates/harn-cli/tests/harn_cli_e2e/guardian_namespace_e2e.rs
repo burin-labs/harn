@@ -250,7 +250,8 @@ fn main(harness: Harness) {{
     // The test process inherits Cargo's loader path, which trusted sandbox
     // setup refuses; strip it as the canonical e2e command does.
     let (mut early, _) =
-        harn_vm::process_sandbox::std_command_for_with_env_state("/usr/bin/true", &[]).unwrap();
+        harn_vm::process_sandbox::std_command_for_with_env_state("/usr/bin/true", &[], None)
+            .unwrap();
     crate::test_util::process::strip_loader_controls(&mut early);
     let confinement = harn_vm::process_sandbox::transferable_confinement("/usr/bin/true")
         .unwrap()

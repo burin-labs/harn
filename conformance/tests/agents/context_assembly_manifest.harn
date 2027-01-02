@@ -21,9 +21,7 @@ pipeline main(harness: Harness) {
       const session_id = "context-assembly-manifest-" + harness.random.uuid()
       const _ = harness.agent.open(session_id)
       const replacement: SystemReplacement = {mode: "replace", content: REPLACEMENT}
-      const explained = harness.agent.prompt_explain(
-        {system: replacement, call_role: "model.router", session_id: session_id},
-      )
+      const explained = harness.agent.prompt_explain({system: replacement, session_id: session_id})
       const opts: AgentSpec = {
         provider: "mock",
         model: "mock",

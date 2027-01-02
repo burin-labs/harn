@@ -1066,6 +1066,7 @@ public enum HarnACPAgentMethod: String, Codable, Sendable, CaseIterable {
     case sessionLoad = "session/load"
     case sessionResume = "session/resume"
     case sessionPrompt = "session/prompt"
+    case sessionSavePrompt = "session/save_prompt"
     case sessionPendingPrompts = "session/pending_prompts"
     case sessionTruncate = "session/truncate"
     case sessionRollback = "session/rollback"
@@ -1086,6 +1087,7 @@ public enum HarnACPAgentMethod: String, Codable, Sendable, CaseIterable {
         "session/load",
         "session/resume",
         "session/prompt",
+        "session/save_prompt",
         "session/pending_prompts",
         "session/truncate",
         "session/rollback",
@@ -1130,6 +1132,7 @@ public enum HarnACPDispatchedMethod: String, Codable, Sendable, CaseIterable {
     case sessionRestoreToolCall = "session/restore_tool_call"
     case sessionWorkspaceCheckpoint = "session/workspace_checkpoint"
     case sessionPrompt = "session/prompt"
+    case sessionSavePrompt = "session/save_prompt"
     case sessionCancel = "session/cancel"
     case sessionCancelToolCall = "session/cancel_tool_call"
     case sessionClose = "session/close"
@@ -1201,6 +1204,7 @@ public enum HarnACPDispatchedMethod: String, Codable, Sendable, CaseIterable {
         "session/restore_tool_call",
         "session/workspace_checkpoint",
         "session/prompt",
+        "session/save_prompt",
         "session/cancel",
         "session/cancel_tool_call",
         "session/close",
@@ -1283,6 +1287,7 @@ public enum HarnACPHandledMethod: String, Codable, Sendable, CaseIterable {
     case sessionRestoreToolCall = "session/restore_tool_call"
     case sessionWorkspaceCheckpoint = "session/workspace_checkpoint"
     case sessionPrompt = "session/prompt"
+    case sessionSavePrompt = "session/save_prompt"
     case sessionCancel = "session/cancel"
     case sessionCancelToolCall = "session/cancel_tool_call"
     case sessionClose = "session/close"
@@ -1355,6 +1360,7 @@ public enum HarnACPHandledMethod: String, Codable, Sendable, CaseIterable {
         "session/restore_tool_call",
         "session/workspace_checkpoint",
         "session/prompt",
+        "session/save_prompt",
         "session/cancel",
         "session/cancel_tool_call",
         "session/close",

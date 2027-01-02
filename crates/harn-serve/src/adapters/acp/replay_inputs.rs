@@ -124,6 +124,7 @@ pub fn replay_requests(tape: &EventTape) -> Result<Vec<ReplayRequest>, String> {
                         workspace = Some(cwd.to_owned());
                     }
                     "session/prompt"
+                    | "session/save_prompt"
                     | "session/set_mode"
                     | "session/set_config_option"
                     | "session/set_budget"
@@ -306,7 +307,8 @@ fn normalize(method: &str, params: &Value) -> Result<Value, String> {
             "workspaceCheckpoint",
             "mcpServers",
         ],
-        "session/prompt" => &["sessionId", "prompt", "messageId"],
+        "session/prompt" => &["sessionId", "prompt", "messageId", "saveOnArrival"],
+        "session/save_prompt" => &["sessionId", "prompt", "messageId"],
         "session/close" => &["sessionId"],
         "session/set_mode" => &["sessionId", "modeId"],
         "session/set_config_option" => &["sessionId", "configId", "value"],
@@ -357,7 +359,7 @@ fn normalize(method: &str, params: &Value) -> Result<Value, String> {
             }
             serde_json::to_value(typed).map_err(|error| error.to_string())
         }
-        "session/prompt" => {
+        "session/prompt" | "session/save_prompt" => {
             let typed: AcpSessionPromptParams =
                 serde_json::from_value(params.clone()).map_err(|_| "invalid recorded prompt")?;
             if typed
@@ -376,6 +378,16 @@ fn normalize(method: &str, params: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_prompt_saved_on_arrival_stays_reproducible() {
+        let params = json!({
+            "sessionId": "s", "messageId": "m", "saveOnArrival": true,
+            "prompt": [{"type": "text", "text": "hello"}],
+        });
+        let recorded = normalize("session/prompt", &params).expect("reproducible input");
+        assert_eq!(recorded["saveOnArrival"], true);
+    }
 
     #[test]
     fn an_empty_tool_server_list_does_not_admit_external_configuration() {

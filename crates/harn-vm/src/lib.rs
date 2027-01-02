@@ -34,6 +34,9 @@ mod agent_lifecycle_cleanup;
 mod agent_session_auxiliary_usage_tests;
 pub(crate) mod agent_session_journal;
 pub use agent_session_journal::install_workspace_roots as install_session_workspace_roots;
+pub use agent_session_journal::{
+    continue_saved_prompt, save_prompt, save_prompt_on_arrival, PromptSave,
+};
 pub mod agent_session_restore;
 pub mod agent_session_spend;
 #[cfg(test)]

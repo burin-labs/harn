@@ -7,10 +7,8 @@
 //! turn, so the shim alone added seconds before a prompt started.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
-use std::collections::HashMap;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex, PoisonError};
 
 /// Installed Git binaries that honor `xcode-select`, in preference order.
 pub(super) const INSTALLED: &[&str] = &[
@@ -19,29 +17,7 @@ pub(super) const INSTALLED: &[&str] = &[
     "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
 ];
 
-const SHIM: &str = "/usr/bin/git";
-
-type RedirectKey = (Option<OsString>, Option<OsString>);
-
-/// Answers by PATH and `DEVELOPER_DIR`, so a process resolves each pair once.
-static REDIRECTS: LazyLock<Mutex<HashMap<RedirectKey, Option<PathBuf>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-/// [`redirect`] for a bare `git`, resolved once per PATH and `DEVELOPER_DIR`.
-pub(super) fn cached_redirect(
-    path: Option<&OsStr>,
-    developer_dir: Option<&OsStr>,
-) -> Option<PathBuf> {
-    let key = (
-        path.map(OsStr::to_os_string),
-        developer_dir.map(OsStr::to_os_string),
-    );
-    let mut redirects = REDIRECTS.lock().unwrap_or_else(PoisonError::into_inner);
-    redirects
-        .entry(key)
-        .or_insert_with(|| redirect(OsStr::new("git"), path, developer_dir, INSTALLED))
-        .clone()
-}
+pub(super) const SHIM: &str = "/usr/bin/git";
 
 /// The Git to run for `program` when a PATH search would reach the shim.
 ///
@@ -59,12 +35,20 @@ pub(super) fn redirect(
     if program != "git" || first_on_path(program, path?)? != Path::new(SHIM) {
         return None;
     }
-    developer_dir.and_then(selected_developer_git).or_else(|| {
+    installed_git(developer_dir, installed)
+}
+
+/// The Git the shim stands for, looked up on each call so that a switched
+/// toolchain takes effect at once. Git names its own files by the path it was
+/// started with, so this is the real file behind any link, as with the shim.
+pub(super) fn installed_git(developer_dir: Option<&OsStr>, installed: &[&str]) -> Option<PathBuf> {
+    let git = developer_dir.and_then(selected_developer_git).or_else(|| {
         installed
             .iter()
             .map(PathBuf::from)
             .find(|git| is_executable_file(git))
-    })
+    })?;
+    Some(git.canonicalize().unwrap_or(git))
 }
 
 /// `DEVELOPER_DIR/usr/bin/git`, when the directory is absolute and the Git in
@@ -119,7 +103,8 @@ mod tests {
     #[test]
     fn redirects_only_a_path_search_that_reaches_the_shim() {
         let temp = tempfile::tempdir().unwrap();
-        let installed = temp.path().join("installed-git");
+        let root = temp.path().canonicalize().unwrap();
+        let installed = root.join("installed-git");
         executable(&installed);
         let installed_list = [installed.to_str().unwrap()];
         let user_bin = temp.path().join("user-bin");
@@ -162,10 +147,11 @@ mod tests {
             return;
         }
         let temp = tempfile::tempdir().unwrap();
-        let developer = temp.path().join("Developer");
+        let developer = temp.path().canonicalize().unwrap().join("Developer");
         std::fs::create_dir_all(developer.join("usr/bin")).unwrap();
         executable(&developer.join("usr/bin/git"));
-        let installed = temp.path().join("installed-git");
+        let root = temp.path().canonicalize().unwrap();
+        let installed = root.join("installed-git");
         executable(&installed);
         let path = paths(&[Path::new("/usr/bin")]);
         let installed_list = [installed.to_str().unwrap()];

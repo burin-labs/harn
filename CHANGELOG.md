@@ -9,6 +9,125 @@ Condensed pre-v0.6 highlights live in
 Harn had no external users before 0.6.0, so that archive intentionally
 keeps condensed series summaries instead of full per-patch history.
 
+## v0.10.206
+
+### Breaking
+
+- **Provider audit lists in the catalog no longer carry dates or an issue.**
+  `reviewed_on`, `expires_on`, and `tracking_issue` are gone from
+  `[usage_accounting_audit]` and `[data_controls_audit]`. In the
+  `harn-provider-catalog` crate, `validate_usage_accounting_audit` and
+  `validate_data_controls_audit` no longer take a date.
+
+  Migration: delete the three fields from a catalog overlay that sets them,
+  and drop the date argument.
+
+  ```rust
+  validate_usage_accounting_audit(&config, "2027-01-01"); // before
+  validate_usage_accounting_audit(&config);               // after
+  ```
+
+### Changed
+
+- The copyright line in the license files now reads "Burin Labs contributors".
+- **Release candidates now carry a dependency-security proof signed by the
+  current shared workflow revision (#11506).** The accepted signer revision in
+  `scripts/lib/dependency-security-policy.json` moves together with the
+  workflow pins that produce the proof.
+- **Release candidates now carry a dependency-security proof signed by the
+  shared workflow revision that runs on Harn 0.10.205 (#11510).** The accepted
+  signer revision in `scripts/lib/dependency-security-policy.json` moves
+  together with the workflow pins that produce the proof.
+- The bundled agent skills and the docs no longer point at a separate hosted product.
+- The security policy describes best-effort response from one maintainer.
+- Update compatible Rust dependencies and the Scala grammar.
+
+### Removed
+
+- **Releases no longer wait for a rehearsal in a downstream repository.** A
+  release candidate passes on Harn's own checks: dependency security, full-suite
+  CI, the signed builds, the release audit, smoke tests, and native
+  qualification. `promote-release.yml` takes only a commit and an optional
+  candidate run, and publishes only a completed, successful candidate.
+
+### Fixed
+
+- The list of providers whose usage accounting nobody has verified no longer
+  has an expiry date. From January 11, 2027, `harn provider catalog` would have
+  failed when run on the catalog sources.
+- Reconcile awaited native command handles before another model request. Preserve terminal-race ownership and use a
+  configured registered completion tool through normal dispatch, with explicit local authorship and no provider usage.
+- The debugger stops inside `fn main(harness: Harness)` programs: at
+  breakpoints, in the functions `main` calls, and at the start when the launch
+  sets `stopOnEntry`.
+- A stop shows the line that runs next, no longer the one before it, and a
+  breakpoint's condition, hit count, and log message take effect there.
+- A breakpoint on a line without code, in a file that does not compile, or on a
+  function the program does not have is reported as unverified, with the reason.
+- Breakpoints stop in imported files, also when the folder was opened through a
+  link. A loop or a function written on one line stops in every round or call.
+- Deleting a file follows no linked folder inside the workspace, neither
+  directly nor when a staged delete is committed. The message names the link
+  and the real path. A link named by the path itself is still removed.
+- Writing a whole file to a path that is itself a symbolic link now fails and
+  names the real file, also with `--no-sandbox`. Before, the link was replaced by
+  an ordinary file and the real one stayed unchanged. Scripts that write to such
+  a link need the real path; `/dev/stdout` and the like still work.
+- The code index no longer saves its snapshot through a linked folder.
+- **A slow model on your own computer is no longer cut off while it reads a long prompt or writes a long answer.**
+  Harn stopped every stream that sent no output for 120 seconds, even when the request had a longer limit, and
+  ended every request without a limit of its own after 120 seconds. A model server on this computer now has until the
+  request's limit to send its first output, and that limit is 30 minutes when nobody names one. Other providers keep
+  the 120 seconds. `timeout_ms`, `HARN_LLM_TIMEOUT`, a catalog `stream_timeout` and `HARN_LLM_FIRST_TOKEN_TIMEOUT`
+  still win.
+- Cleaning up Harn's state removes only files Harn wrote, and nothing through
+  a linked folder. This covers old packages, staged edits, file snapshots,
+  workspace checkpoints, run records, flight recordings, and the file-based
+  model cache.
+- `harn install` stops when `.harn` or a package folder in it is a link, and
+  names the link.
+- `harn install` removes from `.harn/packages` only links and unchanged copies
+  that an older release installed. It leaves anything else there and says that
+  Harn no longer uses the folder.
+- Session retention counts from a session's last change instead of its creation,
+  so an old session that is still used stays. Sessions linked by
+  `parent_session_id` stay or go together, and a sweep covers every session
+  instead of the first 1,000.
+- Reading a session while another process keeps writing to it no longer fails with
+  "session store changed while creating a read-only snapshot".
+- **The agent shell guard no longer refuses a command as a stash write because
+  a heredoc line begins with the heredoc's end word.** `EXIT=1` inside
+  `<<'E'` used to end the heredoc for the guard, which then read the rest of the
+  text as commands. Git commands after `cd "$REPO"`, or beside
+  `git diff --name-only | xargs wc -l`, are allowed too. When the guard cannot
+  read a command that names neither a stash nor an alias, it says so instead of
+  reporting a stash. It also starts Git less often, so a decision is faster.
+- **The agent shell guard no longer refuses ordinary Git commands as stash
+  writes because the same call runs a script file or writes to a variable
+  path.** `cd repo; bash build.sh > "$OUT/log"; git status` is allowed. The
+  guard now also refuses a heredoc that contains a stash write when the call
+  runs it with a shell, which it missed before.
+
+### Security
+
+- Move the Linux Secret Service keyring to zbus 6.9.0, which fixes
+  RUSTSEC-2026-0724: earlier releases stop reading a D-Bus connection once a
+  message header carries an unknown field. Stored credentials keep their
+  format.
+- Update the December npm dependency group for the portal, website, and editor
+  extension. This includes the fixes for the Vite development-server remote
+  code execution, the es-toolkit template injection, and the semver
+  denial-of-service advisories.
+- Replace `eventsource-stream`, which has no fix for RUSTSEC-2026-0733, with
+  Harn's own event stream parser. A response that starts with a UTF-8 byte order
+  mark no longer crashes the task reading it, and `sse_connect` keeps the last
+  event ID across a reconnect until the server sends a new one.
+- Move the Linux Secret Service keyring to zbus 6.10.0, which fixes
+  RUSTSEC-2026-0740: one D-Bus message could exhaust memory or end the
+  connection.
+- Updated `zbus` to 6.12.0, which fixes RUSTSEC-2026-0752. The fault affects
+  programs that offer a D-Bus service; Harn only asks one for stored secrets.
+
 ## v0.10.205
 
 ### Changed

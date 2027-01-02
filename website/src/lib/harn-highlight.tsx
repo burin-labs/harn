@@ -30,7 +30,7 @@ const harnLanguage: LanguageFn = (hljs) => {
     string,
     {
       className: "number",
-      begin: /\b\d+(?:\.\d+)?(?:ms|s|m|h)?\b/,
+      begin: /\b\d+(?:\.\d+)?(?:ms|s|m|h|[eE][+-]?\d+)?\b/,
       relevance: 0,
     },
     {

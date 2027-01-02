@@ -90,7 +90,7 @@ pub struct ProviderDef {
     /// Researched retention/training posture for this provider: what control
     /// it exposes per request, if any, and what happens when Harn sets
     /// nothing. `None` means the provider sits in the audit registry's
-    /// expiring unresearched queue — deliberately not the same claim as a
+    /// unresearched queue — deliberately not the same claim as a
     /// declared `control_scope = "none"`.
     pub data_controls: Option<DataControlsDef>,
     pub features: Vec<String>,

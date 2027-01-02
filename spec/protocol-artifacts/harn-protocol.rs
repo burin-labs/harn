@@ -1883,6 +1883,7 @@ pub const ACP_AGENT_METHOD_SESSION_INPUTS: &str = "session/inputs";
 pub const ACP_AGENT_METHOD_SESSION_LOAD: &str = "session/load";
 pub const ACP_AGENT_METHOD_SESSION_RESUME: &str = "session/resume";
 pub const ACP_AGENT_METHOD_SESSION_PROMPT: &str = "session/prompt";
+pub const ACP_AGENT_METHOD_SESSION_SAVE_PROMPT: &str = "session/save_prompt";
 pub const ACP_AGENT_METHOD_SESSION_PENDING_PROMPTS: &str = "session/pending_prompts";
 pub const ACP_AGENT_METHOD_SESSION_TRUNCATE: &str = "session/truncate";
 pub const ACP_AGENT_METHOD_SESSION_ROLLBACK: &str = "session/rollback";
@@ -1903,6 +1904,7 @@ pub const ACP_AGENT_METHODS: &[&str] = &[
     "session/load",
     "session/resume",
     "session/prompt",
+    "session/save_prompt",
     "session/pending_prompts",
     "session/truncate",
     "session/rollback",
@@ -1948,6 +1950,7 @@ pub const ACP_DISPATCHED_METHOD_SESSION_FS_DISCARD_STAGED: &str = "session/fs_di
 pub const ACP_DISPATCHED_METHOD_SESSION_RESTORE_TOOL_CALL: &str = "session/restore_tool_call";
 pub const ACP_DISPATCHED_METHOD_SESSION_WORKSPACE_CHECKPOINT: &str = "session/workspace_checkpoint";
 pub const ACP_DISPATCHED_METHOD_SESSION_PROMPT: &str = "session/prompt";
+pub const ACP_DISPATCHED_METHOD_SESSION_SAVE_PROMPT: &str = "session/save_prompt";
 pub const ACP_DISPATCHED_METHOD_SESSION_CANCEL: &str = "session/cancel";
 pub const ACP_DISPATCHED_METHOD_SESSION_CANCEL_TOOL_CALL: &str = "session/cancel_tool_call";
 pub const ACP_DISPATCHED_METHOD_SESSION_CLOSE: &str = "session/close";
@@ -2020,6 +2023,7 @@ pub const ACP_DISPATCHED_METHODS: &[&str] = &[
     "session/restore_tool_call",
     "session/workspace_checkpoint",
     "session/prompt",
+    "session/save_prompt",
     "session/cancel",
     "session/cancel_tool_call",
     "session/close",
@@ -2100,6 +2104,7 @@ pub const ACP_HANDLED_METHOD_SESSION_FS_DISCARD_STAGED: &str = "session/fs_disca
 pub const ACP_HANDLED_METHOD_SESSION_RESTORE_TOOL_CALL: &str = "session/restore_tool_call";
 pub const ACP_HANDLED_METHOD_SESSION_WORKSPACE_CHECKPOINT: &str = "session/workspace_checkpoint";
 pub const ACP_HANDLED_METHOD_SESSION_PROMPT: &str = "session/prompt";
+pub const ACP_HANDLED_METHOD_SESSION_SAVE_PROMPT: &str = "session/save_prompt";
 pub const ACP_HANDLED_METHOD_SESSION_CANCEL: &str = "session/cancel";
 pub const ACP_HANDLED_METHOD_SESSION_CANCEL_TOOL_CALL: &str = "session/cancel_tool_call";
 pub const ACP_HANDLED_METHOD_SESSION_CLOSE: &str = "session/close";
@@ -2173,6 +2178,7 @@ pub const ACP_HANDLED_METHODS: &[&str] = &[
     "session/restore_tool_call",
     "session/workspace_checkpoint",
     "session/prompt",
+    "session/save_prompt",
     "session/cancel",
     "session/cancel_tool_call",
     "session/close",

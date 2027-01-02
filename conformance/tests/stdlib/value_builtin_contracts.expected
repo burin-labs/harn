@@ -1,0 +1,10 @@
+Type error: min: cannot compare int and string
+Type error: max: expected numbers, strings or durations, got nil
+{"call":null,"outcome":"Result.Ok(5)","pair":[1,"x"],"wait":"1500ms"}
+{
+  "pair": [
+    1,
+    "x"
+  ],
+  "wait": "1500ms"
+}

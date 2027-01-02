@@ -15,3 +15,7 @@ array
 ["ada@example.com","bob@example.com","cy@example.com"]
 ["Ada"]
 true
+["Bob"]
+[false,true]
+él|lo
+true

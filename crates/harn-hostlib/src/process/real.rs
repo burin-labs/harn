@@ -264,7 +264,8 @@ pub(crate) fn prepare_command(
         });
     #[cfg(not(target_os = "linux"))]
     let (program, args) = (&spec.program, spec.args.as_slice());
-    let command = process_sandbox::std_command_for_with_env_state(program, args)
+    let developer_dir = spec.env.get("DEVELOPER_DIR").map(String::as_str);
+    let command = process_sandbox::std_command_for_with_env_state(program, args, developer_dir)
         .map_err(ProcessError::sandbox_setup)?;
     let prepared = prepare_command_from(spec, cleanup_token, command)?;
     #[cfg(target_os = "linux")]

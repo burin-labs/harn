@@ -129,6 +129,11 @@ impl AcpServer {
                 .err(),
             None => inner.await.err(),
         };
+        if let Some(session_id) = params.get("sessionId").and_then(|value| value.as_str()) {
+            if let Err(error) = harn_vm::agent_sessions::settle_saved_prompt(session_id) {
+                harn_vm::events::log_warn("session.prompt", &error);
+            }
+        }
         if let Some(error) = scope_error {
             let session_id = session_id_param(params).unwrap_or_default();
             self.turn_failed(
@@ -157,19 +162,28 @@ impl AcpServer {
             }
         };
 
-        let prompt = match normalize_acp_prompt(params) {
+        let mut prompt = match normalize_acp_prompt(params) {
             Ok(prompt) => prompt,
             Err(message) => {
                 self.send_prompt_protocol_error(id, &message);
                 return;
             }
         };
-        let prompt_text = prompt.text.clone();
+        let continued_id = save_prompt::continued_message_id(params);
+        let save_on_arrival = match save_prompt::save_on_arrival(params, &prompt) {
+            Ok(save) => save,
+            Err(message) => {
+                self.send_prompt_protocol_error(id, &message);
+                return;
+            }
+        };
         if let Some(boundary_id) = prompt.correlation.message_id.as_deref() {
             if let Some(session) = self.sessions.get(&session_id) {
                 if session.workspace_checkpoint {
                     match session.checkpoint_tracking.contains(boundary_id) {
                         Ok(false) => {}
+                        // The boundary before the message's first turn stays.
+                        Ok(true) if continued_id.is_some() => {}
                         Ok(true) => {
                             self.send_prompt_protocol_error(
                                 id,
@@ -263,6 +277,40 @@ impl AcpServer {
                     return;
                 }
             };
+        if let Some(message_id) = &continued_id {
+            let saved = store_scope
+                .run(harn_vm::continue_saved_prompt(&session_id, message_id))
+                .await;
+            match saved {
+                Ok(content) => save_prompt::take_content(&mut prompt, content),
+                Err(error) => {
+                    self.send_prompt_error(id, &error.to_string());
+                    return;
+                }
+            }
+        }
+        let prompt_text = prompt.text.clone();
+        if let Some((message_id, content)) = save_on_arrival {
+            let saved = store_scope
+                .run(harn_vm::save_prompt_on_arrival(
+                    &session_id,
+                    &message_id,
+                    &content,
+                ))
+                .await;
+            // The agent loop still saves a prompt this step could not.
+            let left = match saved {
+                Ok(harn_vm::PromptSave::Saved | harn_vm::PromptSave::AlreadySaved) => None,
+                Ok(harn_vm::PromptSave::Left(reason)) => Some(reason.to_string()),
+                Err(error) => Some(error.to_string()),
+            };
+            if let Some(reason) = left {
+                harn_vm::events::log_warn(
+                    "session.prompt",
+                    &format!("prompt `{message_id}` was not saved on arrival: {reason}"),
+                );
+            }
+        }
         let host_responder = if let Some(binder) = self.host_responder.clone() {
             let bind_root = project_root.clone();
             let binding =
@@ -386,7 +434,6 @@ impl AcpServer {
             None => (prompt_text.clone(), None),
         };
         let prompt_text = effective_prompt;
-        let mut prompt = prompt;
         if prompt_text != prompt.text {
             retarget_prompt_text(&mut prompt, prompt_text.clone());
         }
@@ -487,6 +534,7 @@ impl AcpServer {
                     .checkpoint_tracking;
                 match tracking.reserve(boundary_id) {
                     Ok(true) => checkpoint_reserved = true,
+                    Ok(false) if continued_id.is_some() => {}
                     Ok(false) => tracking.fail(
                         boundary_id,
                         "messageId was already used by this checkpoint lineage".to_string(),

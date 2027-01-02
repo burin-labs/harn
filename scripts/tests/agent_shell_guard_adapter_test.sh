@@ -158,6 +158,20 @@ for cwd_caller in "$cwd_repo" "$cwd_repo/scripts/tests"; do
     exit 1
   fi
 done
+# The adapter measures which commands git builds in. A value inherited from the
+# environment must not turn an alias into one of them.
+inherited_builtins="$(
+  cd "$cwd_repo" && printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git save"}}' \
+    | HARN_EXT_SHELL_GUARD_GIT_BUILTINS=save GIT_CONFIG_COUNT=1 \
+      GIT_CONFIG_KEY_0=alias.save GIT_CONFIG_VALUE_0='stash push' cwd_guard
+)"
+if [[ "$inherited_builtins" != *'"permissionDecision":"deny"'* ]] \
+  || [[ "$inherited_builtins" == *'timed out'* ]]; then
+  echo "adapter trusted an inherited list of git commands" >&2
+  printf '%s\n' "$inherited_builtins" >&2
+  exit 1
+fi
+
 # A lookup git cannot complete is a guard fault, never a stash refusal.
 cwd_fault="$(printf '%s' '{"tool_name":"Bash","tool_input":{"command":"git -C /nonexistent-guard-target s"}}' | cwd_guard)"
 if [[ "$cwd_fault" != *'"permissionDecision":"deny"'* ]] \
@@ -165,6 +179,42 @@ if [[ "$cwd_fault" != *'"permissionDecision":"deny"'* ]] \
   || [[ "$cwd_fault" == *'is refused: the stash list'* ]]; then
   echo "adapter reported an alias lookup fault as a stash refusal" >&2
   printf '%s\n' "$cwd_fault" >&2
+  exit 1
+fi
+
+# The git processes the policy starts can fail where the adapter's own git works.
+# The adapter's list of builtin commands then has to decide about a redirected
+# `git commit`. The guard only reads these commands; no shell runs them.
+mkdir -p "$fixture_root/alias-blind-bin"
+cat >"$fixture_root/alias-blind-bin/git" <<SH
+#!/bin/sh
+mkdir "$fixture_root/alias-blind-bin/asked" 2>/dev/null \\
+  || { echo "fatal: aliases are unreadable here" >&2; exit 128; }
+exec "$(command -v git)" "\$@"
+SH
+chmod +x "$fixture_root/alias-blind-bin/git"
+alias_blind_guard() {
+  rm -rf "$fixture_root/alias-blind-bin/asked"
+  printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$1" \
+    | (cd "$cwd_repo" && PATH="$fixture_root/alias-blind-bin:$PATH" cwd_guard)
+}
+blind_alias="$(alias_blind_guard 'git unlisted-name > /tmp/out.log 2>&1')"
+if [[ "$blind_alias" != *'aliases are unreadable here'* ]]; then
+  echo "the fixture's git did not stand in for one that cannot read its aliases" >&2
+  printf '%s\n' "$blind_alias" >&2
+  exit 1
+fi
+blind_commit="$(alias_blind_guard "git commit -m '[CI] Bind checks to immutable sources' > /tmp/commit.log 2>&1")"
+if [[ -n "$blind_commit" ]]; then
+  echo "adapter refused a redirected git commit because aliases were unreadable" >&2
+  printf '%s\n' "$blind_commit" >&2
+  exit 1
+fi
+blind_stash="$(alias_blind_guard 'git stash push -m probe > /tmp/stash.log 2>&1')"
+if [[ "$blind_stash" != *'"permissionDecision":"deny"'* ]] \
+  || [[ "$blind_stash" != *'is refused: the stash list'* ]]; then
+  echo "adapter did not refuse a redirected stash write while aliases were unreadable" >&2
+  printf '%s\n' "$blind_stash" >&2
   exit 1
 fi
 

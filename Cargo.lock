@@ -3269,7 +3269,7 @@ dependencies = [
 
 [[package]]
 name = "harn-aws-config"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "aws-credential-types",
  "aws-runtime",
@@ -3303,7 +3303,7 @@ dependencies = [
 
 [[package]]
 name = "harn-builtin-macros"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-builtin-meta",
  "harn-builtin-registry",
@@ -3316,14 +3316,14 @@ dependencies = [
 
 [[package]]
 name = "harn-builtin-meta"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-source-fingerprint-build",
 ]
 
 [[package]]
 name = "harn-builtin-registry"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-builtin-meta",
  "harn-source-fingerprint-build",
@@ -3331,7 +3331,7 @@ dependencies = [
 
 [[package]]
 name = "harn-builtins"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "aes-gcm",
  "arcstr",
@@ -3388,7 +3388,7 @@ dependencies = [
 
 [[package]]
 name = "harn-capability-contracts"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-builtin-macros",
  "harn-builtin-meta",
@@ -3400,7 +3400,7 @@ dependencies = [
 
 [[package]]
 name = "harn-cli"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "async-trait",
  "axum",
@@ -3495,7 +3495,7 @@ dependencies = [
 
 [[package]]
 name = "harn-cli-aot-gen"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-modules",
  "harn-parser",
@@ -3513,7 +3513,7 @@ dependencies = [
 
 [[package]]
 name = "harn-clock"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "async-trait",
  "parking_lot 0.13.0",
@@ -3524,7 +3524,7 @@ dependencies = [
 
 [[package]]
 name = "harn-dap"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "arcstr",
  "harn-modules",
@@ -3541,7 +3541,7 @@ dependencies = [
 
 [[package]]
 name = "harn-execution-policy"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-glob",
  "memchr",
@@ -3556,14 +3556,14 @@ dependencies = [
 
 [[package]]
 name = "harn-flock"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "harn-flow"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -3591,7 +3591,7 @@ dependencies = [
 
 [[package]]
 name = "harn-fmt"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-lexer",
  "harn-parser",
@@ -3612,14 +3612,14 @@ dependencies = [
 
 [[package]]
 name = "harn-glob"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "globset",
 ]
 
 [[package]]
 name = "harn-grammars"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "cc",
  "hex",
@@ -3660,7 +3660,7 @@ dependencies = [
 
 [[package]]
 name = "harn-guard"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-modules",
  "harn-vm",
@@ -3676,7 +3676,7 @@ dependencies = [
 
 [[package]]
 name = "harn-hostlib"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "arcstr",
  "async-trait",
@@ -3738,7 +3738,7 @@ dependencies = [
 
 [[package]]
 name = "harn-ir"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-builtin-meta",
  "harn-builtin-registry",
@@ -3749,7 +3749,7 @@ dependencies = [
 
 [[package]]
 name = "harn-kernel"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "arcstr",
  "blake3",
@@ -3769,11 +3769,11 @@ dependencies = [
 
 [[package]]
 name = "harn-languages"
-version = "0.10.206"
+version = "0.10.207"
 
 [[package]]
 name = "harn-lexer"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-source-fingerprint-build",
  "serde",
@@ -3781,7 +3781,7 @@ dependencies = [
 
 [[package]]
 name = "harn-lint"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-builtin-meta",
  "harn-fmt",
@@ -3802,7 +3802,7 @@ dependencies = [
 
 [[package]]
 name = "harn-llm"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "arcstr",
  "harn-builtin-macros",
@@ -3830,7 +3830,7 @@ dependencies = [
 
 [[package]]
 name = "harn-lsp"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-builtin-meta",
  "harn-capability-contracts",
@@ -3859,7 +3859,7 @@ dependencies = [
 
 [[package]]
 name = "harn-makefile"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "serde",
  "shell-words",
@@ -3867,7 +3867,7 @@ dependencies = [
 
 [[package]]
 name = "harn-mcp-compat"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "axum",
  "harn-modules",
@@ -3883,7 +3883,7 @@ dependencies = [
 
 [[package]]
 name = "harn-modules"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "blake3",
  "croner",
@@ -3906,7 +3906,7 @@ dependencies = [
 
 [[package]]
 name = "harn-opcode-macros"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3915,7 +3915,7 @@ dependencies = [
 
 [[package]]
 name = "harn-orchestration"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-clock",
  "harn-execution-policy",
@@ -3943,7 +3943,7 @@ dependencies = [
 
 [[package]]
 name = "harn-package"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "base64 0.23.1",
  "chrono-tz",
@@ -3983,7 +3983,7 @@ dependencies = [
 
 [[package]]
 name = "harn-parser"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-builtin-macros",
  "harn-builtin-meta",
@@ -4012,11 +4012,11 @@ dependencies = [
 
 [[package]]
 name = "harn-prompt-syntax"
-version = "0.10.206"
+version = "0.10.207"
 
 [[package]]
 name = "harn-provider-catalog"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "chrono",
  "harn-clock",
@@ -4031,7 +4031,7 @@ dependencies = [
 
 [[package]]
 name = "harn-rules"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-hostlib",
  "harn-modules",
@@ -4047,7 +4047,7 @@ dependencies = [
 
 [[package]]
 name = "harn-rules-hostlib"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-builtin-meta",
  "harn-fmt",
@@ -4063,7 +4063,7 @@ dependencies = [
 
 [[package]]
 name = "harn-runtime"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-builtins",
  "harn-flow",
@@ -4072,11 +4072,11 @@ dependencies = [
 
 [[package]]
 name = "harn-secret-catalog"
-version = "0.10.206"
+version = "0.10.207"
 
 [[package]]
 name = "harn-serve"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "arcstr",
  "async-compression",
@@ -4133,7 +4133,7 @@ dependencies = [
 
 [[package]]
 name = "harn-session-store"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -4158,7 +4158,7 @@ dependencies = [
 
 [[package]]
 name = "harn-signals"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-flock",
  "hex",
@@ -4173,21 +4173,21 @@ dependencies = [
 
 [[package]]
 name = "harn-skills"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "harn-source-fingerprint"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "sha2-const",
 ]
 
 [[package]]
 name = "harn-source-fingerprint-build"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-source-fingerprint",
  "serde_json",
@@ -4197,7 +4197,7 @@ dependencies = [
 
 [[package]]
 name = "harn-sqlite"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-flock",
  "rusqlite",
@@ -4207,7 +4207,7 @@ dependencies = [
 
 [[package]]
 name = "harn-stdlib"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-stdlib-catalog",
  "tempfile",
@@ -4216,7 +4216,7 @@ dependencies = [
 
 [[package]]
 name = "harn-stdlib-artifacts"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-runtime",
  "harn-stdlib",
@@ -4229,11 +4229,11 @@ dependencies = [
 
 [[package]]
 name = "harn-stdlib-catalog"
-version = "0.10.206"
+version = "0.10.207"
 
 [[package]]
 name = "harn-stdlib-compiler"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-builtin-macros",
  "harn-builtin-meta",
@@ -4245,7 +4245,7 @@ dependencies = [
 
 [[package]]
 name = "harn-terminal"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "portable-pty",
  "serde",
@@ -4255,7 +4255,7 @@ dependencies = [
 
 [[package]]
 name = "harn-test-runner"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-lexer",
  "harn-modules",
@@ -4267,7 +4267,7 @@ dependencies = [
 
 [[package]]
 name = "harn-vm"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "apple-native-keyring-store",
  "arcstr",
@@ -4405,7 +4405,7 @@ dependencies = [
 
 [[package]]
 name = "harn-vm-core"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "arcstr",
  "base64 0.23.1",
@@ -4474,7 +4474,7 @@ dependencies = [
 
 [[package]]
 name = "harn-wasm"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "harn-kernel",
  "serde_json",
@@ -9376,7 +9376,7 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-harn"
-version = "0.10.206"
+version = "0.10.207"
 dependencies = [
  "cc",
  "serde_json",
@@ -11262,9 +11262,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "6.10.0"
+version = "6.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "864b30029321e952c93213b115aa6d5f66380f0ae60d2b754acabcf5917cec74"
+checksum = "fd203c4e2f4b1ab4d0f23aa334d6efccbddb6d2b749602c57cf8a851a8fdc28f"
 dependencies = [
  "async-trait",
  "bitflags 2.13.2",
@@ -11282,7 +11282,7 @@ dependencies = [
  "zbus_macros",
  "zbus_utils",
  "zcheapstr",
- "zocket 0.2.2",
+ "zocket",
  "zruntime 0.3.1",
 ]
 
@@ -11299,9 +11299,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "6.11.1"
+version = "6.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "681247bdd0bae41f81cf1de7e53b4560b9d561fc9e40864ddab890b4f2cf1ba4"
+checksum = "bb4adef236520c0d218d9fa3bb383b48298a1b7e4985adca4c1645abf30065c5"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -11311,9 +11311,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_utils"
-version = "6.2.2"
+version = "6.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c5b2310dfa134c532b09cb7449ff9ffa9eae99b4bbfb405dc65d8a9e1dce0e9b"
+checksum = "3cdf7a966acbc1cdf6692f6c11bab4d3a014a0048f5c7bdd35cfe31a2be7c7b4"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -11458,16 +11458,6 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zocket"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "17f93525a9098423fbb5e6106aec63a65c00ef72ead7e25b8c494b68ba6ce66c"
-dependencies = [
- "libc",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "zocket"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be8eafa6d56f6eb4297814ce6df32f8a08a4f48a045e6afcc64704ef7c5cb291"
@@ -11499,7 +11489,7 @@ dependencies = [
  "futures-io",
  "libc",
  "windows-sys 0.101.0",
- "zocket 0.3.0",
+ "zocket",
 ]
 
 [[package]]

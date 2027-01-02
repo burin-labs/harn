@@ -82,7 +82,6 @@ pub mod verdict;
 pub mod workspace_checkpoint;
 pub mod workspace_runtime_paths;
 
-mod json;
 #[cfg(all(test, feature = "grammars-all"))]
 mod language_agreement_tests;
 mod registry;
