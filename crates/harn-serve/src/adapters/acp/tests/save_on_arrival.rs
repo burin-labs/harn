@@ -583,6 +583,10 @@ async fn turn(
         params["prompt"] = serde_json::json!([]);
     }
     std::fs::write(served.dir.path().join("show-request"), "").expect("marker");
+    // The pipeline writes down what the model was given.
+    let may_write = serde_json::json!({"sessionId": served.session_id, "modeId": "code"});
+    let mode = served.send("session/set_mode", may_write).await;
+    assert!(mode["error"].is_null(), "{mode}");
     params["sessionId"] = served.session_id.clone().into();
     let answered = served.send("session/prompt", params).await;
     assert_eq!(answered["result"]["stopReason"], "end_turn", "{answered}");
