@@ -436,7 +436,7 @@ impl ConcurrentSessionControls {
         output: &AcpOutput,
     ) -> bool {
         let params = &msg["params"];
-        if msg["method"] != "session/truncate" || !params["messageId"].is_string() {
+        if msg["method"] != "session/truncate" || !truncates_at_message(params) {
             return false;
         }
         let id = &msg["id"];
@@ -447,7 +447,7 @@ impl ConcurrentSessionControls {
             .and_then(|session_id| self.registered_control(&session_id))
             .is_some_and(|control| control.cancellation.can_preempt_live_control(false));
         if running && !id.is_null() {
-            let message = "session/truncate: a turn is running; cancel it before removing a prompt";
+            let message = "session/truncate: a turn is running; cancel it before removing messages";
             send_routed_error(output, id, -32000, message);
         }
         running
@@ -980,14 +980,19 @@ pub(super) fn preempt_session_interruption(
                 true
             }
         }
-        // Removing an unanswered prompt by its id never cancels a turn.
-        Some("session/truncate") if params["messageId"].is_string() => false,
+        Some("session/truncate") if truncates_at_message(params) => false,
         Some("session/truncate" | "session/close" | "session/stop") => {
             mark_cancelled_session(cancellations, params);
             false
         }
         _ => false,
     }
+}
+
+/// Whether a `session/truncate` names its place by a message. Unlike a count,
+/// such a request never cancels a turn.
+fn truncates_at_message(params: &serde_json::Value) -> bool {
+    params["messageId"].is_string() || params["beforeMessageId"].is_string()
 }
 
 /// One `session/set_budget` control frame.

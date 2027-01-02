@@ -13,10 +13,23 @@ pipeline default(harness: Harness) {
   if prompt == "refuse" {
     harness.agent.register_session_hook("user_prompt_submit", { _ -> {block: true, reason: "refused"} })
   }
+  if prompt == "stop halfway" {
+    const tools = tool_define(tool_registry(), "inspect", "Inspect a path.", {
+      handler: { _args -> "looked" },
+      parameters: {},
+      returns: {type: "string"},
+      annotations: {kind: "read", side_effect_level: "read_only"},
+    })
+    agent_loop(harness, prompt, nil, {provider: "mock", model: "served-proof", tools: tools, tool_format: "native"})
+    return
+  }
   const options = {provider: "mock", model: "served-proof"}
   const content = harness.runtime.prompt_content()
   const attached = if len(content) > 1 { {initial_user_content: content} } else { {} }
   agent_loop(harness, prompt, nil, options + attached)
+  if harness.fs.exists("show-request") {
+    harness.stdio.println("requests:" + json_stringify(harness.llm.mock_calls()))
+  }
 }
 "#;
 
@@ -26,6 +39,7 @@ struct Served {
     response_rx: mpsc::UnboundedReceiver<String>,
     session_id: String,
     next_id: u64,
+    printed: String,
 }
 
 impl Served {
@@ -68,6 +82,7 @@ impl Served {
             response_rx,
             session_id,
             next_id: 1,
+            printed: String::new(),
         }
     }
 
@@ -100,6 +115,10 @@ impl Served {
             .expect("send request");
         loop {
             let message = recv_json(&mut self.response_rx).await;
+            let update = &message["params"]["update"];
+            if update["sessionUpdate"] == "agent_message_chunk" {
+                self.printed += update["content"]["text"].as_str().unwrap_or_default();
+            }
             if message["method"] == "host/capabilities" {
                 reply_empty_result(&self.request_tx, &message);
             } else if message["id"] == id {
@@ -119,6 +138,39 @@ impl Served {
         let resumed = self.send("session/resume", params).await;
         assert!(resumed["result"].is_object(), "{resumed}");
         resumed["result"]["unansweredMessageId"].clone()
+    }
+
+    async fn cut_before(&mut self, message_id: &str) -> serde_json::Value {
+        let params =
+            serde_json::json!({"sessionId": self.session_id, "beforeMessageId": message_id});
+        self.send("session/truncate", params).await
+    }
+
+    /// Send `text` under `message_id`, and return the user messages the model
+    /// was given for it.
+    async fn given_for(&mut self, text: &str, message_id: &str) -> String {
+        let marker = self.dir.path().join("show-request");
+        std::fs::write(&marker, "").expect("marker");
+        self.printed.clear();
+        let params = serde_json::json!({"messageId": message_id});
+        let answered = self.prompt(text, params).await;
+        assert_eq!(answered["result"]["stopReason"], "end_turn", "{answered}");
+        std::fs::remove_file(&marker).expect("remove marker");
+        self.seen().to_string()
+    }
+
+    /// The user messages of the last request the model was given.
+    fn seen(&self) -> serde_json::Value {
+        let (_, calls) = self.printed.split_once("requests:").expect("the requests");
+        let mut calls = serde_json::Deserializer::from_str(calls).into_iter();
+        let calls: serde_json::Value = calls.next().expect("requests").expect("valid JSON");
+        let last = calls
+            .as_array()
+            .and_then(|calls| calls.last())
+            .expect("a request");
+        let messages = last["messages"].as_array().expect("messages");
+        let mine = messages.iter().filter(|message| message["role"] == "user");
+        mine.map(|message| message["content"].clone()).collect()
     }
 
     /// How many replies of the model are stored.
@@ -430,6 +482,80 @@ async fn only_an_unanswered_prompt_is_named_and_removed() {
     .await;
 }
 
+/// What the model says next, in order.
+fn answer_with(replies: Vec<serde_json::Value>) {
+    let replies = replies.into_iter().map(|mut reply| {
+        reply["model"] = "served-proof".into();
+        reply["provider"] = "mock".into();
+        harn_vm::llm::parse_llm_mock_value(&reply).expect("mock reply")
+    });
+    harn_vm::llm::install_cli_llm_mocks(replies.collect());
+}
+
+/// A client sends a message anew by cutting the history back to before it. The
+/// model then knows the message once and nothing that came after it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_history_is_cut_before_any_message() {
+    let _reset = isolate();
+    harn_clock::test_support::with_local_tasks(async {
+        for restart in [false, true] {
+            answer_with(vec![serde_json::json!({"text": "all done"}); 4]);
+            let mut served = Served::start().await;
+            for (id, text) in [("m1", "apple"), ("m2", "banana"), ("m3", "cherry")] {
+                let params = serde_json::json!({"messageId": id});
+                let answered = served.prompt(text, params).await;
+                assert_eq!(answered["result"]["stopReason"], "end_turn", "{answered}");
+            }
+            if restart {
+                served = served.restart().await;
+            }
+            let refused = served.cut_before("unknown").await;
+            let reason = refused["error"]["message"].as_str().unwrap_or_default();
+            assert!(reason.contains("no message `unknown`"), "{refused}");
+
+            // An answered message in the middle goes with everything behind it.
+            let cut = served.cut_before("m2").await;
+            assert!(
+                cut["result"]["removedTurnCount"].as_u64() >= Some(4),
+                "{cut}"
+            );
+            if restart {
+                served = served.restart().await;
+            }
+            let given = served.given_for("banana", "m4").await;
+            let times = ["apple", "banana", "cherry"].map(|word| given.matches(word).count());
+            assert_eq!(times, [1, 1, 0], "{given}");
+
+            // A turn that used a tool and then failed leaves half an answer.
+            answer_with(vec![
+                serde_json::json!({"tool_calls": [{"name": "inspect", "arguments": {}}]}),
+                serde_json::json!({"error": {"category": "auth", "message": "refused"}}),
+            ]);
+            let params = serde_json::json!({"messageId": "m5"});
+            let halfway = served.prompt("stop halfway", params).await;
+            assert_eq!(served.replies().await, 5, "{halfway}");
+            if restart {
+                served = served.restart().await;
+            }
+            let refused = served.take_back("m5").await;
+            assert!(
+                refused["error"].is_object(),
+                "it has part of a reply: {refused}"
+            );
+            let cut = served.cut_before("m5").await;
+            assert!(
+                cut["result"]["removedTurnCount"].as_u64() >= Some(2),
+                "{cut}"
+            );
+            answer_with(vec![serde_json::json!({"text": "all done"})]);
+            let given = served.given_for("go on", "m6").await;
+            let times = ["banana", "stop halfway", "go on"].map(|word| given.matches(word).count());
+            assert_eq!(times, [1, 0, 1], "{given}");
+        }
+    })
+    .await;
+}
+
 /// A refused removal must not cost the turn that is running.
 #[tokio::test(flavor = "current_thread")]
 async fn a_removal_during_a_turn_is_refused_and_the_turn_finishes() {
@@ -438,7 +564,6 @@ async fn a_removal_during_a_turn_is_refused_and_the_turn_finishes() {
         let mut served = Served::start().await;
         let request = |id: u64, method: &str, mut params: serde_json::Value| {
             params["sessionId"] = served.session_id.clone().into();
-            params["messageId"] = "m1".into();
             let message = serde_json::json!({
                 "jsonrpc": "2.0", "id": id, "method": method, "params": params,
             });
@@ -448,7 +573,7 @@ async fn a_removal_during_a_turn_is_refused_and_the_turn_finishes() {
         request(
             50,
             "session/prompt",
-            serde_json::json!({"prompt": prompt, "saveOnArrival": true}),
+            serde_json::json!({"prompt": prompt, "messageId": "m1", "saveOnArrival": true}),
         );
         // The turn waits for this answer, so it is running until it gets one.
         let question = loop {
@@ -458,15 +583,17 @@ async fn a_removal_during_a_turn_is_refused_and_the_turn_finishes() {
             }
             assert_ne!(message["id"], 50, "the turn ended early: {message}");
         };
-        request(51, "session/truncate", serde_json::json!({}));
-        let refused = loop {
-            let message = recv_json(&mut served.response_rx).await;
-            if message["id"] == 51 {
-                break message;
-            }
-        };
-        let reason = refused["error"]["message"].as_str().unwrap_or_default();
-        assert!(reason.contains("a turn is running"), "{refused}");
+        for (id, place) in [(51, "messageId"), (52, "beforeMessageId")] {
+            request(id, "session/truncate", serde_json::json!({place: "m1"}));
+            let refused = loop {
+                let message = recv_json(&mut served.response_rx).await;
+                if message["id"] == id {
+                    break message;
+                }
+            };
+            let reason = refused["error"]["message"].as_str().unwrap_or_default();
+            assert!(reason.contains("a turn is running"), "{refused}");
+        }
 
         reply_empty_result(&served.request_tx, &question);
         let answered = loop {
