@@ -33,7 +33,7 @@ pub(crate) use run_preparation::{
 pub(crate) use saved_prompt::open_run;
 pub use saved_prompt::{
     continue_saved_prompt, save_prompt, save_prompt_on_arrival, save_prompt_unopened, PromptSave,
-    UnopenedSession,
+    UnopenedSession, WaitingPrompt,
 };
 pub(crate) use saved_prompt::{withdraw_refused_prompt, SavedPrompt};
 pub(crate) use workspace_roots::add_workspace_root_verified_persisted;

@@ -101,6 +101,17 @@ pub enum UnopenedSession<'a> {
     Stored(&'a str),
 }
 
+/// A prompt that waits in the store for its turn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct WaitingPrompt {
+    /// The message's identity in the session's history, as
+    /// `historySourceEventId` names it to clients.
+    pub source_event_id: String,
+    /// False when an earlier call had saved it.
+    pub newly_saved: bool,
+}
+
 /// Save a prompt to a session that isn't open and start nothing. `prompt` holds
 /// the content blocks of a `session/prompt`, whose turn continues the message
 /// later under the same `message_id`. Saving it again changes nothing, and the
@@ -115,7 +126,7 @@ pub async fn save_prompt_unopened(
     session: UnopenedSession<'_>,
     message_id: &str,
     prompt: &[serde_json::Value],
-) -> Result<PromptSave, VmError> {
+) -> Result<WaitingPrompt, VmError> {
     if message_id.trim().is_empty() {
         return Err(VmError::Runtime(
             "save prompt: the message id is empty".into(),
@@ -138,16 +149,21 @@ pub async fn save_prompt_unopened(
     scope
         .run(async {
             let state_dir = session_store::canonical_store_state_dir(None)?;
-            let target = match lock_target(session_id, state_dir, None, may_create).await? {
-                Ok(target) => target,
-                Err(reason) => return Ok(PromptSave::Left(reason)),
-            };
+            let target = lock_target(session_id, state_dir, None, may_create)
+                .await?
+                .map_err(|reason| VmError::Runtime(format!("save prompt: {reason}")))?;
             match store_prompt(&target, session_id, message_id, &content).await? {
-                Stored::Now(_) => Ok(PromptSave::Saved),
+                Stored::Now(saved) => Ok(WaitingPrompt {
+                    source_event_id: saved.prompt.source_event_id,
+                    newly_saved: true,
+                }),
                 Stored::Before(saved)
                     if crate::agent_sessions::prompt_says(saved.message.clone(), &content) =>
                 {
-                    Ok(PromptSave::AlreadySaved)
+                    Ok(WaitingPrompt {
+                        source_event_id: saved.source_event_id,
+                        newly_saved: false,
+                    })
                 }
                 Stored::Before(_) => Err(other_content(message_id)),
             }

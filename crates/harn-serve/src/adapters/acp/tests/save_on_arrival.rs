@@ -574,12 +574,9 @@ async fn turn(
         let scope =
             harn_vm::SessionStoreScope::resolve(served.dir.path(), &launcher).expect("store scope");
         let session = harn_vm::UnopenedSession::New("chosen-by-the-host");
-        for expected in [
-            harn_vm::PromptSave::Saved,
-            harn_vm::PromptSave::AlreadySaved,
-        ] {
+        for newly_saved in [true, false] {
             let saved = harn_vm::save_prompt_unopened(&scope, session, "m1", blocks).await;
-            assert_eq!(saved.expect("save"), expected);
+            assert_eq!(saved.expect("save").newly_saved, newly_saved);
         }
         served = served.restart().await;
         assert_eq!(served.unanswered().await, "m1");

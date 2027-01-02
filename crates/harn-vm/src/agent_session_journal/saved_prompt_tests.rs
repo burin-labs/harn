@@ -498,7 +498,7 @@ impl Project {
         session: UnopenedSession<'_>,
         id: &str,
         prompt: Value,
-    ) -> Result<PromptSave, VmError> {
+    ) -> Result<WaitingPrompt, VmError> {
         let blocks = prompt.as_array().expect("content blocks");
         save_prompt_unopened(&self.scope, session, id, blocks).await
     }
@@ -515,8 +515,15 @@ async fn a_prompt_saved_to_an_unopened_session_is_one_message_when_its_run_opens
 
     let first = project.save_unopened(new, "m1", words("hello")).await;
     let again = project.save_unopened(new, "m1", words("hello")).await;
-    assert_eq!(first.unwrap(), PromptSave::Saved);
-    assert_eq!(again.unwrap(), PromptSave::AlreadySaved);
+    let (first, again) = (first.unwrap(), again.unwrap());
+    assert!(first.newly_saved && !again.newly_saved);
+    assert_eq!(first.source_event_id, again.source_event_id);
+    let rows = project.rows().await;
+    let row = rows
+        .iter()
+        .find(|row| row.kind == SessionEventKind::Message);
+    let named = row.and_then(|row| row.headers.get("source_event_id"));
+    assert_eq!(named, Some(&first.source_event_id));
     let error = project.save_unopened(new, "m1", words("other")).await;
     let error = error.unwrap_err().to_string();
     assert!(error.contains("other content"), "{error}");
@@ -583,7 +590,8 @@ async fn a_deleted_unopened_session_is_not_created_again() {
         .save_unopened(stored, "m2", words("still there?"))
         .await;
 
-    assert_eq!(saved.unwrap(), PromptSave::Left("the session was deleted"));
+    let error = saved.unwrap_err().to_string();
+    assert!(error.contains("the session was deleted"), "{error}");
     assert!(matches!(
         project.store().describe(SESSION).await,
         Err(harn_session_store::StoreError::NotFound(_))
