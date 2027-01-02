@@ -125,7 +125,7 @@ fn detect_python_test_command(root: &Path, commands: &mut BTreeMap<String, Strin
             commands.insert(preferred_command.to_string(), preferred_label.to_string());
             return;
         }
-        if let Ok(content) = fs::read_to_string(entry.path()) {
+        if let Ok(content) = harn_vm::process_sandbox::read_open_text(entry.path()) {
             if content.contains("import pytest") || content.contains("from pytest") {
                 commands.insert(preferred_command.to_string(), preferred_label.to_string());
                 return;
@@ -136,7 +136,7 @@ fn detect_python_test_command(root: &Path, commands: &mut BTreeMap<String, Strin
 
 fn detect_dart_test_command(root: &Path, commands: &mut BTreeMap<String, String>) {
     let pubspec = root.join("pubspec.yaml");
-    let content = match fs::read_to_string(&pubspec) {
+    let content = match harn_vm::process_sandbox::read_open_text(&pubspec) {
         Ok(c) => c,
         Err(_) => return,
     };
@@ -167,7 +167,7 @@ fn detect_dotnet_test_command(root: &Path, commands: &mut BTreeMap<String, Strin
 
 fn detect_ruby_test_command(root: &Path, commands: &mut BTreeMap<String, String>) {
     let gemfile = root.join("Gemfile");
-    if let Ok(content) = fs::read_to_string(gemfile) {
+    if let Ok(content) = harn_vm::process_sandbox::read_open_text(gemfile) {
         if content.contains("rspec") {
             commands.insert(
                 "bundle exec rspec".to_string(),
@@ -258,7 +258,7 @@ pub fn detect_code_patterns(files: &[FileRecord], root: &Path) -> Vec<String> {
             continue;
         }
         let abs = root.join(&file.relative_path);
-        let content = match fs::read_to_string(&abs) {
+        let content = match harn_vm::process_sandbox::read_open_text(&abs) {
             Ok(c) => c,
             Err(_) => continue,
         };

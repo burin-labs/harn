@@ -23,15 +23,16 @@ pub use crate::stdlib::sandbox::{
     active_backend_available, active_backend_filesystem_available,
     active_backend_filesystem_mechanism, active_backend_mechanism, active_backend_mechanism_limits,
     active_backend_name, active_workspace_process_env, apply_active_rustc_wrapper_policy,
-    apply_active_rustc_wrapper_policy_for_command, check_fs_path_scope,
-    check_git_metadata_path_scope, command_output, conformance, deterministic_message_locale_env,
-    enforce_process_cwd, enforcement, host_confinement, host_contains_process_reads,
-    infer_process_sandbox_mechanism, is_process_sandbox_signal, is_workspace_runtime_directory,
-    prepare_active_rustc_wrapper_for_command, process_spawn_error, process_violation_error,
-    push_process_sandbox_scope, render_policy_root, rustc_wrapper, scoped_mutation_target,
-    session_std_command, session_tokio_command, std_command_for, std_command_for_with_env_state,
-    tokio_command_for, tokio_command_for_with_env_state, validate_command_environment,
-    workspace_local_tmpdir, FsAccess, HostProtectionGap, ProcessCommandConfig,
+    apply_active_rustc_wrapper_policy_for_command, check_closed_path, check_fs_path_scope,
+    check_git_metadata_path_scope, command_output, conformance, denied_pattern_limit,
+    deterministic_message_locale_env, enforce_process_cwd, enforcement, host_confinement,
+    host_contains_process_reads, infer_process_sandbox_mechanism, is_process_sandbox_signal,
+    is_workspace_runtime_directory, prepare_active_rustc_wrapper_for_command, process_spawn_error,
+    process_violation_error, push_process_sandbox_scope, read_open_file, read_open_text,
+    render_policy_root, rustc_wrapper, scoped_mutation_target, session_std_command,
+    session_tokio_command, std_command_for, std_command_for_with_env_state, tokio_command_for,
+    tokio_command_for_with_env_state, validate_command_environment, workspace_local_tmpdir,
+    ClosedPaths, FsAccess, HostProtectionGap, PatternLimit, ProcessCommandConfig,
     ProcessSandboxAssessment, ProcessSandboxDenialReporting, ProcessSandboxGrants,
     ProcessSandboxMechanism, ProcessSandboxNetwork, ProcessSandboxOperation, ProcessSandboxRefusal,
     ProcessSandboxReport, ProcessSandboxReportingContext, ProcessSandboxScope,
@@ -43,6 +44,7 @@ pub use crate::stdlib::sandbox::{
 pub use crate::stdlib::git_topology::check_repository_metadata_scope;
 pub use crate::stdlib::sandbox::command_output_with_declared_roots;
 pub use crate::stdlib::sandbox::workspace_env::active_workspace_process_env_for;
+pub use crate::stdlib::sandbox::workspace_env::caller_decides;
 pub use crate::stdlib::sandbox::workspace_env::rust_toolchain_homes;
 
 impl ProcessSandboxScope {

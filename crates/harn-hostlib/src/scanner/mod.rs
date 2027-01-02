@@ -434,7 +434,8 @@ fn extract_file(entry: &discover::DiscoveredFile) -> FileExtraction {
 
     // A non-UTF-8 file reads as empty: it is still recorded, with no
     // symbols or imports.
-    let content = std::fs::read_to_string(&entry.absolute_path).unwrap_or_default();
+    let content =
+        harn_vm::process_sandbox::read_open_text(&entry.absolute_path).unwrap_or_default();
     let language = extensions::file_language(&entry.relative_path);
     let (imports, symbols) = match language {
         Some(language) => (

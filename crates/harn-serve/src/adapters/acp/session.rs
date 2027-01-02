@@ -882,11 +882,16 @@ impl AcpServer {
                 }
             };
         let message_id = params.get("messageId").and_then(|value| value.as_str());
-        if keep_first.is_some() == message_id.is_some() {
-            let message = match keep_first {
-                Some(_) => "Pass either keepFirst or messageId, not both",
-                None => "Missing keepFirst or messageId",
-            };
+        let before_message_id = params
+            .get("beforeMessageId")
+            .and_then(|value| value.as_str());
+        let places = [
+            keep_first.is_some(),
+            message_id.is_some(),
+            before_message_id.is_some(),
+        ];
+        if places.into_iter().filter(|given| *given).count() != 1 {
+            let message = "Pass one of keepFirst, messageId and beforeMessageId";
             self.send_error(id, -32602, message);
             return;
         }
@@ -899,7 +904,7 @@ impl AcpServer {
             return;
         };
 
-        if message_id.is_none() {
+        if keep_first.is_some() {
             cancellation.cancel();
         }
         if !harn_vm::agent_sessions::exists(&session_id) {
@@ -933,8 +938,17 @@ impl AcpServer {
             );
             return;
         };
-        let truncated = match message_id {
-            Some(message_id) => {
+        let truncated = match (message_id, before_message_id) {
+            (_, Some(message_id)) => {
+                harn_vm::agent_sessions::truncate_before_message(
+                    &store,
+                    store_dir,
+                    &session_id,
+                    message_id,
+                )
+                .await
+            }
+            (Some(message_id), None) => {
                 harn_vm::agent_sessions::remove_unanswered_prompt(
                     &store,
                     store_dir,
@@ -943,7 +957,7 @@ impl AcpServer {
                 )
                 .await
             }
-            None => {
+            (None, None) => {
                 harn_vm::agent_sessions::truncate_canonical(
                     &store,
                     store_dir,

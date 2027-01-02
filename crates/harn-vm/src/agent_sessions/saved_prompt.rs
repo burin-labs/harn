@@ -329,6 +329,20 @@ pub(super) fn with_event_id(event: VmValue, id: &str) -> VmValue {
     VmValue::dict(event)
 }
 
+/// How many messages stand before the user message `message_id`. The first one
+/// counts, so a message that was stored twice goes as a whole.
+pub(super) fn user_message_place(id: &str, message_id: &str) -> Option<usize> {
+    SESSIONS.with(|sessions| {
+        let sessions = sessions.borrow();
+        list_of(sessions.get(id)?, "messages")?
+            .iter()
+            .position(|message| {
+                text_field(message, "role").as_deref() == Some("user")
+                    && message_id_of(message).as_deref() == Some(message_id)
+            })
+    })
+}
+
 fn list_of(state: &SessionState, key: &str) -> Option<Vec<VmValue>> {
     match state.transcript.as_dict()?.get(key)? {
         VmValue::List(items) => Some(items.iter().cloned().collect()),

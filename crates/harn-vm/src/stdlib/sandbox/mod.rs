@@ -58,11 +58,15 @@ mod backend;
 mod build_command;
 pub mod child_write;
 pub(crate) use build_command::{build_std_command, build_tokio_command};
+pub(crate) mod closed_paths;
 mod command_for;
 pub use command_for::{
     session_std_command, session_tokio_command, std_command_for, std_command_for_with_env_state,
     tokio_command_for, tokio_command_for_with_env_state,
 };
+mod denials;
+pub use closed_paths::{check_closed_path, read_open_file, read_open_text, ClosedPaths};
+pub use denials::{denied_pattern_limit, PatternLimit};
 mod developer_git;
 pub mod enforcement;
 use enforcement::ensure_spawn_enforceable;
@@ -151,6 +155,7 @@ mod replace;
 /// other backends put theirs in the spawn's argv, which survives on its own.
 #[cfg(target_os = "linux")]
 pub use linux::{decode_seccomp_hex, transferable_confinement, TransferableConfinement};
+pub(crate) use refusal::process_sandbox_read_deny_roots;
 pub(crate) use refusal::unavailable;
 pub use refusal::{
     infer_process_sandbox_mechanism, is_process_sandbox_signal, process_violation_error,
@@ -159,7 +164,6 @@ pub use refusal::{
     ProcessSandboxRefusal, ProcessSandboxReport, ProcessSandboxReportingContext, SandboxMechanism,
     SandboxMechanismAvailability, SandboxMechanismUnavailable, SandboxRequirement,
 };
-pub(crate) use refusal::{path_is_denied, process_sandbox_read_deny_roots};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod toolchain_cache;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -252,6 +256,8 @@ pub struct SandboxViolation {
     /// scope for reads, and only the attempted mutation is denied. False
     /// when the path fell outside every configured root entirely.
     pub read_only: bool,
+    /// The denied path or pattern behind the refusal, when one is.
+    pub denied: Option<String>,
 }
 
 impl SandboxViolation {
@@ -259,6 +265,14 @@ impl SandboxViolation {
     /// by [`enforce_fs_path`] so the `harness.fs.*` and hostlib surfaces
     /// reject an out-of-root path identically.
     pub fn message(&self, builtin: &str) -> String {
+        if let Some(rule) = &self.denied {
+            return format!(
+                "sandbox violation: builtin '{builtin}' attempted to {} '{}', which a rule closes or \
+                 which holds something a rule closes: {rule}",
+                self.access.verb(),
+                self.attempted.display(),
+            );
+        }
         if self.read_only {
             return format!(
                 "sandbox violation: builtin '{builtin}' attempted to {} '{}' under a read-only workspace root",

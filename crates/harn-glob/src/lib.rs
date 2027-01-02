@@ -86,6 +86,13 @@ pub fn match_name(pattern: &str, name: &str) -> bool {
     compiled_name_match(pattern, name)
 }
 
+/// The regular expression [`match_name`] tests, or `None` when the pattern does
+/// not parse. It is anchored, matches bytes, and lets `.` match a line break.
+#[must_use]
+pub fn name_regex(pattern: &str) -> Option<String> {
+    compiled(pattern, Separator::Crossed).map(|matcher| matcher.glob().regex().to_string())
+}
+
 /// Whether a flat-name pattern uses glob operators or backslash escaping.
 /// Use this before deriving an exact name matcher from an external identifier.
 #[must_use]

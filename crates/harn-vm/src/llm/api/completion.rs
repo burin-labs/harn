@@ -75,6 +75,7 @@ pub(crate) async fn vm_call_completion_full(
         crate::llm::mock::record_cli_llm_result(&request, &result);
         return Ok(result);
     }
+    crate::llm::cost::check_llm_preflight_budget(opts)?;
     if crate::llm::providers::MockProvider::fixture_active(request.cli_llm_mock_scope) {
         request.emit_reminder_lifecycle();
         let result = crate::llm::mock::mock_llm_response(&request)?;
@@ -493,5 +494,26 @@ mod inference_boundary_tests {
         assert_eq!(facts["origin"], "local");
         assert_eq!(facts["rule"], "inference_boundary.local_only");
         assert_eq!(facts["retryable"], false);
+    }
+
+    #[tokio::test]
+    async fn a_spent_token_ceiling_refuses_a_completion() {
+        let opts = LlmCallOptions {
+            provider: "mock".into(),
+            model: "mock".into(),
+            ..Default::default()
+        };
+        let _budget = crate::llm::install_llm_token_budget_seeded(Some(10), 9);
+        vm_call_completion_full(&opts, "prefix", None)
+            .await
+            .expect("room under the ceiling admits the completion");
+        let _budget = crate::llm::install_llm_token_budget_seeded(Some(10), 10);
+        let refusal = vm_call_completion_full(&opts, "prefix", None)
+            .await
+            .expect_err("nothing is left under the ceiling");
+        assert_eq!(
+            crate::value::error_to_category(&refusal),
+            crate::value::ErrorCategory::BudgetExceeded
+        );
     }
 }

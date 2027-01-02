@@ -1053,6 +1053,22 @@ fn a_native_decision_after_an_unreserved_chat_call_reports_the_admission_refusal
 }
 
 #[test]
+fn a_spent_token_ceiling_refuses_a_native_decision_before_transport() {
+    use crate::llm::admission::{swap_scope, AdmissionScope};
+    let previous = swap_scope(AdmissionScope::default());
+    let _budget = crate::llm::install_llm_token_budget_seeded(Some(10), 10);
+    let (outcome, _, requests) = run_native();
+    crate::llm::set_llm_token_budget(None);
+    let (control, _, control_requests) = run_native();
+    swap_scope(previous);
+    assert_eq!(requests, 0, "the refusal precedes transport");
+    assert_eq!(field(&outcome, "kind"), "budget_cut");
+    assert_eq!(field(&outcome, "limit"), "parent_budget");
+    assert_eq!(field(&control, "kind"), "answered");
+    assert_eq!(control_requests, 1);
+}
+
+#[test]
 fn the_single_boolean_projection_shares_the_evaluator() {
     let args = super::predicate_arguments(&[
         VmValue::String("finding.v1".into()),

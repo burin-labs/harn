@@ -195,6 +195,31 @@
             "read_deny_roots": {
               "$ref": "#/$defs/stringArray"
             },
+            "read_deny_patterns": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["root", "pattern"],
+                "properties": {
+                  "root": { "type": "string" },
+                  "pattern": { "type": "string" }
+                }
+              }
+            },
+            "closed_folders": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path", "except"],
+                "properties": {
+                  "path": { "type": "string" },
+                  "except": { "$ref": "#/$defs/stringArray" },
+                  "commands_only": { "type": "boolean" }
+                }
+              }
+            },
             "allow_tcp_loopback": {
               "type": "boolean"
             },

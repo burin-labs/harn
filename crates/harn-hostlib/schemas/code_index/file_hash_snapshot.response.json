@@ -52,8 +52,8 @@
           },
           "hash_source": {
             "type": "string",
-            "enum": ["indexed", "disk", "missing"],
-            "description": "Whether the current hash reused fresh code-index metadata, read disk bytes, or could not be produced."
+            "enum": ["indexed", "disk", "missing", "closed"],
+            "description": "Whether the current hash reused fresh code-index metadata, read disk bytes, or could not be produced because the file is missing or closed by a rule."
           },
           "size": {
             "type": ["integer", "null"],

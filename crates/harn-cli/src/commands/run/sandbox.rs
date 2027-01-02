@@ -561,6 +561,8 @@ pub(super) fn default_run_capability_policy(
                 .map(|path| path.display().to_string())
                 .collect(),
             read_deny_roots: Vec::new(),
+            read_deny_patterns: Vec::new(),
+            closed_folders: Vec::new(),
             allow_tcp_loopback: grants.loopback,
             deny_network: false,
             unix_socket_roots: process_unix_socket_roots

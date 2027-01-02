@@ -902,11 +902,8 @@ fn relative_to(root: &Path, path: &Path) -> Option<String> {
 }
 
 fn read_document(request: &RenameRequest<'_>, path: &Path) -> Result<String, String> {
-    let bytes = match crate::fs::read(path, request.session_id) {
-        Some(result) => result,
-        None => std::fs::read(path),
-    }
-    .map_err(|err| format!("read `{}`: {err}", path.display()))?;
+    let bytes = crate::fs::read_file("code_index", path, request.session_id)
+        .map_err(|err| err.to_string())?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 

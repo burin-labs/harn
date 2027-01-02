@@ -619,7 +619,7 @@ fn compute_directory_content_hash(base: &Path, dir: &Path, options: &ProjectScan
         }
         digest.update(name.as_bytes());
         digest.update([0]);
-        if let Ok(bytes) = std::fs::read(child.path()) {
+        if let Ok(bytes) = harn_vm::process_sandbox::read_open_file(child.path()) {
             digest.update(bytes);
         }
         digest.update([0xff]);
@@ -910,7 +910,7 @@ fn read_first_existing_text(dir: &Path, names: &[&str]) -> Option<String> {
 }
 
 fn read_json_object(path: PathBuf) -> Option<serde_json::Map<String, serde_json::Value>> {
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = harn_vm::process_sandbox::read_open_text(path).ok()?;
     let parsed = serde_json::from_str::<serde_json::Value>(&text).ok()?;
     parsed.as_object().cloned()
 }

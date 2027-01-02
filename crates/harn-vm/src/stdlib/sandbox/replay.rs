@@ -75,6 +75,23 @@ pub(super) fn policy(mut policy: CapabilityPolicy) -> CapabilityPolicy {
         .iter()
         .map(|root| project_root(root))
         .collect();
+    for mut denied in process.read_deny_patterns.clone() {
+        denied.root = project_root(&denied.root);
+        if !process.read_deny_patterns.contains(&denied) {
+            process.read_deny_patterns.push(denied);
+        }
+    }
+    for mut folder in process.closed_folders.clone() {
+        folder.path = project_root(&folder.path);
+        folder.except = folder
+            .except
+            .iter()
+            .map(|path| project_root(path))
+            .collect();
+        if !process.closed_folders.contains(&folder) {
+            process.closed_folders.push(folder);
+        }
+    }
     for root in mapped_denials {
         if !process.read_deny_roots.contains(&root) {
             process.read_deny_roots.push(root);

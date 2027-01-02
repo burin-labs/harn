@@ -9,6 +9,143 @@ Condensed pre-v0.6 highlights live in
 Harn had no external users before 0.6.0, so that archive intentionally
 keeps condensed series summaries instead of full per-patch history.
 
+## v0.10.207
+
+### Breaking
+
+- `split(text, "")` and `text.split("")` return the characters, without an empty
+  string at each end.
+- `min` and `max` throw a type error for values that share no order, where they
+  used to return `nil`. They also compare strings and accept a single list.
+- `json_stringify` writes a pair as a two-item array, and a duration or enum
+  value as its display text, where it used to write `null`.
+  `json_stringify_pretty` and `yaml_stringify` encode pairs and bytes the same
+  way.
+- Schema checks enforce the JSON Schema 2020-12 assertions they used to ignore:
+  `exclusiveMinimum`, `exclusiveMaximum`, `minProperties`, `maxProperties`,
+  `not`, `if`/`then`/`else`, `prefixItems`, `contains`, `minContains`,
+  `maxContains`, `patternProperties`, `propertyNames`, `dependentRequired`,
+  `dependentSchemas`, `unevaluatedProperties`, and `unevaluatedItems`. `oneOf`
+  still accepts a value that matches several branches. These keywords reject
+  Harn-only types such as `decimal`, which only the older keywords can test.
+- `jq` treats only `false` and `null` as false in `select`, `and`, `or`, and
+  `not`. It used to drop `0`, `""`, and empty lists too.
+- `schema_partial` also drops `dependentRequired`, `minProperties`, and the
+  requirements in `then` and `else`. `schema_pick` and `schema_omit` also apply
+  to conditional and composed schemas.
+- Bytes in JSON-RPC requests, MCP results, and observability events are sent as
+  `{"$bytes_b64": ...}`, as `json_stringify` writes them. Host tool requests
+  keep durations, sets, structs, and bytes, which used to arrive as `null`.
+- `toml_parse` returns dates and times as strings and keeps `inf` and `nan` as
+  floats. Dates used to arrive as a dict with a private marker key.
+- `yaml_stringify` and `toml_stringify` refuse harness handles, as
+  `json_stringify` already did.
+- Source with more than 2048 chained operators or postfix calls in one
+  expression is a parse error. About 10,000 used to abort the process.
+
+  Migration: delete filters that drop the empty strings `split` used to add, and
+  give `min` and `max` a default where a value may be `nil`. Spell out the other
+  falsy values in `jq`. Fix or drop schema keywords that now reject a value.
+
+  ```harn
+  // Before
+  const chars = text.split("").filter({ ch -> ch != "" })
+  const limit = min(to_int(raw), 80) ?? 80
+  const named = jq(rows, ".[] | select(.name)")
+
+  // After
+  const chars = text.split("")
+  const limit = min(to_int(raw) ?? 80, 80)
+  const named = jq(rows, ".[] | select(.name and .name != \"\")")
+  ```
+- **Two `harn_vm::process_sandbox` functions take a third argument.**
+  `std_command_for_with_env_state` and `tokio_command_for_with_env_state` need
+  the `DEVELOPER_DIR` that the caller sets on the command afterwards, because
+  it selects the Git that macOS starts.
+
+  Migration: pass `None` if you set no `DEVELOPER_DIR`.
+
+  ```rust
+  std_command_for_with_env_state(program, &args)?;       // before
+  std_command_for_with_env_state(program, &args, None)?; // after
+  ```
+- **An empty `prompt` with a `messageId` now continues a saved message.**
+  `session/prompt` with an empty `prompt` list and a `messageId` answers the
+  unanswered message stored under that id, with the content it was saved with.
+  It is an error when nothing unanswered has that id. Before, it started a turn
+  without a new message.
+
+  Migration: to start a turn without a new message, leave out the `messageId`.
+
+  ```json
+  {"sessionId": "s1", "messageId": "m1", "prompt": []}   // before
+  {"sessionId": "s1", "prompt": []}                      // after
+  ```
+
+### Added
+
+- Float literals accept an exponent: `1e21`, `1.5e-7`, `2E+3`. `harn fmt`
+  writes one for values of at least `1e21` or below `1e-6`, so
+  `0.000000001` becomes `1e-9`.
+- **`session/prompt` can save a prompt when it arrives.** With
+  `saveOnArrival: true` and a `messageId`, Harn writes the prompt to the
+  session's history before it prepares the turn. The agent loop then continues
+  that message instead of adding a second one.
+- **`session/save_prompt` saves a prompt without starting its turn.** A client
+  that has to prepare something first can store the message under its
+  `messageId` at once. The `session/prompt` with the same id continues it.
+
+### Changed
+
+- **A model call refused because the provider's address was changed now says
+  so.** The refusal and `harn provider admission` report
+  `inference_boundary.endpoint_unrecognized` instead of
+  `inference_boundary.training_unknown`. Which calls are allowed stays the
+  same.
+
+### Fixed
+
+- Durations compare by length. Two equal durations computed at runtime were
+  unequal, `1s < 2s` was `false`, and `2s <= 1s` was `true`, so sorting a list
+  of durations left it unchanged and `unique` kept duplicates. `min` and `max`
+  accept durations too, `harn check` no longer warns about comparing two
+  durations, and prompt templates and `jq` order them. Templates also order
+  decimals.
+- `schema_partial` no longer makes a schema with `contains` and `maxContains`
+  stricter than the original.
+- Schema keywords such as `not` report a schema error for `closure`, `builtin`
+  and `set`, and for a nullable Harn-only type, instead of a wrong answer.
+- On macOS, `git` commands that Harn runs in its sandbox start the selected
+  developer Git directly. Before, each one repeated Xcode's tool lookup, which
+  often took more than a second. A Git that comes first on `PATH`, or is named
+  by its path, still runs as is. Git hooks and aliases no longer inherit the
+  `SDKROOT`, `CPATH`, `LIBRARY_PATH`, and `MANPATH` that Apple's `/usr/bin/git`
+  sets; set them yourself if a hook needs them.
+- `toml_stringify`, `deep_merge`, `schema_check`, and `jq` no longer abort the
+  process on deeply nested input. They finish or throw a catchable error.
+- Schema checks keep both constraints when a schema has a `type` list beside
+  `anyOf` or `oneOf`, compare `const` and `enum` data literally, and accept
+  boolean subschemas.
+- `schema_to_openapi_schema` keeps the description and constraints of a nullable
+  `type` list such as `["string", "null"]`.
+- `jq` slices strings (`.[1:3]`) and accepts `not` as a filter (`.a | not`).
+- `(1..5).iter()` works as documented.
+- `start_of_day` and other calendar boundaries resolve to the first instant of
+  the day where a clock change skips midnight.
+- `toml_stringify` writes `inf` and `nan`.
+- A list or dict literal that holds a constant NaN, such as `[0.0 / 0.0]`, no
+  longer aborts the compiler.
+- `render_table` aligns the separator under columns narrower than three
+  characters.
+- `make setup` no longer fills a new worktree's build folder with Harn's own
+  compiled code from another worktree. The shared seed is now cleaned by the
+  pinned Cargo, as the build is, and a seed that still holds workspace packages
+  is refused.
+- A model call that an application makes under its own `call_role` no longer receives the session's pending directives,
+  such as a saved goal. They wait for the agent's next turn. Agent loops with their own role still receive them.
+- Polling for monitor output no longer rewrites the signal inbox on every poll.
+  A host that polls once a second now writes once an hour while nothing happens.
+
 ## v0.10.206
 
 ### Breaking

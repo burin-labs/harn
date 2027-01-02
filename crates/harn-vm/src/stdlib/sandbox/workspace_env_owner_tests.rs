@@ -194,3 +194,46 @@ fn coverage_reaches_enclosing_roots_only_and_never_beats_a_read_deny() {
     assert!(!sibling_read && !sibling_write, "a sibling root does not");
     assert!(!denied_read, "an explicit read deny wins over coverage");
 }
+
+/// Through the real scope check: a denied path refuses every kind of access,
+/// and a directory above it can't be deleted or moved away. Its neighbours
+/// stay usable, and without the denial the same accesses pass.
+#[test]
+fn a_denied_path_refuses_changes_and_moves_of_the_directories_above_it() {
+    use super::super::FsAccess;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = normalize_for_policy(dir.path());
+    let denied = root.join("above/denied");
+    let inside = denied.join("new");
+    let above = root.join("above");
+    std::fs::create_dir_all(&denied).unwrap();
+    let refused = [
+        (&denied, FsAccess::Read),
+        (&denied, FsAccess::Write),
+        (&denied, FsAccess::Delete),
+        (&inside, FsAccess::Write),
+        (&above, FsAccess::Delete),
+    ];
+    for (path, access) in refused {
+        assert!(!scope_allows(
+            worktree_policy(&[&root], &[&denied]),
+            path,
+            access
+        ));
+        assert!(scope_allows(worktree_policy(&[&root], &[]), path, access));
+    }
+    let neighbour = above.join("neighbour");
+    for (path, access) in [
+        (&neighbour, FsAccess::Write),
+        (&neighbour, FsAccess::Delete),
+        (&above, FsAccess::Read),
+        (&above, FsAccess::Write),
+    ] {
+        assert!(scope_allows(
+            worktree_policy(&[&root], &[&denied]),
+            path,
+            access
+        ));
+    }
+}
