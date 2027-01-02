@@ -22,7 +22,7 @@ fn model_server() -> (String, Arc<AtomicUsize>) {
     let address = listener.local_addr().unwrap();
     let hits = Arc::new(AtomicUsize::new(0));
     let counted = hits.clone();
-    std::thread::spawn(move || {
+    crate::runtime_stack::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
         let _ = socket.read(&mut [0; 4096]).unwrap();
         counted.fetch_add(1, Ordering::SeqCst);
