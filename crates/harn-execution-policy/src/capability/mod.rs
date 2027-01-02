@@ -5,8 +5,8 @@ mod process_sandbox;
 /// The credential denylist: the credential home paths of the shared registry.
 pub use crate::known_paths::credential_home_paths as default_read_deny_home_paths;
 pub use process_sandbox::{
-    LoopbackEnforcement, ProcessNetworkProxy, ProcessSandboxPolicy, ProcessSandboxPreset,
-    UnixSocketEnforcement,
+    ClosedFolder, DeniedPattern, LoopbackEnforcement, ProcessNetworkProxy, ProcessSandboxPolicy,
+    ProcessSandboxPreset, UnixSocketEnforcement,
 };
 
 use std::collections::BTreeMap;
@@ -811,6 +811,20 @@ impl CapabilityPolicy {
                 "flattened stage policy dropped process_sandbox read denials: {dropped_read_denials:?}"
             ));
         }
+        let keeps_patterns = ceiling_ps
+            .read_deny_patterns
+            .iter()
+            .all(|denied| requested_ps.read_deny_patterns.contains(denied));
+        let keeps_folders = ceiling_ps
+            .closed_folders
+            .iter()
+            .all(|folder| requested_ps.closed_folders.contains(folder));
+        if !keeps_patterns || !keeps_folders {
+            return Err(
+                "flattened stage policy dropped process_sandbox denied patterns or closed folders"
+                    .to_string(),
+            );
+        }
         if requested_ps.netns_launcher_path != ceiling_ps.netns_launcher_path {
             return Err(
                 "flattened stage policy changed the host-owned process_sandbox namespace helper"
@@ -1027,7 +1041,7 @@ pub(super) fn intersect_presets(
         .collect()
 }
 
-pub(super) fn extend_unique(target: &mut Vec<String>, roots: &[String]) {
+pub(super) fn extend_unique<T: Clone + PartialEq>(target: &mut Vec<T>, roots: &[T]) {
     for root in roots {
         if !target.contains(root) {
             target.push(root.clone());

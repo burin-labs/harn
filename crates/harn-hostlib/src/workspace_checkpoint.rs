@@ -378,6 +378,7 @@ pub fn capture_with_writer_policy(
         .map(|path| (path.clone(), "not a regular file".to_string()))
         .collect();
     let mut stored_bytes = 0u64;
+    let closed = harn_vm::process_sandbox::ClosedPaths::below(&root, false);
     for path in scan.index.keys() {
         let full = root.join(path);
         let Ok(meta) = stdfs::symlink_metadata(&full) else {
@@ -385,6 +386,10 @@ pub fn capture_with_writer_policy(
         };
         if !meta.is_file() {
             unrestorable.insert(path.clone(), "not a regular file".to_string());
+            continue;
+        }
+        if closed.contains(&full) {
+            unrestorable.insert(path.clone(), "closed by a rule".to_string());
             continue;
         }
         if meta.len() > MAX_STORED_FILE_BYTES {

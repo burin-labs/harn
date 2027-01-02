@@ -10,10 +10,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::super::denials::Denials;
 use super::super::{
     normalize_for_policy, normalized_workspace_roots, path_is_within, sandbox_user_home_dir,
 };
-use super::{path_is_denied, process_sandbox_read_deny_roots};
 use crate::orchestration::CapabilityPolicy;
 
 static REFUSAL_MARKERS_TOML: &str = include_str!("refusal_markers.toml");
@@ -259,11 +259,11 @@ pub fn infer_process_sandbox_mechanism(
                 .collect();
             if !home_reads.is_empty() {
                 let denied = policy
-                    .map(process_sandbox_read_deny_roots)
+                    .map(|policy| Denials::of(policy, &workspace_roots, &[]))
                     .unwrap_or_default();
                 grants.denied_home_path = home_reads
                     .iter()
-                    .find(|path| path_is_denied(path, &denied))
+                    .find(|path| denied.deny_read(path).is_some())
                     .map(|path| path.display().to_string());
                 return (ProcessSandboxMechanism::HomeRead, grants);
             }

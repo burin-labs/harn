@@ -20,6 +20,27 @@ Each entry is an absolute path or a `$HOME`-relative path. A path is denied when
 it equals an entry or sits underneath one; there is no globbing and no pattern
 syntax.
 
+On macOS and in Harn's own file builtins, a denied path can't be changed
+either: writing, creating, deleting, and moving it are refused, and so is moving
+or deleting a directory above it. A hard link
+to the same file that already exists under another name is a different path, so
+the denial does not cover it.
+
+Harn's own searches (`find_text`, `find_evidence`, the host library's search,
+project scan and index query) leave denied files out and go on with the rest.
+Evidence from `find_evidence` is then `partial`. Listings still show the names.
+
+Host library builtins that are given a path refuse a denied file, also when it
+is already in the code index. Index requests that aren't about one file (words,
+graph, repository map) leave denied files out. `file_hash_snapshot` reports such
+a file as `closed`. A checkpoint holds no copy of a denied file and lists it as
+not restorable.
+
+A denial applies from the moment it is set. It doesn't change what was saved
+before: a stored code index, an earlier checkpoint and Git history keep their
+contents. A graph query over several steps can name an item that it reached
+through a denied file.
+
 Two properties distinguish it from every other field:
 
 - **It beats every grant.** The denial is checked before any preset, any
@@ -29,6 +50,46 @@ Two properties distinguish it from every other field:
 - **It unions as policies nest.** `CapabilityPolicy::intersect` narrows presets
   and roots to their common set. Narrowing a *denial* would widen authority, so
   a nested policy may add a denial and can never drop one.
+
+## `read_deny_patterns`
+
+Each entry is `{root, pattern}`. The pattern has the meaning of a `path` rule:
+`*` and `?` also match `/`, `**` as a whole segment matches any depth, `{a,b}`
+matches either name, and `\` escapes. A matching file is denied as above, also
+when it is created later.
+
+- **Where it applies.** A pattern that starts with `/` applies to that path. Any
+  other pattern applies below `root` and in every place the command may write. It
+  doesn't apply elsewhere: `*.pem` leaves the system's certificates readable.
+- **Folders.** `**/.env` and `*.pem` leave folders free to move and delete. A
+  pattern that names a folder, such as `Sources/**/Secret.swift`, keeps that
+  folder, and every folder it matches up to the file, from being moved or
+  deleted. Harn's own file functions refuse to delete or move any folder that
+  holds a denied file, or one too large to search in two seconds.
+- **Spelling.** On macOS, upper and lower case count as the same, and so do both
+  forms of an accented letter. `?` matches one byte of the decomposed name.
+- **Limits.** Character sets (`[a-c]`) and a slash inside `{…}` are not supported.
+  A command with such a pattern is refused. Call
+  `process_sandbox::denied_pattern_limit` first to learn the reason.
+
+Linux doesn't hold patterns yet: `os_hardened` refuses to run, other profiles warn,
+and `denied_pattern_limit` says so for every pattern.
+
+## `closed_folders`
+
+Each entry is `{path, except, commands_only}`. The folder is denied as above, except for the
+entries in `except`, which the other grants decide about. They can be read but
+not changed, unless one is or holds a workspace root. Linux treats these like
+patterns.
+
+`commands_only` is false by default. Set it for a folder where the host keeps its
+own records: commands, and everything they start, find it closed, while Harn's own
+file functions can still use it.
+
+If this closes Harn's own record places, commands get their own record folder
+outside the project, through `HARN_STATE_DIR` and `HARN_RUN_DIR`. The records of a
+`harn run` inside a command may be gone after the run, so don't rely on them. To
+keep them, set both variables to a folder in the project when you start the command.
 
 ## Default data file
 

@@ -140,7 +140,7 @@ fn check_fs_path_scope_with_roots(
                 roots
             },
             read_only: read_roots::normalized_declared_read_only_roots(&policy),
-            read_deny: process_sandbox_read_deny_roots(&policy),
+            denials: denials::Denials::for_files(&policy, &base_workspace_roots(&policy)),
         }),
     };
     let roots = scope.workspace.clone();
@@ -148,13 +148,21 @@ fn check_fs_path_scope_with_roots(
     // them. A workspace root, a read-only root, and a preset are each a reason
     // to allow; this is the one reason to refuse, and a subtraction that ran
     // after the grants would never fire on the paths that matter (a credential
-    // under preset-granted `~/.config/composer` is exactly that case).
-    if access == FsAccess::Read && path_is_denied(&candidate, &scope.read_deny) {
+    // under preset-granted `~/.config/composer` is exactly that case). It holds
+    // for every access: a denied path can't be changed either. Deleting or
+    // moving a directory above one would carry it out of the denial.
+    let denied = match access {
+        FsAccess::Read => scope.denials.deny_read(&candidate),
+        FsAccess::Delete => scope.denials.deny_removal(&candidate),
+        _ => scope.denials.deny_change(&candidate),
+    };
+    if denied.is_some() {
         return Err(SandboxViolation {
             attempted: candidate,
             roots,
             access,
             read_only: false,
+            denied,
         });
     }
     // A workspace's runtime dir stands in for the scratch dir that once sat
@@ -184,6 +192,7 @@ fn check_fs_path_scope_with_roots(
                 roots,
                 access,
                 read_only: true,
+                denied: None,
             });
         }
         return Ok(());
@@ -197,6 +206,7 @@ fn check_fs_path_scope_with_roots(
         roots,
         access,
         read_only: within_read_only,
+        denied: None,
     })
 }
 

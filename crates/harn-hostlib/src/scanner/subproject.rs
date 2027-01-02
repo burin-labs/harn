@@ -120,7 +120,7 @@ fn extract_name(dir: &Path, marker_path: &Path, marker: &str) -> Option<String> 
 }
 
 fn read_json_name(path: &Path) -> Option<String> {
-    let content = fs::read_to_string(path).ok()?;
+    let content = harn_vm::process_sandbox::read_open_text(path).ok()?;
     let json: serde_json::Value = serde_json::from_str(&content).ok()?;
     json.get("name")
         .and_then(|v| v.as_str())
@@ -129,7 +129,7 @@ fn read_json_name(path: &Path) -> Option<String> {
 }
 
 fn extract_toml_value(path: &Path, key: &str) -> Option<String> {
-    let content = fs::read_to_string(path).ok()?;
+    let content = harn_vm::process_sandbox::read_open_text(path).ok()?;
     let mut in_package = false;
     for line in content.lines() {
         let trimmed = line.trim();
@@ -153,7 +153,7 @@ fn extract_toml_value(path: &Path, key: &str) -> Option<String> {
 }
 
 fn extract_yaml_value(path: &Path, key: &str) -> Option<String> {
-    let content = fs::read_to_string(path).ok()?;
+    let content = harn_vm::process_sandbox::read_open_text(path).ok()?;
     for line in content.lines() {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix(&format!("{key}:")) {
@@ -167,7 +167,7 @@ fn extract_yaml_value(path: &Path, key: &str) -> Option<String> {
 }
 
 fn extract_sbt_name(path: &Path) -> Option<String> {
-    let content = fs::read_to_string(path).ok()?;
+    let content = harn_vm::process_sandbox::read_open_text(path).ok()?;
     for line in content.lines() {
         let trimmed = line.trim();
         if !(trimmed.starts_with("name :=") || trimmed.starts_with("name:=")) {
@@ -183,7 +183,7 @@ fn extract_sbt_name(path: &Path) -> Option<String> {
 }
 
 fn extract_go_module(path: &Path) -> Option<String> {
-    let content = fs::read_to_string(path).ok()?;
+    let content = harn_vm::process_sandbox::read_open_text(path).ok()?;
     for line in content.lines() {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("module ") {

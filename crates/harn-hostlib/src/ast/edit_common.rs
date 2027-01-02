@@ -331,17 +331,7 @@ pub(super) fn read_source(
     session_id: Option<&str>,
     max_bytes: usize,
 ) -> Result<Vec<u8>, HostlibError> {
-    let bytes = if let Some(result) = crate::fs::read(path, session_id) {
-        result.map_err(|err| HostlibError::Backend {
-            builtin,
-            message: format!("read `{}`: {err}", path.display()),
-        })?
-    } else {
-        std::fs::read(path).map_err(|err| HostlibError::Backend {
-            builtin,
-            message: format!("read `{}`: {err}", path.display()),
-        })?
-    };
+    let bytes = crate::fs::read_file(builtin, path, session_id)?;
     if max_bytes != 0 && bytes.len() > max_bytes {
         Ok(bytes[..max_bytes].to_vec())
     } else {

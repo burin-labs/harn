@@ -24,7 +24,7 @@ use crate::tools::args::{
     build_dict, dict_arg, optional_bool, optional_int, optional_string, optional_string_list,
     require_string, resolve_host_path, str_value, to_agent_path,
 };
-use crate::tools::permissions::enforce_path_scope;
+use crate::tools::permissions::{enforce_path_scope, refuse_closed_path};
 
 const SET_MODE_BUILTIN: &str = "hostlib_fs_set_mode";
 const STATUS_BUILTIN: &str = "hostlib_fs_staged_status";
@@ -453,6 +453,23 @@ pub fn remove_session_state(session_id: &str, root: Option<&Path>) -> Result<(),
     })
 }
 
+/// The contents of `path` as `builtin` sees them: the staged text when the
+/// session holds one, else the file. Read through this, not through `std::fs`:
+/// it refuses what the active policy closes.
+pub(crate) fn read_file(
+    builtin: &'static str,
+    path: &Path,
+    explicit_session_id: Option<&str>,
+) -> Result<Vec<u8>, HostlibError> {
+    refuse_closed_path(builtin, path)?;
+    read(path, explicit_session_id)
+        .unwrap_or_else(|| stdfs::read(path))
+        .map_err(|err| HostlibError::Backend {
+            builtin,
+            message: format!("read `{}`: {err}", path.display()),
+        })
+}
+
 pub(crate) fn read(
     path: &Path,
     explicit_session_id: Option<&str>,
@@ -467,19 +484,6 @@ pub(crate) fn read(
     };
     guard.insert(session_id, state);
     result
-}
-
-pub(crate) fn read_to_string(
-    path: &Path,
-    explicit_session_id: Option<&str>,
-) -> Option<std::io::Result<String>> {
-    read(path, explicit_session_id).map(|result| {
-        result.and_then(|bytes| {
-            String::from_utf8(bytes).map_err(|err| {
-                std::io::Error::new(std::io::ErrorKind::InvalidData, err.to_string())
-            })
-        })
-    })
 }
 
 pub(crate) fn read_dir(

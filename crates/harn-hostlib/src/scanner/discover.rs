@@ -12,6 +12,7 @@
 //! 3. Filter to source extensions and de-duplicate.
 
 use harn_vm::ignore_policy::{self, IgnorePolicy};
+use harn_vm::process_sandbox::ClosedPaths;
 use ignore::WalkBuilder;
 use std::path::{Path, PathBuf};
 
@@ -38,6 +39,9 @@ pub fn discover_files(
 ) -> Vec<DiscoveredFile> {
     let mut files = git_ls_files(root, git).unwrap_or_else(|| walk_files(root, opts));
     files.retain(|entry| should_include(&entry.relative_path));
+    // Git lists links too, and the scanner reads what they point to.
+    let closed = ClosedPaths::below(root, true);
+    files.retain(|entry| !closed.contains(&entry.absolute_path));
     files.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
     files.dedup_by(|a, b| a.relative_path == b.relative_path);
     files

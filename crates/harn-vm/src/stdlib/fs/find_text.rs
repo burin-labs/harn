@@ -11,6 +11,7 @@ use grep_searcher::{Searcher, SearcherBuilder, Sink, SinkMatch};
 use ignore::{WalkBuilder, WalkState};
 
 use crate::stdlib::macros::harn_builtin;
+use crate::stdlib::sandbox::ClosedPaths;
 use crate::value::{VmError, VmValue};
 
 use super::ignore_policy::{self, IgnorePolicy};
@@ -222,8 +223,10 @@ fn find_text_file_included(
 fn find_text_walk_builder(
     root: &PathBuf,
     options: &FindTextOptions,
+    closed: &ClosedPaths,
 ) -> Result<WalkBuilder, VmError> {
     let mut walker = WalkBuilder::new(root);
+    closed.leave_out_of(&mut walker);
     walker
         .follow_links(options.follow_symlinks)
         .sort_by_file_name(|left, right| left.cmp(right));
@@ -350,13 +353,14 @@ fn find_text_matches(
     root: &PathBuf,
     pattern: &str,
     options: FindTextOptions,
+    closed: &ClosedPaths,
     cancel: Option<&AtomicBool>,
 ) -> Result<Vec<TextMatch>, VmError> {
     let matcher = find_text_matcher(pattern, &options)?;
     let include_set = build_glob_set(&options.include_globs, "include")?;
     let exclude_set = build_glob_set(&options.exclude_globs, "exclude")?;
 
-    let walker = find_text_walk_builder(root, &options)?;
+    let walker = find_text_walk_builder(root, &options, closed)?;
 
     let mut hits = Vec::new();
     let mut searcher = SearcherBuilder::new().line_number(true).build();
@@ -407,6 +411,7 @@ fn find_text_summary(
     root: &PathBuf,
     pattern: &str,
     options: FindTextOptions,
+    closed: &ClosedPaths,
     cancel: Option<&AtomicBool>,
 ) -> Result<FindTextSummary, VmError> {
     if options.parallel {
@@ -415,9 +420,9 @@ fn find_text_summary(
                 "find_text: parallel searches cannot follow symlinks",
             ));
         }
-        find_text_summary_parallel(root, pattern, options, cancel)
+        find_text_summary_parallel(root, pattern, options, closed, cancel)
     } else {
-        find_text_summary_sequential(root, pattern, options, cancel)
+        find_text_summary_sequential(root, pattern, options, closed, cancel)
     }
 }
 
@@ -425,12 +430,13 @@ fn find_text_summary_sequential(
     root: &PathBuf,
     pattern: &str,
     options: FindTextOptions,
+    closed: &ClosedPaths,
     cancel: Option<&AtomicBool>,
 ) -> Result<FindTextSummary, VmError> {
     let matcher = find_text_matcher(pattern, &options)?;
     let include_set = build_glob_set(&options.include_globs, "include")?;
     let exclude_set = build_glob_set(&options.exclude_globs, "exclude")?;
-    let walker = find_text_walk_builder(root, &options)?;
+    let walker = find_text_walk_builder(root, &options, closed)?;
     let mut summary = FindTextSummary {
         matched: false,
         count: 0,
@@ -485,6 +491,7 @@ fn find_text_summary_parallel(
     root: &PathBuf,
     pattern: &str,
     options: FindTextOptions,
+    closed: &ClosedPaths,
     cancel: Option<&AtomicBool>,
 ) -> Result<FindTextSummary, VmError> {
     let matcher = find_text_matcher(pattern, &options)?;
@@ -503,7 +510,7 @@ fn find_text_summary_parallel(
         });
     }
 
-    let mut walker = find_text_walk_builder(root, &options)?;
+    let mut walker = find_text_walk_builder(root, &options, closed)?;
     if let Some(threads) = options.threads {
         walker.threads(threads);
     }
@@ -607,6 +614,7 @@ fn find_text_builtin(args: &[VmValue], _out: &mut String) -> Result<VmValue, VmE
         crate::stdlib::sandbox::FsAccess::Read,
     )?;
     let options = parse_find_text_options(args)?;
+    let closed = ClosedPaths::below(&resolved, options.follow_symlinks);
     if options.background {
         let session_id = crate::llm::current_agent_session_id().unwrap_or_default();
         let descriptor = format!("find_text {} in {}", pattern, resolved.display());
@@ -616,12 +624,12 @@ fn find_text_builtin(args: &[VmValue], _out: &mut String) -> Result<VmValue, VmE
             session_id,
             move |cancel| {
                 if options.mode == FindTextMode::Hits {
-                    find_text_matches(&resolved, &pattern, options, Some(&cancel))
+                    find_text_matches(&resolved, &pattern, options, &closed, Some(&cancel))
                         .map(text_matches_to_json)
                         .map_err(|error| error.to_string())
                 } else {
                     let mode = options.mode;
-                    find_text_summary(&resolved, &pattern, options, Some(&cancel))
+                    find_text_summary(&resolved, &pattern, options, &closed, Some(&cancel))
                         .map(|summary| find_text_summary_to_json(summary, mode))
                         .map_err(|error| error.to_string())
                 }
@@ -631,14 +639,14 @@ fn find_text_builtin(args: &[VmValue], _out: &mut String) -> Result<VmValue, VmE
         return Ok(handle.into_vm_value());
     }
     if options.mode == FindTextMode::Hits {
-        let hits = find_text_matches(&resolved, &pattern, options, None)?
+        let hits = find_text_matches(&resolved, &pattern, options, &closed, None)?
             .into_iter()
             .map(text_match_to_vm)
             .collect::<Vec<_>>();
         Ok(VmValue::list(hits))
     } else {
         let mode = options.mode;
-        let summary = find_text_summary(&resolved, &pattern, options, None)?;
+        let summary = find_text_summary(&resolved, &pattern, options, &closed, None)?;
         Ok(find_text_summary_to_vm(summary, mode))
     }
 }

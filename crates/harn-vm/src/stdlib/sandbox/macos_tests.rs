@@ -1232,7 +1232,7 @@ fn read_only_root_deny_is_omitted_when_no_workspace_write() {
     policy.read_only_roots = vec!["/mnt/memory".to_string()];
     let profile = render_profile(&policy);
     assert!(
-        !profile.contains("(deny file-write*"),
+        !profile.contains("(deny file-write* (subpath \"/mnt/memory\"))"),
         "read-only profile must not emit spurious deny rules: {profile}"
     );
 }

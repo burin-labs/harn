@@ -5,7 +5,6 @@
 //! file, symbol, and dependency rows.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::fs;
 use std::path::Path;
 
 use super::result::{DependencyEdge, FileRecord, ProjectMetadata, SymbolKind, SymbolRecord};
@@ -177,7 +176,9 @@ fn error_handling_pattern(root: &Path, files: &[FileRecord]) -> Option<String> {
     route_files
         .into_iter()
         .take(3)
-        .filter_map(|file| fs::read_to_string(root.join(&file.relative_path)).ok())
+        .filter_map(|file| {
+            harn_vm::process_sandbox::read_open_text(root.join(&file.relative_path)).ok()
+        })
         .find_map(|content| {
             if content.contains("res.status(") && content.contains(".json({ error:") {
                 Some("Returns `{ error: string }` with HTTP status codes (Express-style)".into())
@@ -203,7 +204,8 @@ fn test_recipe(root: &Path, files: &[FileRecord]) -> Vec<String> {
     let Some(file) = test_files.first() else {
         return Vec::new();
     };
-    let Ok(content) = fs::read_to_string(root.join(&file.relative_path)) else {
+    let Ok(content) = harn_vm::process_sandbox::read_open_text(root.join(&file.relative_path))
+    else {
         return Vec::new();
     };
     let mut rows = Vec::new();
@@ -431,7 +433,8 @@ fn test_helper_signatures(root: &Path, files: &[FileRecord]) -> Vec<String> {
     });
     let mut rows = Vec::new();
     for file in helpers.into_iter().take(3) {
-        let Ok(content) = fs::read_to_string(root.join(&file.relative_path)) else {
+        let Ok(content) = harn_vm::process_sandbox::read_open_text(root.join(&file.relative_path))
+        else {
             continue;
         };
         rows.extend(parse_helper_signatures(&content));
@@ -494,7 +497,7 @@ fn paren_delta(value: &str) -> i32 {
 fn agent_instructions(root: &Path) -> Option<String> {
     ["AGENTS.md", "CLAUDE.md"]
         .into_iter()
-        .find_map(|name| fs::read_to_string(root.join(name)).ok())
+        .find_map(|name| harn_vm::process_sandbox::read_open_text(root.join(name)).ok())
         .map(|instructions| {
             harn_vm::text::clip_end(instructions.trim(), MAX_AGENT_INSTRUCTIONS_CHARS)
         })
@@ -524,6 +527,7 @@ fn is_test_file(path: &str) -> bool {
 mod tests {
     use super::*;
     use crate::scanner::{LanguageStat, SymbolKind};
+    use std::fs;
     use tempfile::tempdir;
 
     fn file(path: &str, lines: usize) -> FileRecord {

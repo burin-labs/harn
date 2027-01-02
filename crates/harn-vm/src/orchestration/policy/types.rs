@@ -1,9 +1,9 @@
 //! Native policy enforcement and workflow policies carrying interpreter values.
 
 pub use harn_execution_policy::{
-    default_read_deny_home_paths, CapabilityPolicy, LoopbackEnforcement, ProcessNetworkProxy,
-    ProcessSandboxPolicy, ProcessSandboxPreset, SandboxProfile, ToolArgConstraint,
-    UnixSocketEnforcement,
+    default_read_deny_home_paths, CapabilityPolicy, ClosedFolder, DeniedPattern,
+    LoopbackEnforcement, ProcessNetworkProxy, ProcessSandboxPolicy, ProcessSandboxPreset,
+    SandboxProfile, ToolArgConstraint, UnixSocketEnforcement,
 };
 pub use harn_orchestration::policies::*;
 

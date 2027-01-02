@@ -15,7 +15,7 @@ use grep_searcher::{
     BinaryDetection, Searcher, SearcherBuilder, Sink, SinkContext, SinkContextKind, SinkMatch,
 };
 use harn_vm::ignore_policy::{self, IgnorePolicy};
-use harn_vm::process_sandbox::FsAccess;
+use harn_vm::process_sandbox::{ClosedPaths, FsAccess};
 use harn_vm::VmValue;
 use ignore::WalkBuilder;
 
@@ -51,7 +51,8 @@ pub(super) fn run(args: &[VmValue]) -> Result<VmValue, HostlibError> {
     let path = resolve_host_path(BUILTIN, raw_path.as_deref().unwrap_or("."))?;
     // The walk descends from `path`; workspace-root scope is a prefix
     // check, so guarding the root rejects an out-of-scope search before it
-    // can enumerate any file beneath it.
+    // can enumerate any file beneath it. What the policy closes below the
+    // root is left out of the walk itself.
     enforce_path_scope(BUILTIN, &path, FsAccess::Read)?;
     let glob = optional_string(BUILTIN, dict, "glob")?;
     let exclude_globs = optional_string_list(BUILTIN, dict, "exclude_globs")?;
@@ -115,6 +116,7 @@ pub(super) fn run(args: &[VmValue]) -> Result<VmValue, HostlibError> {
 
     let mut walker = WalkBuilder::new(&path);
     walker.sort_by_file_name(|left, right| left.cmp(right));
+    ClosedPaths::below(&path, false).leave_out_of(&mut walker);
     // The deterministic-tools surface skips exactly what the in-VM builtins
     // skip; `harn_vm::ignore_policy` is the single owner of that decision.
     ignore_policy::configure(&mut walker, &path, policy, include_hidden).map_err(|message| {

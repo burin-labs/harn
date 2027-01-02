@@ -8,7 +8,7 @@
 //! application on the existing line-based path.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use harn_vm::VmValue;
 use sha2::{Digest, Sha256};
@@ -233,15 +233,7 @@ fn detect_language(path_a: &str, path_b: &str, hint: Option<&str>) -> Result<Lan
 }
 
 fn read_source(path: &str) -> Result<String, HostlibError> {
-    let path_buf = PathBuf::from(path);
-    let bytes = match crate::fs::read(&path_buf, None) {
-        Some(result) => result,
-        None => std::fs::read(path),
-    }
-    .map_err(|err| HostlibError::Backend {
-        builtin: BUILTIN,
-        message: format!("read `{path}`: {err}"),
-    })?;
+    let bytes = crate::fs::read_file(BUILTIN, Path::new(path), None)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 

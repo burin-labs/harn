@@ -27,6 +27,7 @@ use super::{
 use crate::orchestration::{CapabilityPolicy, ProcessSandboxPreset, SandboxProfile};
 use crate::value::VmError;
 
+mod denials;
 mod nested;
 mod own_listeners;
 mod parent_environment;
@@ -167,6 +168,7 @@ fn wrap_with_sandbox_exec(
         );
     }
     parent_environment::protect(profile)?;
+    super::denials::refuse_limited_patterns(policy)?;
     if super::replay::boundary().is_some() {
         check_replay_supported()?;
     }
@@ -249,10 +251,25 @@ pub(super) fn child_write_disposition(
 ) -> super::child_write::ChildWriteDisposition {
     use super::child_write::ChildWriteDisposition;
     match nested::nesting(policy) {
-        nested::Nesting::NotNested => super::child_write::seatbelt_write_disposition(
-            &render_profile_for_program(policy, "/bin/sh"),
-            target,
-        ),
+        nested::Nesting::NotNested => {
+            let workspaces = process_sandbox_roots(policy);
+            let denials = super::denials::Denials::of(policy, &workspaces, &[]);
+            if denials
+                .deny_change(&super::normalize_for_policy(target))
+                .is_some()
+            {
+                return ChildWriteDisposition::EnforcedReadOnly;
+            }
+            // The profile reader knows no expressions, and the answer about
+            // them is given above.
+            let mut plain = policy.clone();
+            plain.process_sandbox.read_deny_patterns.clear();
+            plain.process_sandbox.closed_folders.clear();
+            super::child_write::seatbelt_write_disposition(
+                &render_profile_for_program(&plain, "/bin/sh"),
+                target,
+            )
+        }
         nested::Nesting::Inherit => {
             // `sandbox_check` cannot be trusted on a path that does not exist:
             // measured, it reports a denial the profile does not make. An
@@ -321,7 +338,6 @@ fn render_profile_with_extra_read_roots(
     // `/var/folders` and `/private/var/folders` cannot make a broad preset
     // allow miss a narrower read-only deny.
     let developer_toolchain_read_roots = normalize_profile_roots(developer_toolchain_read_roots);
-    let read_deny_roots = super::process_sandbox_read_deny_roots(policy);
     let package_manager_read_roots = normalize_profile_roots(package_manager_read_roots);
     let developer_toolchain_cache_roots = normalize_profile_roots(developer_toolchain_cache_roots);
     let roots = process_sandbox_roots(policy);
@@ -562,29 +578,18 @@ fn render_profile_with_extra_read_roots(
     // rename the denied path, or any directory above it, and read it under the
     // new name (harn#9788). `file-write-unlink` covers rename, so denying it on
     // the denied subtree and on each directory above holds the denial while
-    // every other entry in those directories stays writable.
-    let mut pinned_ancestors = std::collections::BTreeSet::new();
-    for root in read_deny_roots {
-        for path in sandbox_profile_path_aliases(&root.display().to_string()) {
-            let escaped = sandbox_profile_escape(&path);
-            append_read_denial(&mut profile, &format!("(subpath \"{escaped}\")"));
-            profile.push_str(&format!(
-                "(deny file-write-unlink (subpath \"{escaped}\"))\n"
-            ));
-            pinned_ancestors.extend(
-                std::path::Path::new(&path)
-                    .ancestors()
-                    .skip(1)
-                    .filter(|ancestor| ancestor.parent().is_some())
-                    .map(|ancestor| ancestor.display().to_string()),
-            );
-        }
-    }
-    for ancestor in pinned_ancestors {
-        profile.push_str(&format!(
-            "(deny file-write-unlink (literal \"{}\"))\n",
-            sandbox_profile_escape(&ancestor)
-        ));
+    // every other entry in those directories stays writable. The subtree also
+    // refuses every other write, so a denied path cannot be changed either.
+    // Create and unlink are named because the socket grant above names them,
+    // which a wildcard denial does not outrank.
+    let mut writable = policy_write_roots;
+    writable.extend(preset_write_roots(policy).iter().map(PathBuf::from));
+    writable.extend(developer_toolchain_cache_roots);
+    let denied = super::denials::Denials::of(policy, &roots, &writable);
+    if denials::append(&mut profile, &denied).is_err() {
+        // `refuse_limited_patterns` stops such a spawn; no other caller may
+        // take this profile for one that holds the pattern.
+        profile.push_str("(deny file-read* file-write*)\n");
     }
     // A per-spawn directory may hold a socket that serves a login (a granted
     // git's credential socket), so no confined child connects to anything
@@ -633,7 +638,7 @@ fn render_profile_with_extra_read_roots(
             let escaped = sandbox_profile_escape(&path);
             profile.push_str(&format!(
                 "(allow file-read* file-write* (subpath \"{escaped}\"))\n\
-                 (allow file-write-unlink (subpath \"{escaped}\"))\n\
+                 (allow file-write-create file-write-unlink (subpath \"{escaped}\"))\n\
                  (deny file-write-unlink (literal \"{escaped}\"))\n"
             ));
         }
@@ -781,7 +786,7 @@ fn sandbox_profile_escape(value: &str) -> String {
 /// macOS exposes `/tmp` and parts of `/var` through both logical and
 /// `/private` paths. Seatbelt evaluates those spellings independently, so a
 /// writable alias can bypass a deny rule emitted for only one spelling.
-fn sandbox_profile_path_aliases(path: &str) -> Vec<String> {
+pub(super) fn sandbox_profile_path_aliases(path: &str) -> Vec<String> {
     let mut aliases = vec![path.to_string()];
     if path == "/tmp" || path.starts_with("/tmp/") || path == "/var" || path.starts_with("/var/") {
         aliases.push(format!("/private{path}"));
